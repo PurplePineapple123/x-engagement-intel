@@ -19,7 +19,7 @@ The first page load seeds four synthetic posts (one per experiment arm plus one 
 
 ## 1b. Hosted on Vercel + Supabase
 
-- **Database:** Supabase project `x-engagement-intel` (us-east-1). The app connects as a dedicated role `xei_app` that only owns the `xei` schema (its `search_path`), through the transaction pooler on port 6543. Tables are created automatically on first request.
+- **Database:** Supabase project `x-engagement-intel` (us-east-1). The app connects as a dedicated role `xei_app` that only owns the `xei` schema (its `search_path`), through the shared transaction pooler `aws-2-us-east-1.pooler.supabase.com:6543` (the aws-0 and aws-1 hosts answer "tenant not found" for this project). Tables are created automatically on first request.
 - **Hosting:** Vercel project `x-engagement-intel`, deployed from `main`. The whole site sits behind Vercel Authentication, so only members of the Vercel team can open it.
 - **Env vars on Vercel:** `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `APP_BUDGET_USD`, and the three gates (all `off`). Add `X_CLIENT_ID`, `X_CLIENT_SECRET` and `X_REDIRECT_URI=https://<your-domain>/api/auth/x/callback` when you create the X app.
 - **Webhooks later:** X can't pass Vercel Authentication, so before enabling the Activity API create a Protection Bypass for Automation secret and register the webhook URL with it.
