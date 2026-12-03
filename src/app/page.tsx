@@ -9,6 +9,7 @@ import { gates, env } from "@/lib/config";
 import { estimateScoringCost } from "@/lib/scoring";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
 import { compact, fmtDate } from "@/lib/utils";
+import { currentUser } from "@/lib/session";
 
 export default async function PostsPage() {
   const mode = await dataMode();
@@ -19,7 +20,7 @@ export default async function PostsPage() {
     posts = await listPosts(biz.id, mode);
   }
   const b = await budget();
-  const unit = env.appOwner() ? X_PRICING.ownedRead : X_PRICING.postRead;
+  const unit = env.appOwner() && (await currentUser())?.is_admin ? X_PRICING.ownedRead : X_PRICING.postRead;
   const syncEstimate = `Sync reads up to 20 of your posts: ≤ $${(20 * unit).toFixed(3)}.`;
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null;
   const aiOn = gates.autoQualification();

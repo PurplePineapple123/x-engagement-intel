@@ -38,7 +38,8 @@ export class LiveXSource implements EngagementSource {
     requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
     const c = await this.conn();
     const max = Math.min(Math.max(limit, 5), 100);
-    const owned = env.appOwner();
+    // Owned-read pricing applies only to the X app owner (the admin), not to invited users.
+    const owned = env.appOwner() && Boolean(c.is_admin);
     const unit = owned ? X_PRICING.ownedRead : X_PRICING.postRead;
     const r = await xGet<XPost[]>(
       `/users/${c.platform_user_id}/tweets`,

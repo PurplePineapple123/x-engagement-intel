@@ -1,6 +1,7 @@
 import "server-only";
 import { one, q } from "./db";
 import { env } from "./config";
+import { currentUser } from "./session";
 import { X_PRICING } from "./platforms/x/pricing";
 import type { Usage } from "./platforms/types";
 
@@ -25,11 +26,14 @@ export async function recordCall(args: {
   note?: string;
   /** Pre-computed cost for non-X calls (e.g. Claude scoring). */
   costUsd?: number;
+  /** Who pays. Defaults to the signed-in user; null for calls that belong to nobody. */
+  ownerId?: string | null;
 }) {
+  const owner = args.ownerId !== undefined ? args.ownerId : ((await currentUser())?.id ?? null);
   const cost = args.costUsd ?? costOf(args.usage, args.eventType);
   await q(
-    `INSERT INTO api_calls (platform, mode, endpoint, status, post_reads, user_reads, owned_reads, events, est_cost_usd, post_id, note)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    `INSERT INTO api_calls (platform, mode, endpoint, status, post_reads, user_reads, owned_reads, events, est_cost_usd, post_id, note, owner_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
     [
       args.platform,
       args.mode,
@@ -42,23 +46,28 @@ export async function recordCall(args: {
       cost,
       args.postId ?? null,
       args.note ?? null,
+      owner,
     ],
   );
   return cost;
 }
 
-export async function spend(mode: "live" | "synthetic") {
+/** Spend for the signed-in user (or the given user). */
+export async function spend(mode: "live" | "synthetic", userId?: string) {
+  const owner = userId ?? (await currentUser())?.id ?? "";
   return (await one<{ total: number; calls: number; post_reads: number; user_reads: number; owned_reads: number; events: number }>(
     `SELECT COALESCE(SUM(est_cost_usd),0)::float8 AS total, COUNT(*)::int AS calls,
             COALESCE(SUM(post_reads),0)::int AS post_reads, COALESCE(SUM(user_reads),0)::int AS user_reads,
             COALESCE(SUM(owned_reads),0)::int AS owned_reads, COALESCE(SUM(events),0)::int AS events
-     FROM api_calls WHERE mode = $1`,
-    [mode],
+     FROM api_calls WHERE mode = $1 AND owner_id = $2`,
+    [mode, owner],
   ))!;
 }
 
+/** Each user has their own live spend cap (APP_BUDGET_USD, or a per-user override set by an admin). */
 export async function budget() {
-  const limit = env.budgetUsd();
+  const u = await currentUser();
+  const limit = u?.budget_usd ?? env.budgetUsd();
   const live = (await spend("live")).total;
   return { limit, spent: live, remaining: Math.max(0, limit - live) };
 }

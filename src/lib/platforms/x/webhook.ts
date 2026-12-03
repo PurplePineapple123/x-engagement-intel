@@ -1,11 +1,10 @@
 import "server-only";
 import crypto from "node:crypto";
-import { q } from "@/lib/db";
+import { one, q } from "@/lib/db";
 import { env, gates } from "@/lib/config";
 import { recordCall } from "@/lib/costs";
 import { timingSafeEqualStr } from "@/lib/crypto";
 import { deletePostAndEngagement, storeEngagement } from "@/lib/data";
-import { getConnection } from "./oauth";
 import { mapUser, type XPost, type XUser } from "./map";
 import type { EngagementType } from "../types";
 
@@ -58,7 +57,11 @@ async function process(d: NonNullable<ActivityEnvelope["data"]>): Promise<Webhoo
 
   // Revocation and deletion are always honoured, even with collection disabled.
   if (type === "oauth.revoke") {
-    await q("DELETE FROM connections WHERE platform = 'x'");
+    // Forget the tokens of the user who revoked; if the event doesn't say who, forget everyone's to be safe.
+    const pl = (d.payload ?? {}) as { user_id?: string; target_user_id?: string };
+    const who = pl.user_id ?? pl.target_user_id ?? (d as { for_user_id?: string }).for_user_id;
+    if (who) await q("UPDATE users SET access_token_enc=NULL, refresh_token_enc=NULL, expires_at=NULL WHERE id = $1", [who]);
+    else await q("UPDATE users SET access_token_enc=NULL, refresh_token_enc=NULL, expires_at=NULL");
     return "revoked";
   }
   if (type === "post.delete") {
@@ -68,7 +71,19 @@ async function process(d: NonNullable<ActivityEnvelope["data"]>): Promise<Webhoo
   }
 
   if (!gates.activityApi()) return "discarded_gate_off";
-  const me = await getConnection();
+  // Which user is this event for? The author of the post that was engaged with.
+  const authorOf = (pl: Record<string, unknown>) => {
+    const refs = (pl.referenced_tweets as { id: string }[] | undefined)?.map((r) => r.id) ?? [];
+    return (pl.liked_tweet_author_id as string | undefined) ?? (refs.length ? (d.includes?.tweets ?? []).find((t) => refs.includes(t.id))?.author_id : undefined);
+  };
+  let me: { platform_user_id: string; username: string } | undefined;
+  const pl = (d.payload ?? {}) as Record<string, unknown>;
+  let authorId = authorOf(pl);
+  if (!authorId) {
+    const refs = (pl.referenced_tweets as { id: string }[] | undefined)?.map((r) => `x:${r.id}`) ?? [];
+    if (refs.length) authorId = (await one<{ owner_id: string }>("SELECT owner_id FROM posts WHERE id = ANY($1::text[]) AND owner_id IS NOT NULL", [refs]))?.owner_id;
+  }
+  if (authorId) me = await one<{ platform_user_id: string; username: string }>("SELECT id AS platform_user_id, username FROM users WHERE id = $1 AND access_token_enc IS NOT NULL", [authorId]);
   if (!me) return "ignored";
 
   const users = new Map((d.includes?.users ?? []).map((u) => [u.id, u]));
@@ -106,12 +121,12 @@ async function process(d: NonNullable<ActivityEnvelope["data"]>): Promise<Webhoo
   const postId = `x:${targetPostId}`;
   const t = tweets.get(targetPostId);
   await q(
-    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, source)
-     VALUES ($1, 'x', $2, $3, $4, $5, $6, 'live') ON CONFLICT (id) DO NOTHING`,
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, source, owner_id)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, 'live', $3) ON CONFLICT (id) DO NOTHING`,
     [postId, targetPostId, me.platform_user_id, t?.text ?? "(post not synced yet)", `https://x.com/${me.username}/status/${targetPostId}`, t?.created_at ?? new Date().toISOString()],
   );
 
-  await recordCall({ platform: "x", mode: "live", endpoint: `EVENT ${type}`, status: 200, usage: { events: 1 }, eventType: type, postId });
+  await recordCall({ platform: "x", mode: "live", endpoint: `EVENT ${type}`, status: 200, usage: { events: 1 }, eventType: type, postId, ownerId: me.platform_user_id });
   await storeEngagement(postId, [{ type: kind, profile: mapUser(user), occurredAt: d.created_at ?? null, text, refPostId }], "live", "activity_event");
   return "stored";
 }

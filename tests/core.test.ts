@@ -22,6 +22,7 @@ type Mods = {
   data: typeof import("../src/lib/data");
   live: typeof import("../src/lib/platforms/x/live");
   db: typeof import("../src/lib/db");
+  session: typeof import("../src/lib/session");
 };
 let m: Mods;
 
@@ -34,16 +35,21 @@ before(async () => {
     data: await import("../src/lib/data"),
     live: await import("../src/lib/platforms/x/live"),
     db: await import("../src/lib/db"),
+    session: await import("../src/lib/session"),
   };
+  m.session.setUserForTests("42");
 });
 
 const count = async (sql: string) => (await m.db.one<{ n: number }>(sql))!.n;
 
-const connect = (userId = "42", username = "me") =>
-  m.oauth.saveConnection(
+const connect = async (userId = "42", username = "me", admin = true) => {
+  await m.oauth.saveUser(
     { access_token: "at", refresh_token: "rt", expires_in: 7200, scope: "tweet.read users.read like.read offline.access", token_type: "bearer" },
     { id: userId, username, name: "Me", avatarUrl: null },
+    admin,
   );
+  m.session.setUserForTests(userId);
+};
 
 test("parsePostId accepts x.com, twitter.com and bare ids", () => {
   assert.equal(m.map.parsePostId("https://x.com/PhilipPages/status/1234567890123456789"), "1234567890123456789");
@@ -168,7 +174,7 @@ test("live post lookup refuses posts authored by other accounts", async () => {
 });
 
 test("synthetic flow: sync, import respects caps, review, economics", async () => {
-  await m.db.q("DELETE FROM connections");
+  await m.oauth.forgetTokens("42");
   assert.equal(await m.data.dataMode(), "synthetic");
   await m.data.syncRecentPosts(20);
   const biz = await m.data.activeBusiness();
@@ -259,4 +265,52 @@ test("AI scoring refuses to run when the gate is off and no test scorer is set",
   const scoring = await import("../src/lib/scoring");
   delete process.env.AI_SCORING;
   await assert.rejects(scoring.scorePost("x:2000000000000000001", await m.data.activeBusiness()), /AI scoring is off/);
+});
+
+test("session cookies: valid ones verify; tampered, foreign and expired ones don't", () => {
+  const v = m.session.signSession("42");
+  assert.equal(m.session.verifySession(v), "42");
+  const [id, exp, sig] = v.split(".");
+  assert.equal(m.session.verifySession(`${Buffer.from("43").toString("base64url")}.${exp}.${sig}`), null, "swapped user id");
+  assert.equal(m.session.verifySession(`${id}.${Number(exp) + 1}.${sig}`), null, "extended expiry");
+  assert.equal(m.session.verifySession(v, Number(exp) + 1), null, "expired");
+  assert.equal(m.session.verifySession(undefined), null);
+});
+
+test("invite-only sign-in: strangers refused, invited handles and ADMIN_X_USERNAMES allowed", async () => {
+  const who = (id: string, username: string) => ({ id, username, name: null, avatarUrl: null });
+  assert.deepEqual(await m.oauth.maySignIn(who("500", "stranger")), { ok: false, admin: false });
+  await m.db.q("INSERT INTO invites (username) VALUES ('friend')");
+  assert.deepEqual(await m.oauth.maySignIn(who("501", "Friend")), { ok: true, admin: false });
+  process.env.ADMIN_X_USERNAMES = "@Boss";
+  assert.deepEqual(await m.oauth.maySignIn(who("502", "boss")), { ok: true, admin: true });
+  delete process.env.ADMIN_X_USERNAMES;
+  assert.deepEqual(await m.oauth.maySignIn(who("42", "me")), { ok: true, admin: false }, "existing users can always sign back in");
+});
+
+test("users are isolated: posts, leads, business and spend are per user", async () => {
+  const adminBiz = await m.data.activeBusiness();
+  const adminPosts = await m.data.listPosts(adminBiz.id, "synthetic");
+  assert.ok(adminPosts.length > 0);
+  const adminSpend = (await m.costs.spend("synthetic")).total;
+  assert.ok(adminSpend > 0);
+
+  await connect("43", "friend", false);
+  try {
+    const biz = await m.data.activeBusiness();
+    assert.equal(biz.name, "My business", "invited users start with a blank business");
+    assert.notEqual(biz.id, adminBiz.id);
+    assert.equal((await m.data.listPosts(biz.id, "synthetic")).length, 0);
+    assert.equal((await m.data.audience({ businessId: biz.id, mode: "synthetic" })).length, 0);
+    assert.equal(await m.data.getPost(adminPosts[0].id, biz.id), null);
+    await assert.rejects(m.data.importEngagement(adminPosts[0].id), /Unknown post/);
+    await assert.rejects(m.data.setActiveBusiness(adminBiz.id), /Unknown business/);
+    assert.equal((await m.costs.spend("synthetic")).total, 0);
+    assert.equal((await m.costs.budget()).spent, 0);
+    await m.db.q("UPDATE users SET budget_usd = 2 WHERE id = '43'");
+    await assert.rejects(m.costs.assertWithinBudget(2.5), m.costs.BudgetExceededError);
+  } finally {
+    m.session.setUserForTests("42");
+  }
+  assert.equal((await m.data.activeBusiness()).id, adminBiz.id);
 });

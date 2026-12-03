@@ -6,6 +6,7 @@ import { estimateEngagementImport } from "./costs";
 import { LiveXSource } from "./platforms/x/live";
 import { SyntheticXSource, SYNTHETIC_POSTS } from "./platforms/x/synthetic";
 import { getConnection } from "./platforms/x/oauth";
+import { requireUser } from "./session";
 import { parsePostId } from "./platforms/x/map";
 import type { EngagedProfile, EngagementSource, EngagementType, PlatformPost, PlatformProfile } from "./platforms/types";
 import type { Queryable } from "./db";
@@ -13,6 +14,9 @@ import type { Queryable } from "./db";
 // ---------- mode ----------
 
 export type DataMode = "live" | "synthetic";
+
+/** Every query below is scoped to the signed-in user. */
+const me = async () => (await requireUser()).id;
 
 export async function dataMode(): Promise<DataMode> {
   return gates.liveOwnReads() && (await getConnection()) ? "live" : "synthetic";
@@ -73,24 +77,30 @@ export const REDUX_DEFAULT = {
   exclusions: "B2B-only SaaS without consumer subscriptions. Pure consumers with no business role. Do not infer sensitive personal characteristics.",
 };
 
-export async function ensureSeedBusinesses() {
+/** First visit: admins get the Redux example, everyone else a blank business to fill in. */
+export async function ensureSeedBusinesses(ownerId: string, admin: boolean) {
   await tx(async (t) => {
     await t.query("SELECT pg_advisory_xact_lock(727275)");
-    const [{ n }] = await t.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM businesses");
+    const [{ n }] = await t.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM businesses WHERE owner_id = $1", [ownerId]);
     if (n > 0) return;
-    const ins = `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, is_active)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`;
+    const ins = `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, is_active, owner_id)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`;
     const r = REDUX_DEFAULT;
-    await t.query(ins, [r.name, r.website, r.product_description, r.icp, JSON.stringify(r.industries), JSON.stringify(r.buyer_roles), JSON.stringify(r.secondary_relationships), r.exclusions, 1]);
-    await t.query(ins, ["Foodfluence", null, "Placeholder — fill in to test a second ICP.", null, "[]", "[]", "[]", null, 0]);
+    if (admin) {
+      await t.query(ins, [r.name, r.website, r.product_description, r.icp, JSON.stringify(r.industries), JSON.stringify(r.buyer_roles), JSON.stringify(r.secondary_relationships), r.exclusions, 1, ownerId]);
+    } else {
+      await t.query(ins, ["My business", null, null, null, "[]", "[]", "[]", null, 1, ownerId]);
+    }
   });
 }
 
 export async function listBusinesses(): Promise<Business[]> {
-  let rows = await q<BusinessRow>("SELECT * FROM businesses ORDER BY id");
+  const u = await requireUser();
+  const sql = "SELECT * FROM businesses WHERE owner_id = $1 ORDER BY id";
+  let rows = await q<BusinessRow>(sql, [u.id]);
   if (!rows.length) {
-    await ensureSeedBusinesses();
-    rows = await q<BusinessRow>("SELECT * FROM businesses ORDER BY id");
+    await ensureSeedBusinesses(u.id, Boolean(u.is_admin));
+    rows = await q<BusinessRow>(sql, [u.id]);
   }
   return rows.map(parseBiz);
 }
@@ -104,45 +114,48 @@ export async function saveBusiness(b: Omit<Business, "is_active" | "id"> & { id:
   const vals = [b.name, b.website, b.product_description, b.icp, JSON.stringify(b.industries), JSON.stringify(b.buyer_roles), JSON.stringify(b.secondary_relationships), b.exclusions];
   if (b.id) {
     await q(
-      `UPDATE businesses SET name=$1, website=$2, product_description=$3, icp=$4, industries=$5, buyer_roles=$6, secondary_relationships=$7, exclusions=$8, updated_at=${SQL_NOW} WHERE id=$9`,
-      [...vals, b.id],
+      `UPDATE businesses SET name=$1, website=$2, product_description=$3, icp=$4, industries=$5, buyer_roles=$6, secondary_relationships=$7, exclusions=$8, updated_at=${SQL_NOW} WHERE id=$9 AND owner_id=$10`,
+      [...vals, b.id, await me()],
     );
     return b.id;
   }
   const r = await one<{ id: number }>(
-    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-    vals,
+    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    [...vals, await me()],
   );
   return r!.id;
 }
 
 export async function setActiveBusiness(id: number) {
+  const owner = await me();
   await tx(async (t) => {
-    await t.query("UPDATE businesses SET is_active = 0");
+    if (!(await t.query("SELECT id FROM businesses WHERE id = $1 AND owner_id = $2", [id, owner])).length) throw new Error("Unknown business.");
+    await t.query("UPDATE businesses SET is_active = 0 WHERE owner_id = $1", [owner]);
     await t.query("UPDATE businesses SET is_active = 1 WHERE id = $1", [id]);
   });
 }
 
 // ---------- posts ----------
 
-async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, category: string | null = null) {
+async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId: string, category: string | null = null) {
   await t.query(
-    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, fetched_at)
-     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${SQL_NOW})
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, fetched_at)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, ${SQL_NOW})
      ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
        reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at,
-       category=COALESCE(posts.category, excluded.category)`,
-    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src],
+       category=COALESCE(posts.category, excluded.category), owner_id=COALESCE(posts.owner_id, excluded.owner_id)`,
+    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId],
   );
 }
 
 export async function syncRecentPosts(limit = 20) {
+  const owner = await me();
   const s = await source();
   const posts = await s.recentPosts(limit);
   await tx(async (t) => {
     for (const p of posts) {
       const cat = s.mode === "synthetic" ? (SYNTHETIC_POSTS.find((x) => x.platformPostId === p.platformPostId)?.category ?? null) : null;
-      await upsertPost(t, p, s.mode, cat);
+      await upsertPost(t, p, s.mode, owner, cat);
     }
   });
   return posts.length;
@@ -151,15 +164,16 @@ export async function syncRecentPosts(limit = 20) {
 export async function addPostByUrl(input: string) {
   const id = parsePostId(input);
   if (!id) throw new Error("That doesn't look like an X post URL or ID.");
-  if (await one("SELECT id FROM posts WHERE id = $1", [`x:${id}`])) return `x:${id}`;
+  const owner = await me();
+  if (await one("SELECT id FROM posts WHERE id = $1 AND owner_id = $2", [`x:${id}`, owner])) return `x:${id}`;
   const p = await (await source()).post(id);
   if (!p) throw new Error("Post not found (or not available in synthetic mode).");
-  await upsertPost({ query: q }, p, await dataMode());
+  await upsertPost({ query: q }, p, await dataMode(), owner);
   return `x:${id}`;
 }
 
 export async function setPostCategory(postId: string, category: string | null) {
-  await q("UPDATE posts SET category = $1 WHERE id = $2", [category || null, postId]);
+  await q("UPDATE posts SET category = $1 WHERE id = $2 AND owner_id = $3", [category || null, postId, await me()]);
 }
 
 export interface PostRow {
@@ -198,11 +212,11 @@ const POST_SELECT = `SELECT p.*,
  FROM posts p`;
 
 export async function listPosts(businessId: number, mode?: DataMode): Promise<PostRow[]> {
-  return q<PostRow>(`${POST_SELECT} WHERE p.source = $2 ORDER BY p.created_at DESC`, [businessId, mode ?? (await dataMode())]);
+  return q<PostRow>(`${POST_SELECT} WHERE p.source = $2 AND p.owner_id = $3 ORDER BY p.created_at DESC`, [businessId, mode ?? (await dataMode()), await me()]);
 }
 
 export async function getPost(id: string, businessId: number): Promise<PostRow | null> {
-  return (await one<PostRow>(`${POST_SELECT} WHERE p.id = $2`, [businessId, id])) ?? null;
+  return (await one<PostRow>(`${POST_SELECT} WHERE p.id = $2 AND p.owner_id = $3`, [businessId, id, await me()])) ?? null;
 }
 
 export function previewEngagementImport(post: PostRow) {
@@ -251,7 +265,7 @@ export async function storeEngagement(
 }
 
 export async function importEngagement(postId: string) {
-  const row = await one<PostRow & { author_id: string }>("SELECT * FROM posts WHERE id = $1", [postId]);
+  const row = await one<PostRow & { author_id: string }>("SELECT * FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]);
   if (!row) throw new Error("Unknown post.");
   if (row.source === "live" && !gates.liveEngagement()) {
     throw new Error("Live engagement retrieval is disabled (X_LIVE_ENGAGEMENT=off) until X confirms the use case.");
@@ -318,11 +332,11 @@ export interface Write {
 
 export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode }): Promise<AudienceRow[]> {
   const mode = opts.mode ?? (await dataMode());
-  const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode];
+  const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode, await me()];
   let where = "a.source = $3";
   if (opts.postId) {
     params.push(opts.postId);
-    where += " AND e.post_id = $4";
+    where += " AND e.post_id = $5";
   }
   return q<AudienceRow>(
     `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.fetched_at, a.source,
@@ -337,6 +351,7 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
      FROM accounts a
      JOIN engagements e ON e.account_id = a.id
+     JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4
      LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      WHERE ${where}
@@ -458,7 +473,7 @@ export async function costLedger(mode: DataMode, limit = 50) {
     events: number;
     est_cost_usd: number;
     note: string | null;
-  }>("SELECT * FROM api_calls WHERE mode = $1 ORDER BY id DESC LIMIT $2", [mode, limit]);
+  }>("SELECT * FROM api_calls WHERE mode = $1 AND owner_id = $3 ORDER BY id DESC LIMIT $2", [mode, limit, await me()]);
 }
 
 // ---------- compliance ----------
@@ -475,18 +490,24 @@ export async function deletePostAndEngagement(platformPostId: string) {
   });
 }
 
-/** Purge every piece of X content for a mode (used on disconnect / access termination). */
-export async function purgeXData(mode: DataMode) {
+/** Purge the signed-in user's X content for a mode (used on disconnect / access termination). */
+export async function purgeXData(mode: DataMode, ownerId?: string) {
+  const owner = ownerId ?? (await me());
   await tx(async (t) => {
-    await t.query("DELETE FROM posts WHERE source = $1", [mode]);
-    await t.query("DELETE FROM accounts WHERE source = $1", [mode]);
-    if (mode === "live") await t.query("DELETE FROM webhook_events");
+    await t.query("DELETE FROM posts WHERE source = $1 AND owner_id = $2", [mode, owner]);
+    // Profiles are shared between users: drop only those nobody's posts reference any more.
+    await t.query("DELETE FROM accounts WHERE source = $1 AND id NOT IN (SELECT DISTINCT account_id FROM engagements)", [mode]);
   });
 }
 
 export async function resetSynthetic() {
   await purgeXData("synthetic");
-  await q("DELETE FROM api_calls WHERE mode = 'synthetic'");
+  await q("DELETE FROM api_calls WHERE mode = 'synthetic' AND owner_id = $1", [await me()]);
+}
+
+/** Throws unless the post belongs to the signed-in user. */
+export async function assertOwnPost(postId: string) {
+  if (!(await one("SELECT id FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]))) throw new Error("Unknown post.");
 }
 
 export type { EngagementType };

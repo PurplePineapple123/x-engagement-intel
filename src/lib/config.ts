@@ -28,11 +28,20 @@ export const env = {
   clientSecret: () => process.env.X_CLIENT_SECRET ?? "",
   redirectUri: () => process.env.X_REDIRECT_URI ?? "http://localhost:3000/api/auth/x/callback",
   appOwner: () => (process.env.X_AUTH_USER_IS_APP_OWNER ?? "true").toLowerCase() === "true",
+  /** Default live spend cap per user (X + Claude), in USD. Admins can override it per user. */
   budgetUsd: () => Number(process.env.APP_BUDGET_USD ?? "10"),
   encryptionKey: () => process.env.TOKEN_ENCRYPTION_KEY ?? "",
   /** Days after which a stored engaged-account profile is considered stale and hidden until refreshed. */
   /** Claude model used for scoring. */
   scoringModel: () => process.env.AI_SCORING_MODEL || "claude-opus-5-5",
+  /** Comma list of X handles that may always sign in and manage invites. */
+  adminUsernames: () =>
+    (process.env.ADMIN_X_USERNAMES ?? "")
+      .split(",")
+      .map((s) => s.trim().replace(/^@/, "").toLowerCase())
+      .filter(Boolean),
+  /** Local only: a "Continue as demo user" button on the sign-in page. Never on Vercel. */
+  devLogin: () => flag("DEV_LOGIN") && !process.env.VERCEL,
   profileMaxAgeDays: () => Number(process.env.PROFILE_MAX_AGE_DAYS ?? "30"),
 };
 

@@ -5,6 +5,7 @@ import {
   activeBusiness,
   addOutcome,
   addPostByUrl,
+  assertOwnPost,
   importEngagement,
   purgeXData,
   removeOutcome,
@@ -17,6 +18,8 @@ import {
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
 import { gates } from "@/lib/config";
+import { q } from "@/lib/db";
+import { requireUser } from "@/lib/session";
 import { scorePost, setUserVerdict, type Verdict } from "@/lib/scoring";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
@@ -53,6 +56,7 @@ export async function importEngagementAction(postId: string): Promise<ActionResu
 
 export async function scorePostAction(postId: string, rescore = false): Promise<ActionResult> {
   return run(async () => {
+    await assertOwnPost(postId);
     const s = await scorePost(postId, await activeBusiness(), { rescore });
     return `Scored ${s.scored} people ($${s.costUsd.toFixed(3)}).`;
   });
@@ -132,5 +136,50 @@ export async function resetSyntheticAction(): Promise<ActionResult> {
     await resetSynthetic();
     await syncRecentPosts(20);
     return "Synthetic data reset.";
+  });
+}
+
+// ---------- team (admins only) ----------
+
+async function requireAdmin() {
+  const u = await requireUser();
+  if (!u.is_admin) throw new Error("Only admins can manage the team.");
+  return u;
+}
+
+const handle = (v: string) => v.trim().replace(/^@/, "").replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//, "").split(/[/?]/)[0].toLowerCase();
+
+export async function inviteAction(username: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireAdmin();
+    const h = handle(username);
+    if (!/^[a-z0-9_]{1,15}$/.test(h)) throw new Error("That doesn't look like an X handle.");
+    await q("INSERT INTO invites (username, invited_by) VALUES ($1,$2) ON CONFLICT (username) DO NOTHING", [h, u.username]);
+    return `Invited @${h}. They can now sign in with X.`;
+  });
+}
+
+export async function uninviteAction(username: string): Promise<ActionResult> {
+  return run(async () => {
+    await requireAdmin();
+    await q("DELETE FROM invites WHERE username = $1", [handle(username)]);
+  });
+}
+
+/** Removes someone's access: their tokens and invite go; their data stays until purged. */
+export async function removeUserAction(userId: string): Promise<ActionResult> {
+  return run(async () => {
+    const me = await requireAdmin();
+    if (userId === me.id) throw new Error("You can't remove yourself.");
+    const row = await q<{ username: string }>("DELETE FROM users WHERE id = $1 AND is_admin = 0 RETURNING username", [userId]);
+    if (row[0]) await q("DELETE FROM invites WHERE username = $1", [row[0].username.toLowerCase()]);
+  });
+}
+
+export async function setUserBudgetAction(userId: string, usd: number | null): Promise<ActionResult> {
+  return run(async () => {
+    await requireAdmin();
+    if (usd != null && !(usd >= 0 && usd <= 1000)) throw new Error("Budget must be between $0 and $1,000.");
+    await q("UPDATE users SET budget_usd = $1 WHERE id = $2", [usd, userId]);
   });
 }

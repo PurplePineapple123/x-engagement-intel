@@ -4,6 +4,7 @@ import { one, q } from "@/lib/db";
 import { env } from "@/lib/config";
 import { base64url, decrypt, encrypt } from "@/lib/crypto";
 import { SQL_NOW } from "@/lib/schema";
+import { currentUser } from "@/lib/session";
 import { X_AUTHORIZE_URL, X_REVOKE_URL, X_SCOPES, X_TOKEN_URL } from "./fields";
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -37,7 +38,7 @@ export async function consumeState(state: string): Promise<string | null> {
   return row.code_verifier;
 }
 
-interface TokenResponse {
+export interface TokenResponse {
   access_token: string;
   refresh_token?: string;
   expires_in: number;
@@ -65,24 +66,50 @@ export function exchangeCode(code: string, verifier: string) {
   return tokenRequest({ grant_type: "authorization_code", code, redirect_uri: env.redirectUri(), code_verifier: verifier });
 }
 
-export async function saveConnection(t: TokenResponse, me: { id: string; username: string; name: string | null; avatarUrl: string | null }) {
+export interface XMe {
+  id: string;
+  username: string;
+  name: string | null;
+  avatarUrl: string | null;
+}
+
+/** Who may sign in: existing users, invited handles, and admins named in ADMIN_X_USERNAMES. */
+export async function maySignIn(me: XMe): Promise<{ ok: boolean; admin: boolean }> {
+  const handle = me.username.toLowerCase();
+  const admin = env.adminUsernames().includes(handle);
+  if (admin) return { ok: true, admin };
+  if (await one("SELECT id FROM users WHERE id = $1", [me.id])) return { ok: true, admin: false };
+  if (await one("SELECT username FROM invites WHERE username = $1", [handle])) return { ok: true, admin: false };
+  return { ok: false, admin: false };
+}
+
+/** Creates or updates the user on sign-in and stores their X tokens (encrypted). */
+export async function saveUser(t: TokenResponse | null, me: XMe, admin: boolean) {
   await q(
-    `INSERT INTO connections (platform, platform_user_id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes)
-     VALUES ('x',$1,$2,$3,$4,$5,$6,$7,$8)
-     ON CONFLICT(platform) DO UPDATE SET platform_user_id=excluded.platform_user_id, username=excluded.username, name=excluded.name,
-       avatar_url=excluded.avatar_url, access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc,
-       expires_at=excluded.expires_at, scopes=excluded.scopes, connected_at=${SQL_NOW}`,
+    `INSERT INTO users (id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes, is_admin, last_login_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,${SQL_NOW})
+     ON CONFLICT(id) DO UPDATE SET username=excluded.username, name=excluded.name, avatar_url=excluded.avatar_url,
+       access_token_enc=COALESCE(excluded.access_token_enc, users.access_token_enc),
+       refresh_token_enc=COALESCE(excluded.refresh_token_enc, users.refresh_token_enc),
+       expires_at=COALESCE(excluded.expires_at, users.expires_at), scopes=COALESCE(excluded.scopes, users.scopes),
+       is_admin=GREATEST(users.is_admin, excluded.is_admin), last_login_at=excluded.last_login_at`,
     [
       me.id,
       me.username,
       me.name,
       me.avatarUrl,
-      encrypt(t.access_token),
-      t.refresh_token ? encrypt(t.refresh_token) : null,
-      Date.now() + t.expires_in * 1000,
-      t.scope,
+      t ? encrypt(t.access_token) : null,
+      t?.refresh_token ? encrypt(t.refresh_token) : null,
+      t ? Date.now() + t.expires_in * 1000 : null,
+      t?.scope ?? null,
+      admin ? 1 : 0,
     ],
   );
+  // Data from before multi-user has no owner: it belongs to the first admin who signs in.
+  const u = await one<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = $1", [me.id]);
+  if (u?.is_admin) {
+    for (const table of ["businesses", "posts", "api_calls"]) await q(`UPDATE ${table} SET owner_id = $1 WHERE owner_id IS NULL`, [me.id]);
+  }
 }
 
 export interface Connection {
@@ -93,38 +120,46 @@ export interface Connection {
   scopes: string | null;
   connected_at: string;
   expires_at: number | null;
+  is_admin: number;
 }
 
+/** The signed-in user's X connection (null when signed out or tokens were removed). */
 export async function getConnection(): Promise<Connection | null> {
-  return (
-    (await one<Connection>(
-      "SELECT platform_user_id, username, name, avatar_url, scopes, connected_at, expires_at::float8 AS expires_at FROM connections WHERE platform='x'",
-    )) ?? null
-  );
+  const u = await currentUser();
+  if (!u?.connected) return null;
+  return { platform_user_id: u.id, username: u.username, name: u.name, avatar_url: u.avatar_url, scopes: u.scopes, connected_at: u.created_at, expires_at: u.expires_at, is_admin: u.is_admin };
 }
 
-/** Returns a valid access token, refreshing it if it expires within 2 minutes. */
+/** Returns a valid access token for the signed-in user, refreshing it if it expires within 2 minutes. */
 export async function accessToken(): Promise<string> {
-  const row = await one<{ access_token_enc: string; refresh_token_enc: string | null; expires_at: number }>(
-    "SELECT access_token_enc, refresh_token_enc, expires_at::float8 AS expires_at FROM connections WHERE platform='x'",
-  );
-  if (!row) throw new Error("X account is not connected.");
+  const u = await currentUser();
+  const row = u
+    ? await one<{ access_token_enc: string | null; refresh_token_enc: string | null; expires_at: number }>(
+        "SELECT access_token_enc, refresh_token_enc, expires_at::float8 AS expires_at FROM users WHERE id = $1",
+        [u.id],
+      )
+    : undefined;
+  if (!u || !row?.access_token_enc) throw new Error("X account is not connected.");
   if (row.expires_at - Date.now() > 120_000) return decrypt(row.access_token_enc);
-  if (!row.refresh_token_enc) throw new Error("X access token expired and no refresh token is stored. Reconnect.");
+  if (!row.refresh_token_enc) throw new Error("X access token expired and no refresh token is stored. Sign in again.");
   const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: decrypt(row.refresh_token_enc) });
-  await q("UPDATE connections SET access_token_enc=$1, refresh_token_enc=COALESCE($2, refresh_token_enc), expires_at=$3 WHERE platform='x'", [
+  await q("UPDATE users SET access_token_enc=$1, refresh_token_enc=COALESCE($2, refresh_token_enc), expires_at=$3 WHERE id=$4", [
     encrypt(t.access_token),
     t.refresh_token ? encrypt(t.refresh_token) : null,
     Date.now() + t.expires_in * 1000,
+    u.id,
   ]);
   return t.access_token;
 }
 
-/** Best-effort token revocation, then always delete the stored tokens. */
+/** Revokes the signed-in user's X tokens (best effort) and deletes them. */
 export async function disconnect(): Promise<{ revoked: boolean }> {
   let revoked = false;
-  const row = await one<{ access_token_enc: string; refresh_token_enc: string | null }>(
-    "SELECT access_token_enc, refresh_token_enc FROM connections WHERE platform='x'",
+  const u = await currentUser();
+  if (!u) return { revoked };
+  const row = await one<{ access_token_enc: string | null; refresh_token_enc: string | null }>(
+    "SELECT access_token_enc, refresh_token_enc FROM users WHERE id = $1",
+    [u.id],
   );
   if (row && env.clientId()) {
     for (const [enc, hint] of [
@@ -144,6 +179,10 @@ export async function disconnect(): Promise<{ revoked: boolean }> {
       }
     }
   }
-  await q("DELETE FROM connections WHERE platform='x'");
+  await forgetTokens(u.id);
   return { revoked };
+}
+
+export async function forgetTokens(userId: string) {
+  await q("UPDATE users SET access_token_enc=NULL, refresh_token_enc=NULL, expires_at=NULL WHERE id = $1", [userId]);
 }
