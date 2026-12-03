@@ -9,8 +9,8 @@ import { getConnection } from "@/lib/platforms/x/oauth";
 import { X_SCOPES } from "@/lib/platforms/x/fields";
 
 const ERRORS: Record<string, string> = {
-  gate: "Live reads are off. Set X_LIVE_OWN_READS=on in .env.local and restart.",
-  credentials: "X_CLIENT_ID, X_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY must be set in .env.local.",
+  gate: "Live reads are off. Set X_LIVE_OWN_READS=on in the Vercel env vars (or .env.local) and redeploy.",
+  credentials: "X_CLIENT_ID, X_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY must be set in the Vercel env vars (or .env.local).",
   invalid_state: "OAuth state check failed or expired. Try connecting again.",
   token_exchange_failed: "Token exchange failed. Check the client ID/secret and that the callback URL matches the X app settings exactly.",
   access_denied: "You cancelled the authorization on X.",
@@ -62,7 +62,7 @@ export default async function ConnectPage(props: PageProps<"/connect">) {
               >
                 {conn ? "Reconnect X" : "Connect X account"}
               </a>
-              {!creds && <span className="text-xs text-muted-foreground">Add credentials to .env.local first.</span>}
+              {!creds && <span className="text-xs text-muted-foreground">Add the X credentials first.</span>}
               {creds && !gates.liveOwnReads() && <span className="text-xs text-muted-foreground">Set X_LIVE_OWN_READS=on to enable.</span>}
             </div>
             <div className="text-xs text-muted-foreground">
@@ -75,7 +75,7 @@ export default async function ConnectPage(props: PageProps<"/connect">) {
         <Card>
           <CardHeader>
             <CardTitle>Gates</CardTitle>
-            <CardDescription>Set in .env.local; restart the dev server after changing.</CardDescription>
+            <CardDescription>Set as env vars in Vercel (or .env.local locally); redeploy after changing.</CardDescription>
           </CardHeader>
           <CardContent>
             <ul className="flex flex-col gap-3 text-xs">
