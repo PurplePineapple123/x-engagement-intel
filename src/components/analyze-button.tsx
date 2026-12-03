@@ -24,19 +24,24 @@ export function AnalyzeButton(props: {
   remaining: number;
   blockedReason?: string | null;
   size?: "sm" | "default";
+  /** On the post page itself there is nothing to navigate to. */
+  hideReview?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
   const href = `/posts/${encodeURIComponent(props.postId)}`;
+  const done = () => (props.hideReview ? router.refresh() : router.push(href));
 
   if (props.analysed && !open) {
     return (
       <div className="flex gap-1">
-        <Button size="sm" variant="outline" onClick={() => router.push(href)}>
-          Review audience
-        </Button>
+        {!props.hideReview && (
+          <Button size="sm" variant="outline" onClick={() => router.push(href)}>
+            View leads
+          </Button>
+        )}
         <Button size="sm" variant="ghost" onClick={() => setOpen(true)} title="Re-fetch engagement">
           Refresh
         </Button>
@@ -46,7 +51,7 @@ export function AnalyzeButton(props: {
   if (!open) {
     return (
       <Button size="sm" onClick={() => setOpen(true)}>
-        Analyze audience
+        Find leads
       </Button>
     );
   }
@@ -54,10 +59,10 @@ export function AnalyzeButton(props: {
   return (
     <div className="relative inline-block">
     <Button size="sm" variant="outline" disabled>
-      {props.analysed ? "Refresh" : "Analyze audience"}
+      {props.analysed ? "Refresh" : "Find leads"}
     </Button>
-    <div className="absolute right-0 top-full z-20 mt-1 w-80 rounded-md border border-border bg-card p-3 text-left text-xs shadow-lg">
-      <div className="mb-2 font-medium">{props.mode === "live" ? "Estimated X API cost (worst case)" : "Simulated cost (synthetic, not billed)"}</div>
+    <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
+      <div className="mb-2 font-medium">{props.mode === "live" ? "Estimated cost (worst case)" : "Simulated cost (sample data, not billed)"}</div>
       <ul className="mb-2 space-y-1">
         {props.estimate.lines.map((l) => (
           <li key={l.label} className="flex justify-between gap-2 text-muted-foreground">
@@ -65,17 +70,17 @@ export function AnalyzeButton(props: {
             <span className="tabular-nums">${l.cost.toFixed(3)}</span>
           </li>
         ))}
+        {props.aiEstimate != null && (
+          <li className="flex justify-between gap-2 text-muted-foreground">
+            <span>AI scoring (Claude)</span>
+            <span className="tabular-nums">${props.aiEstimate.toFixed(3)}</span>
+          </li>
+        )}
       </ul>
       <div className="mb-2 flex justify-between border-t border-border pt-2 font-medium">
         <span>Total</span>
-        <span className="tabular-nums">${props.estimate.total.toFixed(3)}</span>
+        <span className="tabular-nums">${(props.estimate.total + (props.aiEstimate ?? 0)).toFixed(3)}</span>
       </div>
-      {props.aiEstimate != null && (
-        <div className="mb-2 flex justify-between gap-2 text-muted-foreground">
-          <span>Then AI scoring (Claude)</span>
-          <span className="tabular-nums">~${props.aiEstimate.toFixed(3)}</span>
-        </div>
-      )}
       {props.mode === "live" && <div className="mb-2 text-muted-foreground">Budget remaining: ${props.remaining.toFixed(3)}</div>}
       {props.blockedReason && <div className="mb-2 text-amber-700 dark:text-amber-400">{props.blockedReason}</div>}
       {over && <div className="mb-2 text-rose-600">Exceeds the remaining budget.</div>}
@@ -90,7 +95,10 @@ export function AnalyzeButton(props: {
           onClick={() =>
             start(async () => {
               const r = await importEngagementAction(props.postId);
-              if (r.ok) router.push(href);
+              if (r.ok) {
+                setOpen(false);
+                done();
+              }
               else setErr(r.error);
             })
           }

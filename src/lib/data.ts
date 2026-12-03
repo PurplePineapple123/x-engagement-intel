@@ -180,6 +180,7 @@ export interface PostRow {
   accessible: number;
   reviewed: number;
   relevant: number;
+  qualified: number;
   cost: number;
 }
 
@@ -191,6 +192,8 @@ const POST_SELECT = `SELECT p.*,
       WHERE e.post_id = p.id AND r.classification IS NOT NULL) AS reviewed,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = $1
       WHERE e.post_id = p.id AND r.classification IN (${REL_SQL})) AS relevant,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
+      WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified,
    (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost
  FROM posts p`;
 

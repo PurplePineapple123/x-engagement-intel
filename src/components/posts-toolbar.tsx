@@ -24,7 +24,7 @@ export function PostsToolbar({ mode, syncEstimate }: { mode: "live" | "synthetic
             });
           }}
         >
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a post URL from your account" className="h-8 w-72 text-xs" />
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a post URL from your account" className="h-9 w-72 bg-card text-sm" />
           <Button size="sm" variant="outline" disabled={pending || !url}>
             Add post
           </Button>

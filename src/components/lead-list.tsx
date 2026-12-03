@@ -1,0 +1,196 @@
+"use client";
+
+import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search } from "lucide-react";
+import { Avatar } from "./avatar";
+import { cn, compact } from "@/lib/utils";
+import { userVerdictAction } from "@/app/actions";
+import type { AudienceItem } from "./audience-table";
+
+type Verdict = "qualified" | "maybe" | "not";
+
+const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
+  { value: "qualified", label: "Qualified", dot: "bg-emerald-500" },
+  { value: "maybe", label: "Maybe", dot: "bg-amber-400" },
+  { value: "not", label: "Not a fit", dot: "bg-zinc-400" },
+  { value: "unscored", label: "Not scored", dot: "bg-zinc-200" },
+];
+
+const VERDICT_STYLE: Record<Verdict, { label: string; on: string; bar: string }> = {
+  qualified: { label: "Qualified", on: "bg-emerald-600 text-white border-emerald-600", bar: "bg-emerald-500" },
+  maybe: { label: "Maybe", on: "bg-amber-500 text-white border-amber-500", bar: "bg-amber-400" },
+  not: { label: "Not a fit", on: "bg-zinc-700 text-white border-zinc-700", bar: "bg-zinc-300" },
+};
+
+const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string }> = {
+  reply: { icon: MessageCircle, label: "Replied" },
+  quote: { icon: Quote, label: "Quoted" },
+  repost: { icon: Repeat2, label: "Reposted" },
+  like: { icon: Heart, label: "Liked" },
+};
+const ENGAGEMENT_ORDER = ["reply", "quote", "repost", "like"];
+
+const verdictOf = (r: AudienceItem) => (r.user_verdict ?? r.ai_verdict) as Verdict | null;
+
+/** The lead list: one card per person, sorted by score, filtered by verdict tab. */
+export function LeadList({ items, postLabels }: { items: AudienceItem[]; postLabels?: Record<string, string> }) {
+  const [, start] = useTransition();
+  const [rows, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
+    state.map((r) => (r.account_id === p.id ? { ...r, user_verdict: p.verdict } : r)),
+  );
+  const counts = useMemo(() => {
+    const c = { qualified: 0, maybe: 0, not: 0, unscored: 0 };
+    for (const r of rows) c[verdictOf(r) ?? "unscored"]++;
+    return c;
+  }, [rows]);
+  // Multi-select: show anyone whose verdict is ticked. Defaults to Qualified + Maybe when anything is scored.
+  const [shown, setShown] = useState<Set<string>>(
+    () => new Set(counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
+  );
+  const toggle = (k: string) =>
+    setShown((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  const [q, setQ] = useState("");
+
+  const visible = useMemo(() => {
+    const needle = q.toLowerCase();
+    return rows.filter((r) => {
+      if (!shown.has(verdictOf(r) ?? "unscored")) return false;
+      if (!needle) return true;
+      return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
+    });
+  }, [rows, shown, q]);
+
+  const correct = (r: AudienceItem, value: Verdict) =>
+    start(async () => {
+      const v = value === r.ai_verdict ? null : value;
+      apply({ id: r.account_id, verdict: v });
+      await userVerdictAction(r.account_id, v);
+    });
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
+            const on = shown.has(f.value);
+            return (
+              <label
+                key={f.value}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm select-none transition-colors",
+                  on ? "border-foreground/20 bg-card text-foreground shadow-sm" : "border-border bg-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <input type="checkbox" checked={on} onChange={() => toggle(f.value)} className="size-3.5 accent-foreground" />
+                <span className={cn("size-2 rounded-full", f.dot)} />
+                {f.label}
+                <span className="tabular-nums text-muted-foreground">{counts[f.value]}</span>
+              </label>
+            );
+          })}
+        </div>
+        <label className="relative ml-auto">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search name, role, company, bio"
+            className="h-9 w-72 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
+          />
+        </label>
+      </div>
+
+      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+        {visible.map((r) => {
+          const v = verdictOf(r);
+          const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
+          const wrote = r.wrote?.split("\n---\n")[0];
+          return (
+            <li key={r.account_id} className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-4 hover:bg-muted/30">
+              <div className="flex min-w-0 gap-3">
+                <Avatar src={r.avatar_url} name={r.username} size={40} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-medium">{r.name ?? `@${r.username}`}</span>
+                    <span className="text-sm text-muted-foreground">@{r.username}</span>
+                    {r.followers != null && <span className="text-xs text-muted-foreground">· {compact(r.followers)} followers</span>}
+                  </div>
+                  {(r.ai_role || r.ai_company) && (
+                    <div className="mt-0.5 text-sm font-medium text-foreground/80">{[r.ai_role, r.ai_company].filter(Boolean).join(" at ")}</div>
+                  )}
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {r.ai_reason ?? (r.protected ? "Protected account: not scored." : (r.bio ?? "No bio."))}
+                  </p>
+                  {wrote && (
+                    <blockquote className="mt-2 border-l-2 border-border pl-3 text-sm text-foreground/80 italic line-clamp-3">{wrote}</blockquote>
+                  )}
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                    {types.map((t) => {
+                      const E = ENGAGEMENT[t];
+                      return (
+                        <span key={t} className="inline-flex items-center gap-1">
+                          <E.icon className="size-3.5" />
+                          {E.label}
+                        </span>
+                      );
+                    })}
+                    {postLabels && r.post_ids && (
+                      <span className="truncate" title={r.post_ids.split(",").map((p) => postLabels[p] ?? p).join("\n")}>
+                        on {r.post_ids.split(",").length === 1 ? (postLabels[r.post_ids] ?? "1 post") : `${r.post_ids.split(",").length} posts`}
+                      </span>
+                    )}
+                    {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-end gap-2">
+                {r.ai_score != null && v && (
+                  <div className="flex items-center gap-2" title="AI fit score">
+                    <div className="h-1.5 w-20 rounded-full bg-muted">
+                      <div className={cn("h-1.5 rounded-full", VERDICT_STYLE[v].bar)} style={{ width: `${r.ai_score}%` }} />
+                    </div>
+                    <span className="w-6 text-right text-sm font-medium tabular-nums">{r.ai_score}</span>
+                  </div>
+                )}
+                {r.ai_verdict && (
+                  <div className="inline-flex overflow-hidden rounded-md border border-border text-xs">
+                    {(Object.keys(VERDICT_STYLE) as Verdict[]).map((k) => (
+                      <button
+                        key={k}
+                        onClick={() => correct(r, k)}
+                        title={k === r.ai_verdict ? "AI's verdict" : `Mark as ${VERDICT_STYLE[k].label}`}
+                        className={cn(
+                          "border-l border-border px-2 py-1 first:border-l-0",
+                          v === k ? VERDICT_STYLE[k].on : "bg-background text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {VERDICT_STYLE[k].label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {r.source === "live" && (
+                  <a
+                    href={`https://x.com/${r.username}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Open on X <ExternalLink className="size-3" />
+                  </a>
+                )}
+              </div>
+            </li>
+          );
+        })}
+        {visible.length === 0 && <li className="px-5 py-12 text-center text-sm text-muted-foreground">{shown.size === 0 ? "Tick a verdict above to see people." : "Nobody matches."}</li>}
+      </ul>
+    </div>
+  );
+}

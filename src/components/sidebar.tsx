@@ -8,7 +8,7 @@ import { Avatar } from "./avatar";
 
 const NAV = [
   { href: "/", label: "Posts", icon: FileText },
-  { href: "/audience", label: "Audience", icon: Users },
+  { href: "/audience", label: "All leads", icon: Users },
   { href: "/economics", label: "Economics", icon: BarChart3 },
   { href: "/business", label: "Business & ICP", icon: Building2 },
   { href: "/connect", label: "Connection & compliance", icon: Plug },
