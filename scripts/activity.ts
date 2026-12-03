@@ -48,7 +48,7 @@ async function main() {
     case "revalidate-webhook":
       return call("PUT", `/webhooks/${a}`, appToken());
     case "subscribe": {
-      const me = getConnection();
+      const me = await getConnection();
       if (!me) throw new Error("Connect your X account in the app first.");
       const eventType = b ?? "like.create";
       const filter: Record<string, string> = { user_id: me.platform_user_id };

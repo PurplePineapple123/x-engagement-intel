@@ -13,7 +13,7 @@ export async function GET(req: Request) {
 
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
-  const verifier = consumeState(state);
+  const verifier = await consumeState(state);
   if (!verifier || !code) return back("error=invalid_state");
 
   try {
@@ -23,10 +23,10 @@ export async function GET(req: Request) {
       cache: "no-store",
     });
     const body = (await res.json()) as { data?: XUser };
-    recordCall({ platform: "x", mode: "live", endpoint: "GET /users/me", status: res.status, usage: res.ok ? { userReads: 1 } : {} });
+    await recordCall({ platform: "x", mode: "live", endpoint: "GET /users/me", status: res.status, usage: res.ok ? { userReads: 1 } : {} });
     if (!res.ok || !body.data) return back(`error=${encodeURIComponent(`users/me ${res.status}`)}`);
     const me = mapUser(body.data);
-    saveConnection(token, { id: me.platformUserId, username: me.username, name: me.name, avatarUrl: me.avatarUrl });
+    await saveConnection(token, { id: me.platformUserId, username: me.username, name: me.name, avatarUrl: me.avatarUrl });
     return back("connected=1");
   } catch (e) {
     console.error("[x oauth] callback failed:", e instanceof Error ? e.message : e);

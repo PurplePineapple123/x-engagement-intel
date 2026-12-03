@@ -19,7 +19,7 @@ const ERRORS: Record<string, string> = {
 export default async function ConnectPage(props: PageProps<"/connect">) {
   const sp = await props.searchParams;
   const error = typeof sp.error === "string" ? sp.error : null;
-  const conn = getConnection();
+  const conn = await getConnection();
   const creds = hasXCredentials();
 
   const gateRows = [

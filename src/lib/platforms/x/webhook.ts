@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { db } from "@/lib/db";
+import { q } from "@/lib/db";
 import { env, gates } from "@/lib/config";
 import { recordCall } from "@/lib/costs";
 import { timingSafeEqualStr } from "@/lib/crypto";
@@ -37,35 +37,38 @@ interface ActivityEnvelope {
 
 export type WebhookOutcome = "duplicate" | "discarded_gate_off" | "ignored" | "stored" | "revoked" | "deleted" | "malformed";
 
-export function handleActivityEvent(body: ActivityEnvelope): WebhookOutcome {
+export async function handleActivityEvent(body: ActivityEnvelope): Promise<WebhookOutcome> {
   const d = body.data;
   if (!d?.event_uuid || !d.event_type) return "malformed";
 
-  // Idempotency: X may redeliver; the event UUID is the dedupe key.
-  const seen = db().prepare("SELECT 1 FROM webhook_events WHERE event_id = ?").get(d.event_uuid);
-  if (seen) return "duplicate";
+  // Idempotency: claim the event id first; a redelivery loses the race and is skipped.
+  const claimed = await q("INSERT INTO webhook_events (event_id, event_type, outcome) VALUES ($1,$2,'processing') ON CONFLICT DO NOTHING RETURNING event_id", [
+    d.event_uuid,
+    d.event_type,
+  ]);
+  if (!claimed.length) return "duplicate";
 
-  const outcome = process(d);
-  db().prepare("INSERT OR IGNORE INTO webhook_events (event_id, event_type, outcome) VALUES (?,?,?)").run(d.event_uuid, d.event_type, outcome);
+  const outcome = await process(d);
+  await q("UPDATE webhook_events SET outcome = $2 WHERE event_id = $1", [d.event_uuid, outcome]);
   return outcome;
 }
 
-function process(d: NonNullable<ActivityEnvelope["data"]>): WebhookOutcome {
+async function process(d: NonNullable<ActivityEnvelope["data"]>): Promise<WebhookOutcome> {
   const type = d.event_type!;
 
-  // Revocation is always honoured, even with collection disabled.
+  // Revocation and deletion are always honoured, even with collection disabled.
   if (type === "oauth.revoke") {
-    db().prepare("DELETE FROM connections WHERE platform = 'x'").run();
+    await q("DELETE FROM connections WHERE platform = 'x'");
     return "revoked";
   }
   if (type === "post.delete") {
     const id = (d.payload?.id as string | undefined) ?? (d.payload?.tweet_id as string | undefined);
-    if (id) deletePostAndEngagement(id);
+    if (id) await deletePostAndEngagement(id);
     return "deleted";
   }
 
   if (!gates.activityApi()) return "discarded_gate_off";
-  const me = getConnection();
+  const me = await getConnection();
   if (!me) return "ignored";
 
   const users = new Map((d.includes?.users ?? []).map((u) => [u.id, u]));
@@ -92,28 +95,17 @@ function process(d: NonNullable<ActivityEnvelope["data"]>): WebhookOutcome {
 
   if (!engagerId || !targetPostId || engagerId === me.platform_user_id) return "ignored";
   const user = users.get(engagerId);
-  if (!user) return "ignored"; // no profile in the payload: don't make a paid follow-up lookup automatically
+  if (!user) return "ignored"; // no profile in the payload: never make a paid follow-up lookup automatically
 
   const postId = `x:${targetPostId}`;
-  const known = db().prepare("SELECT 1 FROM posts WHERE id = ?").get(postId);
-  if (!known) {
-    const t = tweets.get(targetPostId);
-    db()
-      .prepare(
-        `INSERT OR IGNORE INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, source, fetched_at)
-         VALUES (?, 'x', ?, ?, ?, ?, ?, 'live', datetime('now'))`,
-      )
-      .run(postId, targetPostId, me.platform_user_id, t?.text ?? "(post not synced yet)", `https://x.com/${me.username}/status/${targetPostId}`, t?.created_at ?? new Date().toISOString());
-  }
-
-  recordCall({ platform: "x", mode: "live", endpoint: `EVENT ${type}`, status: 200, usage: { events: 1 }, eventType: type, postId });
-  storeEngagement(
-    postId,
-    { engaged: [{ type: kind, profile: mapUser(user), occurredAt: d.created_at ?? null }], coverage: {} as never },
-    "live",
-    "activity_event",
+  const t = tweets.get(targetPostId);
+  await q(
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, source)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, 'live') ON CONFLICT (id) DO NOTHING`,
+    [postId, targetPostId, me.platform_user_id, t?.text ?? "(post not synced yet)", `https://x.com/${me.username}/status/${targetPostId}`, t?.created_at ?? new Date().toISOString()],
   );
-  // storeEngagement overwrote coverage with {}; restore null so the post isn't shown as "analysed" by an event alone.
-  db().prepare("UPDATE posts SET coverage = NULL WHERE id = ? AND coverage = '{}'").run(postId);
+
+  await recordCall({ platform: "x", mode: "live", endpoint: `EVENT ${type}`, status: 200, usage: { events: 1 }, eventType: type, postId });
+  await storeEngagement(postId, [{ type: kind, profile: mapUser(user), occurredAt: d.created_at ?? null }], "live", "activity_event");
   return "stored";
 }

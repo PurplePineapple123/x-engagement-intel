@@ -2,11 +2,11 @@ import { PageHeader } from "@/components/page-header";
 import { AudienceTable } from "@/components/audience-table";
 import { activeBusiness, audience, dataMode, listPosts } from "@/lib/data";
 
-export default function AudiencePage() {
-  const biz = activeBusiness();
-  const mode = dataMode();
-  const rows = audience({ businessId: biz.id, mode });
-  const postLabels = Object.fromEntries(listPosts(biz.id, mode).map((p) => [p.id, p.text.slice(0, 40) + (p.text.length > 40 ? "…" : "")]));
+export default async function AudiencePage() {
+  const biz = await activeBusiness();
+  const mode = await dataMode();
+  const rows = await audience({ businessId: biz.id, mode });
+  const postLabels = Object.fromEntries((await listPosts(biz.id, mode)).map((p) => [p.id, p.text.slice(0, 40) + (p.text.length > 40 ? "…" : "")]));
   return (
     <div>
       <PageHeader

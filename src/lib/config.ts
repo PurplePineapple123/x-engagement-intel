@@ -30,7 +30,6 @@ export const env = {
   redirectUri: () => process.env.X_REDIRECT_URI ?? "http://localhost:3000/api/auth/x/callback",
   appOwner: () => (process.env.X_AUTH_USER_IS_APP_OWNER ?? "true").toLowerCase() === "true",
   budgetUsd: () => Number(process.env.APP_BUDGET_USD ?? "10"),
-  databasePath: () => process.env.DATABASE_PATH ?? "./data/app.db",
   encryptionKey: () => process.env.TOKEN_ENCRYPTION_KEY ?? "",
   /** Days after which a stored engaged-account profile is considered stale and hidden until refreshed. */
   profileMaxAgeDays: () => Number(process.env.PROFILE_MAX_AGE_DAYS ?? "30"),

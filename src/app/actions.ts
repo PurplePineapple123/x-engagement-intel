@@ -45,18 +45,21 @@ export async function importEngagementAction(postId: string): Promise<ActionResu
 }
 
 export async function setCategoryAction(postId: string, category: string): Promise<ActionResult> {
-  return run(() => setPostCategory(postId, category));
+  return run(() => setPostCategory(postId, category).then(() => undefined));
 }
 
 export async function setReviewAction(
   accountId: string,
   patch: { classification?: string | null; status?: string; notes?: string },
 ): Promise<ActionResult> {
-  return run(() => setReview(accountId, activeBusiness().id, patch));
+  return run(async () => setReview(accountId, (await activeBusiness()).id, patch));
 }
 
 export async function outcomeAction(accountId: string, kind: "conversation" | "opportunity", delta: 1 | -1): Promise<ActionResult> {
-  return run(() => (delta > 0 ? addOutcome(accountId, activeBusiness().id, kind) : removeOutcome(accountId, activeBusiness().id, kind)));
+  return run(async () => {
+    const id = (await activeBusiness()).id;
+    await (delta > 0 ? addOutcome(accountId, id, kind) : removeOutcome(accountId, id, kind));
+  });
 }
 
 const list = (v: FormDataEntryValue | null) =>
@@ -66,11 +69,11 @@ const list = (v: FormDataEntryValue | null) =>
     .filter(Boolean);
 
 export async function saveBusinessAction(form: FormData): Promise<ActionResult> {
-  return run(() => {
+  return run(async () => {
     const id = Number(form.get("id")) || null;
     const name = String(form.get("name") ?? "").trim();
     if (!name) throw new Error("Company name is required.");
-    const newId = saveBusiness({
+    const newId = await saveBusiness({
       id,
       name,
       website: String(form.get("website") ?? "").trim() || null,
@@ -81,13 +84,13 @@ export async function saveBusinessAction(form: FormData): Promise<ActionResult> 
       secondary_relationships: list(form.get("secondary_relationships")),
       exclusions: String(form.get("exclusions") ?? "").trim() || null,
     });
-    if (!id) setActiveBusiness(newId);
+    if (!id) await setActiveBusiness(newId);
     return "Saved.";
   });
 }
 
 export async function setActiveBusinessAction(id: number): Promise<ActionResult> {
-  return run(() => setActiveBusiness(id));
+  return run(() => setActiveBusiness(id).then(() => undefined));
 }
 
 export async function disconnectAction(): Promise<ActionResult> {
@@ -100,15 +103,15 @@ export async function disconnectAction(): Promise<ActionResult> {
 }
 
 export async function purgeLiveDataAction(): Promise<ActionResult> {
-  return run(() => {
-    purgeXData("live");
+  return run(async () => {
+    await purgeXData("live");
     return "Deleted all stored live X posts, profiles, engagement and reviews.";
   });
 }
 
 export async function resetSyntheticAction(): Promise<ActionResult> {
   return run(async () => {
-    resetSynthetic();
+    await resetSynthetic();
     await syncRecentPosts(20);
     return "Synthetic data reset.";
   });

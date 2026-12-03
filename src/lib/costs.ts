@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "./db";
+import { one, q } from "./db";
 import { env } from "./config";
 import { X_PRICING } from "./platforms/x/pricing";
 import type { Usage } from "./platforms/types";
@@ -14,7 +14,7 @@ export function costOf(u: Partial<Usage>, eventType?: string): number {
   );
 }
 
-export function recordCall(args: {
+export async function recordCall(args: {
   platform: string;
   mode: "live" | "synthetic";
   endpoint: string;
@@ -25,12 +25,10 @@ export function recordCall(args: {
   note?: string;
 }) {
   const cost = costOf(args.usage, args.eventType);
-  db()
-    .prepare(
-      `INSERT INTO api_calls (platform, mode, endpoint, status, post_reads, user_reads, owned_reads, events, est_cost_usd, post_id, note)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    )
-    .run(
+  await q(
+    `INSERT INTO api_calls (platform, mode, endpoint, status, post_reads, user_reads, owned_reads, events, est_cost_usd, post_id, note)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [
       args.platform,
       args.mode,
       args.endpoint,
@@ -42,33 +40,32 @@ export function recordCall(args: {
       cost,
       args.postId ?? null,
       args.note ?? null,
-    );
+    ],
+  );
   return cost;
 }
 
-export function spend(mode: "live" | "synthetic") {
-  const r = db()
-    .prepare(
-      `SELECT COALESCE(SUM(est_cost_usd),0) AS total, COUNT(*) AS calls,
-              COALESCE(SUM(post_reads),0) AS post_reads, COALESCE(SUM(user_reads),0) AS user_reads,
-              COALESCE(SUM(owned_reads),0) AS owned_reads, COALESCE(SUM(events),0) AS events
-       FROM api_calls WHERE mode = ?`,
-    )
-    .get(mode) as { total: number; calls: number; post_reads: number; user_reads: number; owned_reads: number; events: number };
-  return r;
+export async function spend(mode: "live" | "synthetic") {
+  return (await one<{ total: number; calls: number; post_reads: number; user_reads: number; owned_reads: number; events: number }>(
+    `SELECT COALESCE(SUM(est_cost_usd),0)::float8 AS total, COUNT(*)::int AS calls,
+            COALESCE(SUM(post_reads),0)::int AS post_reads, COALESCE(SUM(user_reads),0)::int AS user_reads,
+            COALESCE(SUM(owned_reads),0)::int AS owned_reads, COALESCE(SUM(events),0)::int AS events
+     FROM api_calls WHERE mode = $1`,
+    [mode],
+  ))!;
 }
 
-export function budget() {
+export async function budget() {
   const limit = env.budgetUsd();
-  const live = spend("live").total;
+  const live = (await spend("live")).total;
   return { limit, spent: live, remaining: Math.max(0, limit - live) };
 }
 
 export class BudgetExceededError extends Error {}
 
 /** Throws unless the worst-case estimate fits in the remaining live budget. */
-export function assertWithinBudget(estimateUsd: number) {
-  const b = budget();
+export async function assertWithinBudget(estimateUsd: number) {
+  const b = await budget();
   if (estimateUsd > b.remaining + 1e-9) {
     throw new BudgetExceededError(
       `Estimated cost $${estimateUsd.toFixed(3)} exceeds remaining budget $${b.remaining.toFixed(3)} of $${b.limit.toFixed(2)}.`,
@@ -79,7 +76,7 @@ export function assertWithinBudget(estimateUsd: number) {
 /** Worst-case estimate for importing engagement on one post. */
 export function estimateEngagementImport(p: { likes: number; reposts: number; quotes: number; replies: number; createdAt: string }) {
   const likers = Math.min(p.likes, X_PRICING.likingUsersCap);
-  const reposters = p.reposts; // no documented cap; paginated 100 per page
+  const reposters = p.reposts;
   const ageDays = (Date.now() - new Date(p.createdAt).getTime()) / 86_400_000;
   const repliesSearchable = ageDays <= X_PRICING.recentSearchDays ? p.replies : 0;
   const lines = [

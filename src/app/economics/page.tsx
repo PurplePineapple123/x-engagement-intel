@@ -53,13 +53,10 @@ function Head() {
   );
 }
 
-export default function EconomicsPage() {
-  const biz = activeBusiness();
-  const mode = dataMode();
-  const e = economics(biz.id, mode);
-  const b = budget();
-  const s = spend(mode);
-  const ledger = costLedger(mode, 40);
+export default async function EconomicsPage() {
+  const biz = await activeBusiness();
+  const mode = await dataMode();
+  const [e, b, s, ledger] = await Promise.all([economics(biz.id, mode), budget(), spend(mode), costLedger(mode, 40)]);
   return (
     <div>
       <PageHeader

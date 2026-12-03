@@ -11,10 +11,12 @@
     "activity": "node --conditions=react-server --env-file-if-exists=.env.local --import tsx scripts/activity.ts"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.87.0",
     "next": "16.5.0",
+    "postgres": "^4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "^0.0.1",
@@ -32,6 +34,6 @@
     "typescript": "^5"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=20.9"
   }
 }

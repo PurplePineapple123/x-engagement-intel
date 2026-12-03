@@ -274,18 +274,18 @@ export class SyntheticXSource implements EngagementSource {
   readonly mode = "synthetic" as const;
 
   async me() {
-    recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/me", status: 200, usage: { userReads: 1 } });
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/me", status: 200, usage: { userReads: 1 } });
     return SYNTHETIC_ME;
   }
 
   async recentPosts(limit: number) {
     const posts = SYNTHETIC_POSTS.slice(0, limit);
-    recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/tweets", status: 200, usage: { ownedReads: posts.length } });
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/tweets", status: 200, usage: { ownedReads: posts.length } });
     return posts;
   }
 
   async post(id: string) {
-    recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /tweets/:id", status: 200, usage: { postReads: 1 } });
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /tweets/:id", status: 200, usage: { postReads: 1 } });
     return SYNTHETIC_POSTS.find((p) => p.platformPostId === id) ?? null;
   }
 
@@ -305,10 +305,10 @@ export class SyntheticXSource implements EngagementSource {
 
     const log = (endpoint: string, usage: { userReads?: number; postReads?: number }) =>
       recordCall({ platform: "x", mode: "synthetic", endpoint, status: 200, usage, postId: pid });
-    log("GET /tweets/:id/liking_users", { userReads: likers.length });
-    if (post.reposts) log("GET /tweets/:id/retweeted_by", { userReads: reposters.length });
-    if (post.quotes) log("GET /tweets/:id/quote_tweets", { postReads: quoters.length, userReads: quoters.length });
-    if (repliers.length) log("GET /tweets/search/recent", { postReads: repliers.length, userReads: repliers.length });
+    await log("GET /tweets/:id/liking_users", { userReads: likers.length });
+    if (post.reposts) await log("GET /tweets/:id/retweeted_by", { userReads: reposters.length });
+    if (post.quotes) await log("GET /tweets/:id/quote_tweets", { postReads: quoters.length, userReads: quoters.length });
+    if (repliers.length) await log("GET /tweets/search/recent", { postReads: repliers.length, userReads: repliers.length });
 
     const tag = (type: EngagementType, list: SyntheticAccount[]): EngagedProfile[] =>
       list.map(({ archetype, ...profile }) => (void archetype, { type, profile, occurredAt: null }));

@@ -12,10 +12,10 @@ import { compact, fmtDate } from "@/lib/utils";
 export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) {
   const { id } = await props.params;
   const postId = decodeURIComponent(id);
-  const biz = activeBusiness();
-  const post = getPost(postId, biz.id);
+  const biz = await activeBusiness();
+  const post = await getPost(postId, biz.id);
   if (!post) notFound();
-  const rows = audience({ businessId: biz.id, postId, mode: post.source });
+  const rows = await audience({ businessId: biz.id, postId, mode: post.source });
   const coverage = post.coverage ? (JSON.parse(post.coverage) as Record<string, { accessible: number; note: string }>) : null;
   const totals: Record<string, number> = { like: post.likes, repost: post.reposts, quote: post.quotes, reply: post.replies };
   const label = (t: string) => ({ like: "Likes", repost: "Reposts", quote: "Quotes", reply: "Replies" })[t] ?? t;
@@ -28,7 +28,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           analysed={Boolean(post.engagement_fetched_at)}
           mode={post.source}
           estimate={previewEngagementImport(post)}
-          remaining={budget().remaining}
+          remaining={(await budget()).remaining}
           blockedReason={post.source === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null}
         />
       </PageHeader>

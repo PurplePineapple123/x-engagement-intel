@@ -35,7 +35,7 @@ export async function xGet<T>(
   params: Record<string, string | undefined>,
   opts: { maxCostUsd: number; usage: (r: XResponse<T>) => Partial<Usage>; postId?: string; note?: string },
 ): Promise<XResponse<T>> {
-  assertWithinBudget(opts.maxCostUsd);
+  await assertWithinBudget(opts.maxCostUsd);
   const token = await accessToken();
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -57,7 +57,7 @@ export async function xGet<T>(
     }
 
     const usage = res.ok ? opts.usage(body) : {};
-    recordCall({ platform: "x", mode: "live", endpoint: `GET ${path.replace(/\d{5,}/g, ":id")}`, status: res.status, usage, postId: opts.postId, note: opts.note });
+    await recordCall({ platform: "x", mode: "live", endpoint: `GET ${path.replace(/\d{5,}/g, ":id")}`, status: res.status, usage, postId: opts.postId, note: opts.note });
 
     if (res.status === 429) throw new XApiError(429, { message: "Rate limited. Retry after reset; this app never works around limits.", ...body }, rateLimit);
     if (!res.ok) throw new XApiError(res.status, body, rateLimit);

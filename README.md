@@ -6,7 +6,7 @@ Runs locally on **synthetic data** until you add X credentials. Everything that 
 
 ## 1. Run it (no credentials needed)
 
-Requires Node.js 22.13 or newer (uses the built-in `node:sqlite`).
+Requires Node.js 20.9 or newer. Locally the app uses an embedded Postgres (PGlite, stored in `./data/pglite`), so no database setup is needed. When `DATABASE_URL` is set it uses that Postgres instead (Supabase in production).
 
 ```bash
 npm install
@@ -16,6 +16,13 @@ npm test             # 11 tests: OAuth state/PKCE, CRC, signatures, idempotency,
 ```
 
 The first page load seeds four synthetic posts (one per experiment arm plus one uncategorized). Every synthetic handle starts with `demo_` and every website uses a reserved `.example` domain, so nothing maps to a real person. Synthetic runs record **simulated** costs at real prices so you can rehearse the economics.
+
+## 1b. Hosted on Vercel + Supabase
+
+- **Database:** Supabase project `x-engagement-intel` (us-east-1). The app connects as a dedicated role `xei_app` that only owns the `xei` schema (its `search_path`), through the transaction pooler on port 6543. Tables are created automatically on first request.
+- **Hosting:** Vercel project `x-engagement-intel`, deployed from `main`. The whole site sits behind Vercel Authentication, so only members of the Vercel team can open it.
+- **Env vars on Vercel:** `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `APP_BUDGET_USD`, and the three gates (all `off`). Add `X_CLIENT_ID`, `X_CLIENT_SECRET` and `X_REDIRECT_URI=https://<your-domain>/api/auth/x/callback` when you create the X app.
+- **Webhooks later:** X can't pass Vercel Authentication, so before enabling the Activity API create a Protection Bypass for Automation secret and register the webhook URL with it.
 
 ## 2. What's in the app
 
@@ -32,7 +39,9 @@ The first page load seeds four synthetic posts (one per experiment arm plus one 
 ```
 src/lib/platforms/types.ts      platform-neutral interfaces (EngagementSource, PlatformProfile, …)
 src/lib/platforms/x/            X adapter: OAuth PKCE, metered client, live + synthetic sources, webhook
-src/lib/data.ts                 app logic on SQLite: posts, engagement, reviews, outcomes, economics, purge
+src/lib/data.ts                 app logic on Postgres: posts, engagement, reviews, outcomes, economics, purge
+src/lib/db.ts                   Postgres driver: postgres.js when DATABASE_URL is set, PGlite otherwise
+src/lib/schema.ts               schema, applied idempotently on first query
 src/lib/costs.ts                cost ledger, $10 budget guard, pre-run estimates
 src/lib/config.ts               gates and env
 src/app/                        Next.js App Router pages, server actions, OAuth + webhook routes

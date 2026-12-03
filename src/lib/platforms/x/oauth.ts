@@ -1,19 +1,19 @@
 import "server-only";
 import crypto from "node:crypto";
-import { db } from "@/lib/db";
+import { one, q } from "@/lib/db";
 import { env } from "@/lib/config";
 import { base64url, decrypt, encrypt } from "@/lib/crypto";
+import { SQL_NOW } from "@/lib/schema";
 import { X_AUTHORIZE_URL, X_REVOKE_URL, X_SCOPES, X_TOKEN_URL } from "./fields";
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 
-export function buildAuthorizeUrl(): string {
+export async function buildAuthorizeUrl(): Promise<string> {
   const state = base64url(crypto.randomBytes(24));
   const verifier = base64url(crypto.randomBytes(48));
   const challenge = base64url(crypto.createHash("sha256").update(verifier).digest());
-  const c = db();
-  c.prepare("DELETE FROM oauth_states WHERE created_at < ?").run(Date.now() - STATE_TTL_MS);
-  c.prepare("INSERT INTO oauth_states (state, code_verifier, created_at) VALUES (?,?,?)").run(state, verifier, Date.now());
+  await q("DELETE FROM oauth_states WHERE created_at < $1", [Date.now() - STATE_TTL_MS]);
+  await q("INSERT INTO oauth_states (state, code_verifier, created_at) VALUES ($1,$2,$3)", [state, verifier, Date.now()]);
 
   const u = new URL(X_AUTHORIZE_URL);
   u.searchParams.set("response_type", "code");
@@ -27,13 +27,13 @@ export function buildAuthorizeUrl(): string {
 }
 
 /** Single-use state check. Returns the PKCE verifier or null. */
-export function consumeState(state: string): string | null {
-  const c = db();
-  const row = c.prepare("SELECT code_verifier, created_at FROM oauth_states WHERE state = ?").get(state) as
-    | { code_verifier: string; created_at: number }
-    | undefined;
-  c.prepare("DELETE FROM oauth_states WHERE state = ?").run(state);
-  if (!row || Date.now() - row.created_at > STATE_TTL_MS) return null;
+export async function consumeState(state: string): Promise<string | null> {
+  // DELETE … RETURNING makes the state strictly single-use, even under concurrent callbacks.
+  const row = await one<{ code_verifier: string; created_at: string | number }>(
+    "DELETE FROM oauth_states WHERE state = $1 RETURNING code_verifier, created_at",
+    [state],
+  );
+  if (!row || Date.now() - Number(row.created_at) > STATE_TTL_MS) return null;
   return row.code_verifier;
 }
 
@@ -65,16 +65,14 @@ export function exchangeCode(code: string, verifier: string) {
   return tokenRequest({ grant_type: "authorization_code", code, redirect_uri: env.redirectUri(), code_verifier: verifier });
 }
 
-export function saveConnection(t: TokenResponse, me: { id: string; username: string; name: string | null; avatarUrl: string | null }) {
-  db()
-    .prepare(
-      `INSERT INTO connections (platform, platform_user_id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes)
-       VALUES ('x',?,?,?,?,?,?,?,?)
-       ON CONFLICT(platform) DO UPDATE SET platform_user_id=excluded.platform_user_id, username=excluded.username, name=excluded.name,
-         avatar_url=excluded.avatar_url, access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc,
-         expires_at=excluded.expires_at, scopes=excluded.scopes, connected_at=datetime('now')`,
-    )
-    .run(
+export async function saveConnection(t: TokenResponse, me: { id: string; username: string; name: string | null; avatarUrl: string | null }) {
+  await q(
+    `INSERT INTO connections (platform, platform_user_id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes)
+     VALUES ('x',$1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT(platform) DO UPDATE SET platform_user_id=excluded.platform_user_id, username=excluded.username, name=excluded.name,
+       avatar_url=excluded.avatar_url, access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc,
+       expires_at=excluded.expires_at, scopes=excluded.scopes, connected_at=${SQL_NOW}`,
+    [
       me.id,
       me.username,
       me.name,
@@ -83,7 +81,8 @@ export function saveConnection(t: TokenResponse, me: { id: string; username: str
       t.refresh_token ? encrypt(t.refresh_token) : null,
       Date.now() + t.expires_in * 1000,
       t.scope,
-    );
+    ],
+  );
 }
 
 export interface Connection {
@@ -96,35 +95,37 @@ export interface Connection {
   expires_at: number | null;
 }
 
-export function getConnection(): Connection | null {
+export async function getConnection(): Promise<Connection | null> {
   return (
-    (db()
-      .prepare("SELECT platform_user_id, username, name, avatar_url, scopes, connected_at, expires_at FROM connections WHERE platform='x'")
-      .get() as Connection | undefined) ?? null
+    (await one<Connection>(
+      "SELECT platform_user_id, username, name, avatar_url, scopes, connected_at, expires_at::float8 AS expires_at FROM connections WHERE platform='x'",
+    )) ?? null
   );
 }
 
 /** Returns a valid access token, refreshing it if it expires within 2 minutes. */
 export async function accessToken(): Promise<string> {
-  const row = db().prepare("SELECT access_token_enc, refresh_token_enc, expires_at FROM connections WHERE platform='x'").get() as
-    | { access_token_enc: string; refresh_token_enc: string | null; expires_at: number }
-    | undefined;
+  const row = await one<{ access_token_enc: string; refresh_token_enc: string | null; expires_at: number }>(
+    "SELECT access_token_enc, refresh_token_enc, expires_at::float8 AS expires_at FROM connections WHERE platform='x'",
+  );
   if (!row) throw new Error("X account is not connected.");
   if (row.expires_at - Date.now() > 120_000) return decrypt(row.access_token_enc);
   if (!row.refresh_token_enc) throw new Error("X access token expired and no refresh token is stored. Reconnect.");
   const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: decrypt(row.refresh_token_enc) });
-  db()
-    .prepare("UPDATE connections SET access_token_enc=?, refresh_token_enc=COALESCE(?, refresh_token_enc), expires_at=? WHERE platform='x'")
-    .run(encrypt(t.access_token), t.refresh_token ? encrypt(t.refresh_token) : null, Date.now() + t.expires_in * 1000);
+  await q("UPDATE connections SET access_token_enc=$1, refresh_token_enc=COALESCE($2, refresh_token_enc), expires_at=$3 WHERE platform='x'", [
+    encrypt(t.access_token),
+    t.refresh_token ? encrypt(t.refresh_token) : null,
+    Date.now() + t.expires_in * 1000,
+  ]);
   return t.access_token;
 }
 
 /** Best-effort token revocation, then always delete the stored tokens. */
 export async function disconnect(): Promise<{ revoked: boolean }> {
   let revoked = false;
-  const row = db().prepare("SELECT access_token_enc, refresh_token_enc FROM connections WHERE platform='x'").get() as
-    | { access_token_enc: string; refresh_token_enc: string | null }
-    | undefined;
+  const row = await one<{ access_token_enc: string; refresh_token_enc: string | null }>(
+    "SELECT access_token_enc, refresh_token_enc FROM connections WHERE platform='x'",
+  );
   if (row && env.clientId()) {
     for (const [enc, hint] of [
       [row.refresh_token_enc, "refresh_token"],
@@ -143,6 +144,6 @@ export async function disconnect(): Promise<{ revoked: boolean }> {
       }
     }
   }
-  db().prepare("DELETE FROM connections WHERE platform='x'").run();
+  await q("DELETE FROM connections WHERE platform='x'");
   return { revoked };
 }

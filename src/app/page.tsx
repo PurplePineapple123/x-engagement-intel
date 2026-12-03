@@ -12,14 +12,14 @@ import { X_PRICING } from "@/lib/platforms/x/pricing";
 import { compact, fmtDate } from "@/lib/utils";
 
 export default async function PostsPage() {
-  const mode = dataMode();
-  const biz = activeBusiness();
-  let posts = listPosts(biz.id, mode);
+  const mode = await dataMode();
+  const biz = await activeBusiness();
+  let posts = await listPosts(biz.id, mode);
   if (mode === "synthetic" && posts.length === 0) {
     await syncRecentPosts(20); // first run: load synthetic fixtures
-    posts = listPosts(biz.id, mode);
+    posts = await listPosts(biz.id, mode);
   }
-  const b = budget();
+  const b = await budget();
   const unit = env.appOwner() ? X_PRICING.ownedRead : X_PRICING.postRead;
   const syncEstimate = `Sync reads up to 20 of your posts: ≤ $${(20 * unit).toFixed(3)}${env.appOwner() ? " (owned-read rate)" : ""}.`;
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off until X confirms the use case (X_LIVE_ENGAGEMENT)." : null;

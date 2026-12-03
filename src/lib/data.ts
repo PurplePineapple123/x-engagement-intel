@@ -1,23 +1,25 @@
 import "server-only";
-import { db, tx } from "./db";
+import { one, q, tx } from "./db";
+import { SQL_NOW } from "./schema";
 import { env, gates } from "./config";
 import { estimateEngagementImport } from "./costs";
 import { LiveXSource } from "./platforms/x/live";
 import { SyntheticXSource, SYNTHETIC_POSTS } from "./platforms/x/synthetic";
 import { getConnection } from "./platforms/x/oauth";
 import { parsePostId } from "./platforms/x/map";
-import type { EngagementFetchResult, EngagementSource, EngagementType, PlatformPost, PlatformProfile } from "./platforms/types";
+import type { EngagedProfile, EngagementSource, EngagementType, PlatformPost, PlatformProfile } from "./platforms/types";
+import type { Queryable } from "./db";
 
 // ---------- mode ----------
 
 export type DataMode = "live" | "synthetic";
 
-export function dataMode(): DataMode {
-  return gates.liveOwnReads() && getConnection() ? "live" : "synthetic";
+export async function dataMode(): Promise<DataMode> {
+  return gates.liveOwnReads() && (await getConnection()) ? "live" : "synthetic";
 }
 
-export function source(): EngagementSource {
-  return dataMode() === "live" ? new LiveXSource() : new SyntheticXSource();
+export async function source(): Promise<EngagementSource> {
+  return (await dataMode()) === "live" ? new LiveXSource() : new SyntheticXSource();
 }
 
 // ---------- businesses ----------
@@ -71,72 +73,76 @@ export const REDUX_DEFAULT = {
   exclusions: "B2B-only SaaS without consumer subscriptions. Pure consumers with no business role. Do not infer sensitive personal characteristics.",
 };
 
-export function ensureSeedBusinesses() {
-  const c = db();
-  const n = (c.prepare("SELECT COUNT(*) AS n FROM businesses").get() as { n: number }).n;
-  if (n > 0) return;
-  const ins = c.prepare(
-    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, is_active)
-     VALUES (?,?,?,?,?,?,?,?,?)`,
-  );
-  const r = REDUX_DEFAULT;
-  ins.run(r.name, r.website, r.product_description, r.icp, JSON.stringify(r.industries), JSON.stringify(r.buyer_roles), JSON.stringify(r.secondary_relationships), r.exclusions, 1);
-  ins.run("Foodfluence", null, "Placeholder — fill in to test a second ICP.", null, "[]", "[]", "[]", null, 0);
+export async function ensureSeedBusinesses() {
+  await tx(async (t) => {
+    await t.query("SELECT pg_advisory_xact_lock(727275)");
+    const [{ n }] = await t.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM businesses");
+    if (n > 0) return;
+    const ins = `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, is_active)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`;
+    const r = REDUX_DEFAULT;
+    await t.query(ins, [r.name, r.website, r.product_description, r.icp, JSON.stringify(r.industries), JSON.stringify(r.buyer_roles), JSON.stringify(r.secondary_relationships), r.exclusions, 1]);
+    await t.query(ins, ["Foodfluence", null, "Placeholder — fill in to test a second ICP.", null, "[]", "[]", "[]", null, 0]);
+  });
 }
 
-export function listBusinesses(): Business[] {
-  ensureSeedBusinesses();
-  return (db().prepare("SELECT * FROM businesses ORDER BY id").all() as unknown as BusinessRow[]).map(parseBiz);
+export async function listBusinesses(): Promise<Business[]> {
+  let rows = await q<BusinessRow>("SELECT * FROM businesses ORDER BY id");
+  if (!rows.length) {
+    await ensureSeedBusinesses();
+    rows = await q<BusinessRow>("SELECT * FROM businesses ORDER BY id");
+  }
+  return rows.map(parseBiz);
 }
 
-export function activeBusiness(): Business {
-  const all = listBusinesses();
+export async function activeBusiness(): Promise<Business> {
+  const all = await listBusinesses();
   return all.find((b) => b.is_active) ?? all[0];
 }
 
-export function saveBusiness(b: Omit<Business, "is_active" | "id"> & { id: number | null }) {
-  const c = db();
+export async function saveBusiness(b: Omit<Business, "is_active" | "id"> & { id: number | null }) {
   const vals = [b.name, b.website, b.product_description, b.icp, JSON.stringify(b.industries), JSON.stringify(b.buyer_roles), JSON.stringify(b.secondary_relationships), b.exclusions];
   if (b.id) {
-    c.prepare(
-      `UPDATE businesses SET name=?, website=?, product_description=?, icp=?, industries=?, buyer_roles=?, secondary_relationships=?, exclusions=?, updated_at=datetime('now') WHERE id=?`,
-    ).run(...vals, b.id);
+    await q(
+      `UPDATE businesses SET name=$1, website=$2, product_description=$3, icp=$4, industries=$5, buyer_roles=$6, secondary_relationships=$7, exclusions=$8, updated_at=${SQL_NOW} WHERE id=$9`,
+      [...vals, b.id],
+    );
     return b.id;
   }
-  const r = c
-    .prepare(`INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions) VALUES (?,?,?,?,?,?,?,?)`)
-    .run(...vals);
-  return Number(r.lastInsertRowid);
+  const r = await one<{ id: number }>(
+    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    vals,
+  );
+  return r!.id;
 }
 
-export function setActiveBusiness(id: number) {
-  tx(() => {
-    db().prepare("UPDATE businesses SET is_active = 0").run();
-    db().prepare("UPDATE businesses SET is_active = 1 WHERE id = ?").run(id);
+export async function setActiveBusiness(id: number) {
+  await tx(async (t) => {
+    await t.query("UPDATE businesses SET is_active = 0");
+    await t.query("UPDATE businesses SET is_active = 1 WHERE id = $1", [id]);
   });
 }
 
 // ---------- posts ----------
 
-function upsertPost(p: PlatformPost, src: DataMode, category: string | null = null) {
-  db()
-    .prepare(
-      `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, fetched_at)
-       VALUES (?, 'x', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-       ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
-         reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at,
-         category=COALESCE(posts.category, excluded.category)`,
-    )
-    .run(`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src);
+async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, category: string | null = null) {
+  await t.query(
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, fetched_at)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${SQL_NOW})
+     ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
+       reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at,
+       category=COALESCE(posts.category, excluded.category)`,
+    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src],
+  );
 }
 
 export async function syncRecentPosts(limit = 20) {
-  const s = source();
+  const s = await source();
   const posts = await s.recentPosts(limit);
-  tx(() => {
+  await tx(async (t) => {
     for (const p of posts) {
       const cat = s.mode === "synthetic" ? (SYNTHETIC_POSTS.find((x) => x.platformPostId === p.platformPostId)?.category ?? null) : null;
-      upsertPost(p, s.mode, cat);
+      await upsertPost(t, p, s.mode, cat);
     }
   });
   return posts.length;
@@ -145,16 +151,15 @@ export async function syncRecentPosts(limit = 20) {
 export async function addPostByUrl(input: string) {
   const id = parsePostId(input);
   if (!id) throw new Error("That doesn't look like an X post URL or ID.");
-  const existing = db().prepare("SELECT id FROM posts WHERE id = ?").get(`x:${id}`);
-  if (existing) return `x:${id}`;
-  const p = await source().post(id);
+  if (await one("SELECT id FROM posts WHERE id = $1", [`x:${id}`])) return `x:${id}`;
+  const p = await (await source()).post(id);
   if (!p) throw new Error("Post not found (or not available in synthetic mode).");
-  upsertPost(p, dataMode());
+  await upsertPost({ query: q }, p, await dataMode());
   return `x:${id}`;
 }
 
-export function setPostCategory(postId: string, category: string | null) {
-  db().prepare("UPDATE posts SET category = ? WHERE id = ?").run(category || null, postId);
+export async function setPostCategory(postId: string, category: string | null) {
+  await q("UPDATE posts SET category = $1 WHERE id = $2", [category || null, postId]);
 }
 
 export interface PostRow {
@@ -178,25 +183,23 @@ export interface PostRow {
   cost: number;
 }
 
-export function listPosts(businessId: number, mode: DataMode = dataMode()): PostRow[] {
-  const rel = RELEVANT.map((r) => `'${r}'`).join(",");
-  return db()
-    .prepare(
-      `SELECT p.*,
-         (SELECT COUNT(DISTINCT e.account_id) FROM engagements e WHERE e.post_id = p.id) AS accessible,
-         (SELECT COUNT(DISTINCT e.account_id) FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = ?
-            WHERE e.post_id = p.id AND r.classification IS NOT NULL) AS reviewed,
-         (SELECT COUNT(DISTINCT e.account_id) FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = ?
-            WHERE e.post_id = p.id AND r.classification IN (${rel})) AS relevant,
-         (SELECT COALESCE(SUM(c.est_cost_usd),0) FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost
-       FROM posts p WHERE p.source = ? ORDER BY p.created_at DESC`,
-    )
-    .all(businessId, businessId, mode)
-    .map((r) => ({ ...r })) as unknown as PostRow[];
+const REL_SQL = RELEVANT.map((r) => `'${r}'`).join(",");
+
+const POST_SELECT = `SELECT p.*,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e WHERE e.post_id = p.id) AS accessible,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = $1
+      WHERE e.post_id = p.id AND r.classification IS NOT NULL) AS reviewed,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = $1
+      WHERE e.post_id = p.id AND r.classification IN (${REL_SQL})) AS relevant,
+   (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost
+ FROM posts p`;
+
+export async function listPosts(businessId: number, mode?: DataMode): Promise<PostRow[]> {
+  return q<PostRow>(`${POST_SELECT} WHERE p.source = $2 ORDER BY p.created_at DESC`, [businessId, mode ?? (await dataMode())]);
 }
 
-export function getPost(id: string, businessId: number): PostRow | null {
-  return listPosts(businessId, "live").concat(listPosts(businessId, "synthetic")).find((p) => p.id === id) ?? null;
+export async function getPost(id: string, businessId: number): Promise<PostRow | null> {
+  return (await one<PostRow>(`${POST_SELECT} WHERE p.id = $2`, [businessId, id])) ?? null;
 }
 
 export function previewEngagementImport(post: PostRow) {
@@ -205,35 +208,45 @@ export function previewEngagementImport(post: PostRow) {
 
 // ---------- engagement ----------
 
-function upsertAccount(p: PlatformProfile, src: DataMode) {
+async function upsertAccount(t: Queryable, p: PlatformProfile, src: DataMode) {
   // Protected accounts: keep only the id/handle needed for counting; never store their profile content.
   const safe = p.protected ? { ...p, name: null, bio: null, website: null } : p;
-  db()
-    .prepare(
-      `INSERT INTO accounts (id, platform, platform_user_id, username, name, bio, website, avatar_url, followers, verified, protected, source, fetched_at)
-       VALUES (?, 'x', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-       ON CONFLICT(id) DO UPDATE SET username=excluded.username, name=excluded.name, bio=excluded.bio, website=excluded.website,
-         avatar_url=excluded.avatar_url, followers=excluded.followers, verified=excluded.verified, protected=excluded.protected,
-         fetched_at=excluded.fetched_at`,
-    )
-    .run(`x:${safe.platformUserId}`, safe.platformUserId, safe.username, safe.name, safe.bio, safe.website, safe.avatarUrl, safe.followers, safe.verified ? 1 : 0, safe.protected ? 1 : 0, src);
+  await t.query(
+    `INSERT INTO accounts (id, platform, platform_user_id, username, name, bio, website, avatar_url, followers, verified, protected, source, fetched_at)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, ${SQL_NOW})
+     ON CONFLICT(id) DO UPDATE SET username=excluded.username, name=excluded.name, bio=excluded.bio, website=excluded.website,
+       avatar_url=excluded.avatar_url, followers=excluded.followers, verified=excluded.verified, protected=excluded.protected,
+       fetched_at=excluded.fetched_at`,
+    [`x:${safe.platformUserId}`, safe.platformUserId, safe.username, safe.name, safe.bio, safe.website, safe.avatarUrl, safe.followers, safe.verified ? 1 : 0, safe.protected ? 1 : 0, src],
+  );
 }
 
-export function storeEngagement(postId: string, result: EngagementFetchResult, src: DataMode, via: "historical_lookup" | "activity_event" | "synthetic") {
-  tx(() => {
-    const ins = db().prepare(
-      `INSERT INTO engagements (post_id, account_id, type, source, occurred_at) VALUES (?,?,?,?,?) ON CONFLICT(post_id, account_id, type) DO NOTHING`,
-    );
-    for (const e of result.engaged) {
-      upsertAccount(e.profile, src);
-      ins.run(postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt);
+/** Stores engaged accounts. Pass `coverage` for a full historical import (marks the post as analysed). */
+export async function storeEngagement(
+  postId: string,
+  engaged: EngagedProfile[],
+  src: DataMode,
+  via: "historical_lookup" | "activity_event" | "synthetic",
+  coverage?: object,
+) {
+  await tx(async (t) => {
+    for (const e of engaged) {
+      await upsertAccount(t, e.profile, src);
+      await t.query(
+        `INSERT INTO engagements (post_id, account_id, type, source, occurred_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (post_id, account_id, type) DO NOTHING`,
+        [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt],
+      );
     }
-    db().prepare("UPDATE posts SET engagement_fetched_at = datetime('now'), coverage = ? WHERE id = ?").run(JSON.stringify(result.coverage), postId);
+    if (coverage) {
+      await t.query(`UPDATE posts SET engagement_fetched_at = ${SQL_NOW}, coverage = $1 WHERE id = $2`, [JSON.stringify(coverage), postId]);
+    } else {
+      await t.query(`UPDATE posts SET engagement_fetched_at = COALESCE(engagement_fetched_at, ${SQL_NOW}) WHERE id = $1`, [postId]);
+    }
   });
 }
 
 export async function importEngagement(postId: string) {
-  const row = db().prepare("SELECT * FROM posts WHERE id = ?").get(postId) as PostRow | undefined;
+  const row = await one<PostRow & { author_id: string }>("SELECT * FROM posts WHERE id = $1", [postId]);
   if (!row) throw new Error("Unknown post.");
   if (row.source === "live" && !gates.liveEngagement()) {
     throw new Error("Live engagement retrieval is disabled (X_LIVE_ENGAGEMENT=off) until X confirms the use case.");
@@ -241,7 +254,7 @@ export async function importEngagement(postId: string) {
   const s = row.source === "live" ? new LiveXSource() : new SyntheticXSource();
   const post: PlatformPost = {
     platformPostId: row.platform_post_id,
-    authorId: (row as unknown as { author_id: string }).author_id,
+    authorId: row.author_id,
     text: row.text,
     url: row.url,
     createdAt: row.created_at,
@@ -252,7 +265,7 @@ export async function importEngagement(postId: string) {
     quotes: row.quotes,
   };
   const result = await s.engagement(post);
-  storeEngagement(postId, result, row.source, row.source === "live" ? "historical_lookup" : "synthetic");
+  await storeEngagement(postId, result.engaged, row.source, row.source === "live" ? "historical_lookup" : "synthetic", result.coverage);
   return result.engaged.length;
 }
 
@@ -280,58 +293,53 @@ export interface AudienceRow {
   stale: number;
 }
 
-export function audience(opts: { businessId: number; postId?: string; mode?: DataMode }): AudienceRow[] {
-  const mode = opts.mode ?? dataMode();
-  const maxAge = env.profileMaxAgeDays();
-  const params: (string | number)[] = [maxAge, opts.businessId, opts.businessId, opts.businessId, mode];
-  let where = "a.source = ?";
+export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode }): Promise<AudienceRow[]> {
+  const mode = opts.mode ?? (await dataMode());
+  const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode];
+  let where = "a.source = $3";
   if (opts.postId) {
-    where += " AND e.post_id = ?";
     params.push(opts.postId);
+    where += " AND e.post_id = $4";
   }
-  return db()
-    .prepare(
-      `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.fetched_at, a.source,
-         GROUP_CONCAT(DISTINCT e.type) AS types, GROUP_CONCAT(DISTINCT e.post_id) AS post_ids,
-         (a.source = 'live' AND julianday('now') - julianday(a.fetched_at) > ?) AS stale,
-         r.classification, r.status, r.notes,
-         (SELECT COUNT(*) FROM outcomes o WHERE o.account_id = a.id AND o.business_id = ? AND o.kind = 'conversation') AS conversations,
-         (SELECT COUNT(*) FROM outcomes o WHERE o.account_id = a.id AND o.business_id = ? AND o.kind = 'opportunity') AS opportunities
-       FROM accounts a
-       JOIN engagements e ON e.account_id = a.id
-       LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = ?
-       WHERE ${where}
-       GROUP BY a.id
-       ORDER BY (r.classification IS NULL) DESC, a.followers DESC`,
-    )
-    .all(...params)
-    .map((r) => ({ ...r })) as unknown as AudienceRow[]; // node:sqlite rows have a null prototype; RSC needs plain objects
+  return q<AudienceRow>(
+    `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.fetched_at, a.source,
+       string_agg(DISTINCT e.type, ',') AS types, string_agg(DISTINCT e.post_id, ',') AS post_ids,
+       (a.source = 'live' AND now() - a.fetched_at::timestamptz > make_interval(days => $1::int))::int AS stale,
+       r.classification, r.status, r.notes,
+       (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
+       (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
+     FROM accounts a
+     JOIN engagements e ON e.account_id = a.id
+     LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
+     WHERE ${where}
+     GROUP BY a.id, r.classification, r.status, r.notes
+     ORDER BY (r.classification IS NULL) DESC, a.followers DESC NULLS LAST`,
+    params,
+  );
 }
 
-export function setReview(accountId: string, businessId: number, patch: { classification?: string | null; status?: string; notes?: string }) {
-  const cur = db().prepare("SELECT * FROM reviews WHERE account_id = ? AND business_id = ?").get(accountId, businessId) as
-    | { classification: string | null; status: string; notes: string | null }
-    | undefined;
+export async function setReview(accountId: string, businessId: number, patch: { classification?: string | null; status?: string; notes?: string }) {
+  const cur = await one<{ classification: string | null; status: string; notes: string | null }>(
+    "SELECT classification, status, notes FROM reviews WHERE account_id = $1 AND business_id = $2",
+    [accountId, businessId],
+  );
   const classification = patch.classification !== undefined ? patch.classification : (cur?.classification ?? null);
   let status = patch.status ?? cur?.status ?? "unreviewed";
   if (patch.classification && status === "unreviewed") status = "reviewed";
   const notes = patch.notes !== undefined ? patch.notes : (cur?.notes ?? null);
-  db()
-    .prepare(
-      `INSERT INTO reviews (account_id, business_id, classification, status, notes, updated_at) VALUES (?,?,?,?,?,datetime('now'))
-       ON CONFLICT(account_id, business_id) DO UPDATE SET classification=excluded.classification, status=excluded.status, notes=excluded.notes, updated_at=excluded.updated_at`,
-    )
-    .run(accountId, businessId, classification, status, notes);
+  await q(
+    `INSERT INTO reviews (account_id, business_id, classification, status, notes, updated_at) VALUES ($1,$2,$3,$4,$5,${SQL_NOW})
+     ON CONFLICT(account_id, business_id) DO UPDATE SET classification=excluded.classification, status=excluded.status, notes=excluded.notes, updated_at=excluded.updated_at`,
+    [accountId, businessId, classification, status, notes],
+  );
 }
 
-export function addOutcome(accountId: string, businessId: number, kind: "conversation" | "opportunity", note?: string) {
-  db().prepare("INSERT INTO outcomes (account_id, business_id, kind, note) VALUES (?,?,?,?)").run(accountId, businessId, kind, note ?? null);
+export async function addOutcome(accountId: string, businessId: number, kind: "conversation" | "opportunity", note?: string) {
+  await q("INSERT INTO outcomes (account_id, business_id, kind, note) VALUES ($1,$2,$3,$4)", [accountId, businessId, kind, note ?? null]);
 }
 
-export function removeOutcome(accountId: string, businessId: number, kind: "conversation" | "opportunity") {
-  db()
-    .prepare("DELETE FROM outcomes WHERE id = (SELECT id FROM outcomes WHERE account_id=? AND business_id=? AND kind=? ORDER BY id DESC LIMIT 1)")
-    .run(accountId, businessId, kind);
+export async function removeOutcome(accountId: string, businessId: number, kind: "conversation" | "opportunity") {
+  await q("DELETE FROM outcomes WHERE id = (SELECT id FROM outcomes WHERE account_id=$1 AND business_id=$2 AND kind=$3 ORDER BY id DESC LIMIT 1)", [accountId, businessId, kind]);
 }
 
 // ---------- economics ----------
@@ -352,37 +360,29 @@ export interface EconRow {
   opportunities: number;
 }
 
-export function economics(businessId: number, mode: DataMode = dataMode()) {
-  const posts = listPosts(businessId, mode);
-  const rel = RELEVANT.map((r) => `'${r}'`).join(",");
-  const outcomesFor = (postIds: string[], kind: string) => {
-    if (!postIds.length) return 0;
-    const ph = postIds.map(() => "?").join(",");
-    // Attribute an outcome to a post when the account engaged with that post.
-    return (
-      db()
-        .prepare(
-          `SELECT COUNT(DISTINCT o.id) AS n FROM outcomes o WHERE o.business_id = ? AND o.kind = ?
-             AND o.account_id IN (SELECT account_id FROM engagements WHERE post_id IN (${ph}))`,
-        )
-        .get(businessId, kind, ...postIds) as { n: number }
-    ).n;
-  };
-  const relevantDistinct = (postIds: string[]) => {
-    if (!postIds.length) return 0;
-    const ph = postIds.map(() => "?").join(",");
-    return (
-      db()
-        .prepare(
-          `SELECT COUNT(DISTINCT e.account_id) AS n FROM engagements e JOIN reviews r ON r.account_id=e.account_id AND r.business_id=?
-           WHERE e.post_id IN (${ph}) AND r.classification IN (${rel})`,
-        )
-        .get(businessId, ...postIds) as { n: number }
-    ).n;
-  };
-  const group = (key: string, label: string, ps: PostRow[]): EconRow => {
+export async function economics(businessId: number, mode?: DataMode) {
+  const posts = await listPosts(businessId, mode ?? (await dataMode()));
+  const outcomesFor = async (postIds: string[], kind: string) =>
+    postIds.length
+      ? (await one<{ n: number }>(
+          // Attribute an outcome to a post when the account engaged with that post.
+          `SELECT COUNT(DISTINCT o.id)::int AS n FROM outcomes o WHERE o.business_id = $1 AND o.kind = $2
+             AND o.account_id IN (SELECT account_id FROM engagements WHERE post_id = ANY($3::text[]))`,
+          [businessId, kind, postIds],
+        ))!.n
+      : 0;
+  const relevantDistinct = async (postIds: string[]) =>
+    postIds.length
+      ? (await one<{ n: number }>(
+          `SELECT COUNT(DISTINCT e.account_id)::int AS n FROM engagements e JOIN reviews r ON r.account_id=e.account_id AND r.business_id=$1
+           WHERE e.post_id = ANY($2::text[]) AND r.classification IN (${REL_SQL})`,
+          [businessId, postIds],
+        ))!.n
+      : 0;
+  const group = async (key: string, label: string, ps: PostRow[]): Promise<EconRow> => {
+    const ids = ps.map((p) => p.id);
     const impressions = ps.reduce((s, p) => s + (p.impressions ?? 0), 0);
-    const relevant = relevantDistinct(ps.map((p) => p.id));
+    const relevant = await relevantDistinct(ids);
     const cost = ps.reduce((s, p) => s + p.cost, 0);
     return {
       key,
@@ -396,8 +396,8 @@ export function economics(businessId: number, mode: DataMode = dataMode()) {
       per1k: impressions ? (relevant / impressions) * 1000 : null,
       cost,
       costPerRelevant: relevant ? cost / relevant : null,
-      conversations: outcomesFor(ps.map((p) => p.id), "conversation"),
-      opportunities: outcomesFor(ps.map((p) => p.id), "opportunity"),
+      conversations: await outcomesFor(ids, "conversation"),
+      opportunities: await outcomesFor(ids, "opportunity"),
     };
   };
   const cats = [
@@ -408,14 +408,18 @@ export function economics(businessId: number, mode: DataMode = dataMode()) {
   ];
   // Only posts whose engagement has been retrieved count toward the comparison.
   const analysed = posts.filter((p) => p.engagement_fetched_at);
-  const byCategory = cats
-    .map((c) => group(c.key, c.label, analysed.filter((p) => (p.category ?? "uncategorized") === c.key)))
-    .filter((g) => g.posts > 0);
-  return { byCategory, total: group("total", "All analysed posts", analysed), byPost: analysed.map((p) => group(p.id, p.text, [p])) };
+  const byCategory = (
+    await Promise.all(cats.map((c) => group(c.key, c.label, analysed.filter((p) => (p.category ?? "uncategorized") === c.key))))
+  ).filter((g) => g.posts > 0);
+  return {
+    byCategory,
+    total: await group("total", "All analysed posts", analysed),
+    byPost: await Promise.all(analysed.map((p) => group(p.id, p.text, [p]))),
+  };
 }
 
-export function costLedger(mode: DataMode, limit = 50) {
-  return db().prepare("SELECT * FROM api_calls WHERE mode = ? ORDER BY id DESC LIMIT ?").all(mode, limit) as unknown as {
+export async function costLedger(mode: DataMode, limit = 50) {
+  return q<{
     id: number;
     at: string;
     endpoint: string;
@@ -426,33 +430,35 @@ export function costLedger(mode: DataMode, limit = 50) {
     events: number;
     est_cost_usd: number;
     note: string | null;
-  }[];
+  }>("SELECT * FROM api_calls WHERE mode = $1 ORDER BY id DESC LIMIT $2", [mode, limit]);
 }
 
 // ---------- compliance ----------
 
 /** Removes one account everywhere (e.g. X reports it deleted/suspended, or the person asks). */
-export function deleteAccount(platformUserId: string) {
-  db().prepare("DELETE FROM accounts WHERE id = ?").run(`x:${platformUserId}`);
+export async function deleteAccount(platformUserId: string) {
+  await q("DELETE FROM accounts WHERE id = $1", [`x:${platformUserId}`]);
 }
 
-export function deletePostAndEngagement(platformPostId: string) {
-  db().prepare("DELETE FROM posts WHERE id = ?").run(`x:${platformPostId}`);
-  db().prepare("DELETE FROM accounts WHERE id NOT IN (SELECT DISTINCT account_id FROM engagements)").run();
-}
-
-/** Purge every piece of X content for a mode (used on disconnect / access termination). */
-export function purgeXData(mode: DataMode) {
-  tx(() => {
-    db().prepare("DELETE FROM posts WHERE source = ?").run(mode);
-    db().prepare("DELETE FROM accounts WHERE source = ?").run(mode);
-    db().prepare("DELETE FROM webhook_events").run();
+export async function deletePostAndEngagement(platformPostId: string) {
+  await tx(async (t) => {
+    await t.query("DELETE FROM posts WHERE id = $1", [`x:${platformPostId}`]);
+    await t.query("DELETE FROM accounts WHERE id NOT IN (SELECT DISTINCT account_id FROM engagements)");
   });
 }
 
-export function resetSynthetic() {
-  purgeXData("synthetic");
-  db().prepare("DELETE FROM api_calls WHERE mode = 'synthetic'").run();
+/** Purge every piece of X content for a mode (used on disconnect / access termination). */
+export async function purgeXData(mode: DataMode) {
+  await tx(async (t) => {
+    await t.query("DELETE FROM posts WHERE source = $1", [mode]);
+    await t.query("DELETE FROM accounts WHERE source = $1", [mode]);
+    if (mode === "live") await t.query("DELETE FROM webhook_events");
+  });
+}
+
+export async function resetSynthetic() {
+  await purgeXData("synthetic");
+  await q("DELETE FROM api_calls WHERE mode = 'synthetic'");
 }
 
 export type { EngagementType };

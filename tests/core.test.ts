@@ -5,11 +5,10 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import os from "node:os";
-import path from "node:path";
 
 const SECRET = "test-client-secret";
-process.env.DATABASE_PATH = path.join(os.tmpdir(), `xei-test-${process.pid}-${Date.now()}.db`);
+delete process.env.DATABASE_URL;
+process.env.PGLITE_DIR = "memory://";
 process.env.X_CLIENT_ID = "test-client-id";
 process.env.X_CLIENT_SECRET = SECRET;
 process.env.TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString("base64");
@@ -37,6 +36,8 @@ before(async () => {
     db: await import("../src/lib/db"),
   };
 });
+
+const count = async (sql: string) => (await m.db.one<{ n: number }>(sql))!.n;
 
 const connect = (userId = "42", username = "me") =>
   m.oauth.saveConnection(
@@ -67,13 +68,13 @@ test("webhook signature verification", () => {
   assert.equal(m.webhook.verifySignature(body, null), false);
 });
 
-test("OAuth state is single-use and the authorize URL uses PKCE S256", () => {
-  const url = new URL(m.oauth.buildAuthorizeUrl());
+test("OAuth state is single-use and the authorize URL uses PKCE S256", async () => {
+  const url = new URL(await m.oauth.buildAuthorizeUrl());
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
   assert.equal(url.searchParams.get("scope"), "tweet.read users.read like.read offline.access");
   const state = url.searchParams.get("state")!;
-  assert.ok(m.oauth.consumeState(state));
-  assert.equal(m.oauth.consumeState(state), null);
+  assert.ok(await m.oauth.consumeState(state));
+  assert.equal(await m.oauth.consumeState(state), null);
 });
 
 const likeEvent = (uuid: string, authorId = "42") => ({
@@ -90,34 +91,33 @@ const likeEvent = (uuid: string, authorId = "42") => ({
   },
 });
 
-test("activity events: discarded when gate is off, stored once when on, duplicates ignored", () => {
-  connect();
+test("activity events: discarded when gate is off, stored once when on, duplicates ignored", async () => {
+  await connect();
   process.env.X_ACTIVITY_API = "off";
-  assert.equal(m.webhook.handleActivityEvent(likeEvent("e1")), "discarded_gate_off");
-  assert.equal(m.db.db().prepare("SELECT COUNT(*) n FROM accounts WHERE id='x:777'").get()!.n, 0);
+  assert.equal(await m.webhook.handleActivityEvent(likeEvent("e1")), "discarded_gate_off");
+  assert.equal(await count("SELECT COUNT(*)::int n FROM accounts WHERE id='x:777'"), 0);
 
   process.env.X_ACTIVITY_API = "on";
-  assert.equal(m.webhook.handleActivityEvent(likeEvent("e2")), "stored");
-  assert.equal(m.webhook.handleActivityEvent(likeEvent("e2")), "duplicate");
-  assert.equal(m.webhook.handleActivityEvent(likeEvent("e3", "someone-else")), "ignored");
-  const n = m.db.db().prepare("SELECT COUNT(*) n FROM engagements WHERE post_id='x:9001'").get()!.n;
-  assert.equal(n, 1);
-  const cost = m.db.db().prepare("SELECT SUM(est_cost_usd) c FROM api_calls WHERE endpoint='EVENT like.create'").get()!.c as number;
+  const [a, b] = await Promise.all([m.webhook.handleActivityEvent(likeEvent("e2")), m.webhook.handleActivityEvent(likeEvent("e2"))]);
+  assert.deepEqual([a, b].sort(), ["duplicate", "stored"]);
+  assert.equal(await m.webhook.handleActivityEvent(likeEvent("e3", "someone-else")), "ignored");
+  assert.equal(await count("SELECT COUNT(*)::int n FROM engagements WHERE post_id='x:9001'"), 1);
+  const cost = (await m.db.one<{ c: number }>("SELECT SUM(est_cost_usd)::float8 c FROM api_calls WHERE endpoint='EVENT like.create'"))!.c;
   assert.ok(Math.abs(cost - 0.001) < 1e-9);
 });
 
-test("post.delete removes the post and orphaned profiles; oauth.revoke deletes tokens", () => {
-  assert.equal(m.webhook.handleActivityEvent({ data: { event_uuid: "d1", event_type: "post.delete", payload: { id: "9001" } } }), "deleted");
-  assert.equal(m.db.db().prepare("SELECT COUNT(*) n FROM posts WHERE id='x:9001'").get()!.n, 0);
-  assert.equal(m.db.db().prepare("SELECT COUNT(*) n FROM accounts WHERE id='x:777'").get()!.n, 0);
-  assert.equal(m.webhook.handleActivityEvent({ data: { event_uuid: "r1", event_type: "oauth.revoke", payload: {} } }), "revoked");
-  assert.equal(m.oauth.getConnection(), null);
+test("post.delete removes the post and orphaned profiles; oauth.revoke deletes tokens", async () => {
+  assert.equal(await m.webhook.handleActivityEvent({ data: { event_uuid: "d1", event_type: "post.delete", payload: { id: "9001" } } }), "deleted");
+  assert.equal(await count("SELECT COUNT(*)::int n FROM posts WHERE id='x:9001'"), 0);
+  assert.equal(await count("SELECT COUNT(*)::int n FROM accounts WHERE id='x:777'"), 0);
+  assert.equal(await m.webhook.handleActivityEvent({ data: { event_uuid: "r1", event_type: "oauth.revoke", payload: {} } }), "revoked");
+  assert.equal(await m.oauth.getConnection(), null);
   process.env.X_ACTIVITY_API = "off";
 });
 
-test("budget guard refuses work that would exceed the remaining live budget", () => {
-  assert.doesNotThrow(() => m.costs.assertWithinBudget(9.99));
-  assert.throws(() => m.costs.assertWithinBudget(10.01), m.costs.BudgetExceededError);
+test("budget guard refuses work that would exceed the remaining live budget", async () => {
+  await assert.doesNotReject(m.costs.assertWithinBudget(9.99));
+  await assert.rejects(m.costs.assertWithinBudget(10.01), m.costs.BudgetExceededError);
 });
 
 test("engagement estimate caps likers at 100 and drops replies on posts older than 7 days", () => {
@@ -128,7 +128,7 @@ test("engagement estimate caps likers at 100 and drops replies on posts older th
 });
 
 test("live engagement is blocked by the gate, and when enabled makes exactly one liking_users call", async () => {
-  connect();
+  await connect();
   const src = new m.live.LiveXSource();
   const post = { platformPostId: "5555", authorId: "42", text: "t", url: "u", createdAt: new Date(Date.now() - 864e5).toISOString(), impressions: 1, likes: 635, replies: 0, reposts: 0, quotes: 0 };
   process.env.X_LIVE_ENGAGEMENT = "off";
@@ -147,7 +147,7 @@ test("live engagement is blocked by the gate, and when enabled makes exactly one
     assert.equal(calls.length, 1, "must not paginate past the 100-liker cap");
     assert.match(calls[0], /\/2\/tweets\/5555\/liking_users\?max_results=100&user\.fields=/);
     assert.equal(r.engaged.length, 100);
-    const logged = m.db.db().prepare("SELECT user_reads, est_cost_usd FROM api_calls WHERE endpoint LIKE '%liking_users' AND mode='live'").get()!;
+    const logged = (await m.db.one<{ user_reads: number }>("SELECT user_reads FROM api_calls WHERE endpoint LIKE '%liking_users' AND mode='live'"))!;
     assert.equal(logged.user_reads, 100);
   } finally {
     globalThis.fetch = realFetch;
@@ -168,22 +168,22 @@ test("live post lookup refuses posts authored by other accounts", async () => {
 });
 
 test("synthetic flow: sync, import respects caps, review, economics", async () => {
-  m.oauth.disconnect().catch(() => {});
-  m.db.db().prepare("DELETE FROM connections").run();
-  assert.equal(m.data.dataMode(), "synthetic");
+  await m.db.q("DELETE FROM connections");
+  assert.equal(await m.data.dataMode(), "synthetic");
   await m.data.syncRecentPosts(20);
-  const biz = m.data.activeBusiness();
+  const biz = await m.data.activeBusiness();
   assert.equal(biz.name, "Redux Payments");
   const n = await m.data.importEngagement("x:2000000000000000001");
-  const post = m.data.getPost("x:2000000000000000001", biz.id)!;
+  const post = (await m.data.getPost("x:2000000000000000001", biz.id))!;
   const cov = JSON.parse(post.coverage!);
   assert.ok(cov.like.accessible <= 100);
   assert.equal(cov.reply.accessible, 0, "12-day-old post: replies unreachable");
   assert.ok(n > 0);
-  const rows = m.data.audience({ businessId: biz.id, postId: post.id, mode: "synthetic" });
-  m.data.setReview(rows[0].account_id, biz.id, { classification: "potential_customer" });
-  m.data.addOutcome(rows[0].account_id, biz.id, "conversation");
-  const e = m.data.economics(biz.id, "synthetic");
+  const rows = await m.data.audience({ businessId: biz.id, postId: post.id, mode: "synthetic" });
+  assert.equal(rows.length, n);
+  await m.data.setReview(rows[0].account_id, biz.id, { classification: "potential_customer" });
+  await m.data.addOutcome(rows[0].account_id, biz.id, "conversation");
+  const e = await m.data.economics(biz.id, "synthetic");
   const broad = e.byCategory.find((c) => c.key === "broad")!;
   assert.equal(broad.relevant, 1);
   assert.equal(broad.conversations, 1);

@@ -12,11 +12,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
-  const mode = dataMode();
-  const b = budget();
-  const biz = activeBusiness();
-  const conn = getConnection();
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const [mode, b, biz, conn] = await Promise.all([dataMode(), budget(), activeBusiness(), getConnection()]);
   return (
     <html lang="en" className="h-full antialiased">
       <body className="flex min-h-full">

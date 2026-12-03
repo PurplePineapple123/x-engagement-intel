@@ -9,5 +9,5 @@ export async function GET(req: Request) {
   if (!hasXCredentials()) {
     return NextResponse.redirect(new URL("/connect?error=credentials", req.url));
   }
-  return NextResponse.redirect(buildAuthorizeUrl());
+  return NextResponse.redirect(await buildAuthorizeUrl());
 }

@@ -19,8 +19,8 @@ export class LiveXSource implements EngagementSource {
   readonly platform = "x" as const;
   readonly mode = "live" as const;
 
-  private conn() {
-    const c = getConnection();
+  private async conn() {
+    const c = await getConnection();
     if (!c) throw new GateError("Connect your X account first.");
     return c;
   }
@@ -36,7 +36,7 @@ export class LiveXSource implements EngagementSource {
 
   async recentPosts(limit: number): Promise<PlatformPost[]> {
     requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
-    const c = this.conn();
+    const c = await this.conn();
     const max = Math.min(Math.max(limit, 5), 100);
     const owned = env.appOwner();
     const unit = owned ? X_PRICING.ownedRead : X_PRICING.postRead;
@@ -54,7 +54,7 @@ export class LiveXSource implements EngagementSource {
 
   async post(id: string): Promise<PlatformPost | null> {
     requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
-    const c = this.conn();
+    const c = await this.conn();
     const r = await xGet<XPost>(`/tweets/${id}`, { "post.fields": POST_FIELDS }, {
       maxCostUsd: X_PRICING.postRead,
       usage: (res) => ({ postReads: len(res.data) }),
