@@ -236,9 +236,10 @@ export async function storeEngagement(
     for (const e of engaged) {
       await upsertAccount(t, e.profile, src);
       await t.query(
-        `INSERT INTO engagements (post_id, account_id, type, source, occurred_at, content) VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (post_id, account_id, type) DO UPDATE SET content = COALESCE(excluded.content, engagements.content)`,
-        [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt, e.profile.protected ? null : (e.text ?? null)],
+        `INSERT INTO engagements (post_id, account_id, type, source, occurred_at, content, ref_post_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (post_id, account_id, type) DO UPDATE SET content = COALESCE(excluded.content, engagements.content),
+           ref_post_id = COALESCE(excluded.ref_post_id, engagements.ref_post_id)`,
+        [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt, e.profile.protected ? null : (e.text ?? null), e.refPostId ?? null],
       );
     }
     if (coverage) {
@@ -302,6 +303,17 @@ export interface AudienceRow {
   ai_reason: string | null;
   user_verdict: string | null;
   wrote: string | null;
+  /** Each reply / quote they wrote, with the id of that post so the UI can link to it. */
+  writes: Write[] | null;
+}
+
+export interface Write {
+  type: string;
+  text: string;
+  /** Reply or quote post id (null for engagement imported before ids were stored). */
+  id: string | null;
+  /** The post they engaged with, e.g. "x:123". */
+  post: string;
 }
 
 export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode }): Promise<AudienceRow[]> {
@@ -319,6 +331,8 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        r.classification, r.status, r.notes,
        s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict,
        string_agg(DISTINCT e.content, E'\\n---\\n') AS wrote,
+       jsonb_agg(DISTINCT jsonb_build_object('type', e.type, 'text', e.content, 'id', e.ref_post_id, 'post', e.post_id))
+         FILTER (WHERE e.content IS NOT NULL) AS writes,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
      FROM accounts a

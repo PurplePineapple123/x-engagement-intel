@@ -112,7 +112,7 @@ export class LiveXSource implements EngagementSource {
       const users = new Map(((r.includes?.users ?? []) as XUser[]).map((u) => [u.id, u]));
       for (const q of r.data ?? []) {
         const u = q.author_id ? users.get(q.author_id) : undefined;
-        if (u) engaged.push({ type: "quote", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text });
+        if (u) engaged.push({ type: "quote", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text, refPostId: q.id });
       }
       quoters += len(r.data);
       token = r.meta?.next_token;
@@ -121,7 +121,10 @@ export class LiveXSource implements EngagementSource {
 
     // Replies: only reachable through recent search (last 7 days) on pay-per-use.
     const ageDays = (Date.now() - new Date(post.createdAt).getTime()) / 86_400_000;
-    let repliers = 0;
+    // conversation_id returns the whole thread: replies to replies and your own replies too, which is
+    // why it can exceed the post's reply_count (direct replies only). Coverage counts distinct people.
+    let threadPosts = 0;
+    const repliers = new Set<string>();
     if (post.replies > 0 && ageDays <= X_PRICING.recentSearchDays) {
       token = undefined;
       for (let page = 0; page < PAGE_LIMIT; page++) {
@@ -144,9 +147,12 @@ export class LiveXSource implements EngagementSource {
         const users = new Map(((r.includes?.users ?? []) as XUser[]).map((u) => [u.id, u]));
         for (const q of r.data ?? []) {
           const u = q.author_id ? users.get(q.author_id) : undefined;
-          if (u && u.id !== post.authorId) engaged.push({ type: "reply", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text });
+          if (u && u.id !== post.authorId) {
+            engaged.push({ type: "reply", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text, refPostId: q.id });
+            repliers.add(u.id);
+          }
         }
-        repliers += len(r.data);
+        threadPosts += len(r.data);
         token = r.meta?.next_token;
         if (!token) break;
       }
@@ -159,8 +165,11 @@ export class LiveXSource implements EngagementSource {
         repost: { accessible: reposters, note: "Paginated; protected accounts are omitted by X." },
         quote: { accessible: quoters, note: "Public quote posts only." },
         reply: {
-          accessible: repliers,
-          note: ageDays <= X_PRICING.recentSearchDays ? "Via recent search (7-day window)." : "Post is older than 7 days: replies not reachable on pay-per-use.",
+          accessible: repliers.size,
+          note:
+            ageDays <= X_PRICING.recentSearchDays
+              ? `${repliers.size} people across ${threadPosts} posts in the whole thread (incl. replies to replies), via recent search (7-day window). X's reply count only counts direct replies.`
+              : "Post is older than 7 days: replies not reachable on pay-per-use.",
         },
       },
     };

@@ -140,6 +140,8 @@ CREATE TABLE IF NOT EXISTS ai_scores (
 );
 
 ALTER TABLE engagements ADD COLUMN IF NOT EXISTS content TEXT;
+-- The reply or quote post itself, so the UI can link straight to it.
+ALTER TABLE engagements ADD COLUMN IF NOT EXISTS ref_post_id TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);

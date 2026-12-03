@@ -30,6 +30,14 @@ const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string }> = {
 };
 const ENGAGEMENT_ORDER = ["reply", "quote", "repost", "like"];
 
+/** Link to the reply or quote itself; falls back to an X search for rows imported before post ids were stored. */
+function writeHref(username: string, w: { type: string; id: string | null; post: string }) {
+  if (w.id) return `https://x.com/${username}/status/${w.id}`;
+  const postNum = w.post.replace(/^x:/, "");
+  const q = w.type === "reply" ? `from:${username} conversation_id:${postNum}` : `from:${username} url:${postNum}`;
+  return `https://x.com/search?q=${encodeURIComponent(q)}&f=live`;
+}
+
 const verdictOf = (r: AudienceItem) => (r.user_verdict ?? r.ai_verdict) as Verdict | null;
 
 /** The lead list: one card per person, sorted by score, filtered by verdict tab. */
@@ -109,7 +117,9 @@ export function LeadList({ items, postLabels }: { items: AudienceItem[]; postLab
         {visible.map((r) => {
           const v = verdictOf(r);
           const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
-          const wrote = r.wrote?.split("\n---\n")[0];
+          const writes = r.writes?.length
+            ? r.writes
+            : (r.wrote?.split("\n---\n").map((text) => ({ type: "reply", text, id: null, post: "" })) ?? []);
           return (
             <li key={r.account_id} className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-4 hover:bg-muted/30">
               <div className="flex min-w-0 gap-3">
@@ -126,9 +136,28 @@ export function LeadList({ items, postLabels }: { items: AudienceItem[]; postLab
                   <p className="mt-1 text-sm text-muted-foreground">
                     {r.ai_reason ?? (r.protected ? "Protected account: not scored." : (r.bio ?? "No bio."))}
                   </p>
-                  {wrote && (
-                    <blockquote className="mt-2 border-l-2 border-border pl-3 text-sm text-foreground/80 italic line-clamp-3">{wrote}</blockquote>
+                  {writes.slice(0, 2).map((w, i) =>
+                    r.source === "live" && w.post ? (
+                      <a
+                        key={i}
+                        href={writeHref(r.username, w)}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`Open this ${w.type} on X`}
+                        className="group mt-2 block rounded-md border-l-2 border-border py-0.5 pl-3 text-sm text-foreground/80 hover:border-foreground/40 hover:bg-muted/40"
+                      >
+                        <span className="italic line-clamp-3">{w.text}</span>
+                        <span className="mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground group-hover:text-foreground">
+                          View {w.type} on X <ExternalLink className="size-3" />
+                        </span>
+                      </a>
+                    ) : (
+                      <blockquote key={i} className="mt-2 border-l-2 border-border pl-3 text-sm text-foreground/80 italic line-clamp-3">
+                        {w.text}
+                      </blockquote>
+                    ),
                   )}
+                  {writes.length > 2 && <div className="mt-1 text-xs text-muted-foreground">+{writes.length - 2} more</div>}
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                     {types.map((t) => {
                       const E = ENGAGEMENT[t];

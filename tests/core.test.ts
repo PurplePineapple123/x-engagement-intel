@@ -189,6 +189,12 @@ test("synthetic flow: sync, import respects caps, review, economics", async () =
   assert.equal(broad.conversations, 1);
   assert.ok(broad.costPerRelevant! > 0);
   assert.ok(handlesAreSynthetic(rows.map((r) => r.username)));
+
+  // Replies keep the id of the reply post so the UI can link straight to it.
+  const profile = { platformUserId: "3999", username: "demo_replier", name: null, bio: null, website: null, avatarUrl: null, followers: 1, verified: false, protected: false };
+  await m.data.storeEngagement(post.id, [{ type: "reply", profile, occurredAt: null, text: "Great point", refPostId: "4242" }], "synthetic", "synthetic");
+  const replier = (await m.data.audience({ businessId: biz.id, postId: post.id, mode: "synthetic" })).find((r) => r.username === "demo_replier")!;
+  assert.deepEqual(replier.writes, [{ type: "reply", text: "Great point", id: "4242", post: post.id }]);
 });
 
 function handlesAreSynthetic(h: string[]) {
