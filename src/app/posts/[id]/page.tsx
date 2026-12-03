@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
 import { AudienceTable } from "@/components/audience-table";
 import { AnalyzeButton } from "@/components/analyze-button";
+import { ScoreButton } from "@/components/score-button";
+import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { activeBusiness, audience, getPost, previewEngagementImport } from "@/lib/data";
 import { budget } from "@/lib/costs";
@@ -18,6 +20,11 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const rows = await audience({ businessId: biz.id, postId, mode: post.source });
   const coverage = post.coverage ? (JSON.parse(post.coverage) as Record<string, { accessible: number; note: string }>) : null;
   const totals: Record<string, number> = { like: post.likes, repost: post.reposts, quote: post.quotes, reply: post.replies };
+  const aiOn = gates.autoQualification();
+  const summary = await scoreSummary(post.id, biz.id);
+  const scoredAny = summary.qualified + summary.maybe + summary.not > 0;
+  const estimate = previewEngagementImport(post);
+  const expectedPeople = estimate.lines.reduce((n, l) => n + l.userReads, 0);
   const label = (t: string) => ({ like: "Likes", repost: "Reposts", quote: "Quotes", reply: "Replies" })[t] ?? t;
 
   return (
@@ -27,7 +34,8 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           postId={post.id}
           analysed={Boolean(post.engagement_fetched_at)}
           mode={post.source}
-          estimate={previewEngagementImport(post)}
+          estimate={estimate}
+          aiEstimate={aiOn ? estimateScoringCost(expectedPeople) : null}
           remaining={(await budget()).remaining}
           blockedReason={post.source === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null}
         />
@@ -71,6 +79,26 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           </CardContent>
         </Card>
       </div>
+      {post.engagement_fetched_at && (
+        <div className="flex flex-wrap items-center gap-6 px-6 pb-4">
+          {scoredAny ? (
+            <div className="flex gap-6 text-sm">
+              <Stat n={summary.qualified} label="Qualified" tone="text-emerald-700" />
+              <Stat n={summary.maybe} label="Maybe" tone="text-amber-700" />
+              <Stat n={summary.not} label="Not qualified" tone="text-muted-foreground" />
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {aiOn ? "Nobody on this post has been scored yet." : "AI scoring is off (set AI_SCORING=on and ANTHROPIC_API_KEY)."}
+            </p>
+          )}
+          {aiOn && (
+            <div className="ml-auto">
+              <ScoreButton postId={post.id} unscored={summary.unscored} estimate={estimateScoringCost(summary.unscored)} scoredAny={scoredAny} />
+            </div>
+          )}
+        </div>
+      )}
       <div className="px-6 pb-10">
         {post.engagement_fetched_at ? (
           <AudienceTable items={rows} postLabels={{ [post.id]: "this post" }} showSource={false} />
@@ -80,6 +108,15 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function Stat({ n, label, tone }: { n: number; label: string; tone: string }) {
+  return (
+    <div>
+      <div className={`text-2xl font-semibold tabular-nums ${tone}`}>{n}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
     </div>
   );
 }

@@ -123,6 +123,24 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   outcome TEXT NOT NULL
 );
 
+-- AI scoring: one verdict per account per business. user_verdict is the person's correction.
+CREATE TABLE IF NOT EXISTS ai_scores (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  verdict TEXT NOT NULL,
+  score INTEGER NOT NULL,
+  role TEXT,
+  company TEXT,
+  reason TEXT,
+  model TEXT NOT NULL,
+  scored_at TEXT NOT NULL DEFAULT ${NOW},
+  user_verdict TEXT,
+  feedback_at TEXT,
+  PRIMARY KEY (account_id, business_id)
+);
+
+ALTER TABLE engagements ADD COLUMN IF NOT EXISTS content TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

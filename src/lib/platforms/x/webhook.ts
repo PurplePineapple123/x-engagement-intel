@@ -76,6 +76,7 @@ async function process(d: NonNullable<ActivityEnvelope["data"]>): Promise<Webhoo
   let engagerId: string | undefined;
   let targetPostId: string | undefined;
   let kind: EngagementType | undefined;
+  let text: string | null = null;
 
   if (type === "like.create") {
     const p = d.payload as { liking_user_id?: string; liked_tweet_id?: string; liked_tweet_author_id?: string };
@@ -89,6 +90,7 @@ async function process(d: NonNullable<ActivityEnvelope["data"]>): Promise<Webhoo
     targetPostId = p.referenced_tweets?.find((r) => r.type === refType)?.id;
     engagerId = p.author_id;
     kind = type === "post.reply.create" ? "reply" : type === "post.quote.create" ? "quote" : "repost";
+    if (kind !== "repost") text = p.text ?? null;
   } else {
     return "ignored";
   }
@@ -106,6 +108,6 @@ async function process(d: NonNullable<ActivityEnvelope["data"]>): Promise<Webhoo
   );
 
   await recordCall({ platform: "x", mode: "live", endpoint: `EVENT ${type}`, status: 200, usage: { events: 1 }, eventType: type, postId });
-  await storeEngagement(postId, [{ type: kind, profile: mapUser(user), occurredAt: d.created_at ?? null }], "live", "activity_event");
+  await storeEngagement(postId, [{ type: kind, profile: mapUser(user), occurredAt: d.created_at ?? null, text }], "live", "activity_event");
   return "stored";
 }

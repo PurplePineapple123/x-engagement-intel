@@ -112,7 +112,7 @@ export class LiveXSource implements EngagementSource {
       const users = new Map(((r.includes?.users ?? []) as XUser[]).map((u) => [u.id, u]));
       for (const q of r.data ?? []) {
         const u = q.author_id ? users.get(q.author_id) : undefined;
-        if (u) engaged.push({ type: "quote", profile: mapUser(u), occurredAt: q.created_at ?? null });
+        if (u) engaged.push({ type: "quote", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text });
       }
       quoters += len(r.data);
       token = r.meta?.next_token;
@@ -144,7 +144,7 @@ export class LiveXSource implements EngagementSource {
         const users = new Map(((r.includes?.users ?? []) as XUser[]).map((u) => [u.id, u]));
         for (const q of r.data ?? []) {
           const u = q.author_id ? users.get(q.author_id) : undefined;
-          if (u && u.id !== post.authorId) engaged.push({ type: "reply", profile: mapUser(u), occurredAt: q.created_at ?? null });
+          if (u && u.id !== post.authorId) engaged.push({ type: "reply", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text });
         }
         repliers += len(r.data);
         token = r.meta?.next_token;
