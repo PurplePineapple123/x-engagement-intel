@@ -194,3 +194,63 @@ test("synthetic flow: sync, import respects caps, review, economics", async () =
 function handlesAreSynthetic(h: string[]) {
   return h.every((x) => x.startsWith("demo_"));
 }
+
+test("AI scoring: scores unscored people once, records cost, and feeds corrections back as examples", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const biz = await m.data.activeBusiness();
+  const postId = "x:2000000000000000001";
+  const calls: { people: number; examples: number }[] = [];
+  scoring.setScorerForTests(async ({ people, examples }) => {
+    calls.push({ people: people.length, examples: examples.length });
+    return {
+      model: "test-model",
+      costUsd: 0.01,
+      results: people.map((p, i) => ({
+        ref: p.ref,
+        verdict: i % 3 === 0 ? "qualified" : i % 3 === 1 ? "maybe" : "not",
+        score: 90 - i,
+        role: i % 3 === 0 ? "Founder" : null,
+        company: null,
+        reason: `test reason for @${p.username}`,
+      })),
+    };
+  });
+  try {
+    const rows = await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" });
+    const eligible = rows.filter((r) => !r.protected).length;
+    const first = await scoring.scorePost(postId, biz);
+    assert.equal(first.scored, eligible);
+    assert.equal(calls.length, Math.ceil(eligible / 25), "batches of 25");
+    assert.ok(calls.every((c) => c.examples === 0));
+
+    const again = await scoring.scorePost(postId, biz);
+    assert.equal(again.scored, 0, "already-scored people are not re-sent");
+
+    const sum = await scoring.scoreSummary(postId, biz.id);
+    assert.equal(sum.qualified + sum.maybe + sum.not, eligible);
+    assert.equal(sum.unscored, 0);
+
+    const scored = await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" });
+    const top = scored[0];
+    assert.equal(top.ai_verdict, "qualified");
+    assert.match(top.ai_reason!, /test reason/);
+
+    await scoring.setUserVerdict(top.account_id, biz.id, "not");
+    assert.equal((await scoring.scoreSummary(postId, biz.id)).qualified, sum.qualified - 1);
+
+    calls.length = 0;
+    await scoring.scorePost(postId, biz, { rescore: true });
+    assert.ok(calls.every((c) => c.examples === 1), "the correction is passed as an example");
+
+    const aiCost = await count("SELECT COUNT(*)::int AS n FROM api_calls WHERE platform = 'anthropic'");
+    assert.ok(aiCost > 0);
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
+test("AI scoring refuses to run when the gate is off and no test scorer is set", async () => {
+  const scoring = await import("../src/lib/scoring");
+  delete process.env.AI_SCORING;
+  await assert.rejects(scoring.scorePost("x:2000000000000000001", await m.data.activeBusiness()), /AI scoring is off/);
+});

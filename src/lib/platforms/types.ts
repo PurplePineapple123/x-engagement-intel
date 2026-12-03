@@ -34,6 +34,8 @@ export interface EngagedProfile {
   type: EngagementType;
   profile: PlatformProfile;
   occurredAt: string | null;
+  /** What they wrote, for replies and quotes. Used as scoring evidence. */
+  text?: string | null;
 }
 
 /** Billable units consumed by a call, used for cost metering. */

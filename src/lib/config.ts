@@ -16,12 +16,11 @@ export const gates = {
   /** Processing X Activity API webhook events (inbound likes, replies, reposts, quotes). */
   activityApi: () => flag("X_ACTIVITY_API"),
   /**
-   * Automated ICP qualification of individual accounts. Hard-disabled in code:
-   * there is no implementation to switch on until X confirms the use case in writing.
+   * Automated ICP scoring of engaged accounts with Claude (src/lib/scoring.ts).
+   * Unlocked by Philip on 2026-12-03. Needs AI_SCORING=on and an Anthropic API key;
+   * it sends public profile fields and reply/quote text to the Anthropic API.
    */
-  autoQualification: () => false as const,
-  /** Sending X user data to an external AI provider. Hard-disabled in code. */
-  externalAi: () => false as const,
+  autoQualification: () => flag("AI_SCORING") && Boolean(process.env.ANTHROPIC_API_KEY),
 };
 
 export const env = {
@@ -32,6 +31,8 @@ export const env = {
   budgetUsd: () => Number(process.env.APP_BUDGET_USD ?? "10"),
   encryptionKey: () => process.env.TOKEN_ENCRYPTION_KEY ?? "",
   /** Days after which a stored engaged-account profile is considered stale and hidden until refreshed. */
+  /** Claude model used for scoring. */
+  scoringModel: () => process.env.AI_SCORING_MODEL || "claude-opus-5-5",
   profileMaxAgeDays: () => Number(process.env.PROFILE_MAX_AGE_DAYS ?? "30"),
 };
 

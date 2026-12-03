@@ -233,8 +233,9 @@ export async function storeEngagement(
     for (const e of engaged) {
       await upsertAccount(t, e.profile, src);
       await t.query(
-        `INSERT INTO engagements (post_id, account_id, type, source, occurred_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (post_id, account_id, type) DO NOTHING`,
-        [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt],
+        `INSERT INTO engagements (post_id, account_id, type, source, occurred_at, content) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (post_id, account_id, type) DO UPDATE SET content = COALESCE(excluded.content, engagements.content)`,
+        [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt, e.profile.protected ? null : (e.text ?? null)],
       );
     }
     if (coverage) {
@@ -291,6 +292,13 @@ export interface AudienceRow {
   conversations: number;
   opportunities: number;
   stale: number;
+  ai_verdict: string | null;
+  ai_score: number | null;
+  ai_role: string | null;
+  ai_company: string | null;
+  ai_reason: string | null;
+  user_verdict: string | null;
+  wrote: string | null;
 }
 
 export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode }): Promise<AudienceRow[]> {
@@ -306,14 +314,17 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        string_agg(DISTINCT e.type, ',') AS types, string_agg(DISTINCT e.post_id, ',') AS post_ids,
        (a.source = 'live' AND now() - a.fetched_at::timestamptz > make_interval(days => $1::int))::int AS stale,
        r.classification, r.status, r.notes,
+       s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict,
+       string_agg(DISTINCT e.content, E'\\n---\\n') AS wrote,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
      FROM accounts a
      JOIN engagements e ON e.account_id = a.id
      LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
+     LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      WHERE ${where}
-     GROUP BY a.id, r.classification, r.status, r.notes
-     ORDER BY (r.classification IS NULL) DESC, a.followers DESC NULLS LAST`,
+     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict
+     ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );
 }

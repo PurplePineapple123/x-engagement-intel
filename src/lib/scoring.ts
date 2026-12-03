@@ -1,0 +1,281 @@
+import "server-only";
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { one, q, tx } from "./db";
+import { SQL_NOW } from "./schema";
+import { env, gates } from "./config";
+import { recordCall } from "./costs";
+import type { Business } from "./data";
+
+/**
+ * AI scoring: Claude reads each engaged account's public profile and what they wrote,
+ * and sorts them into qualified / maybe / not for the active business's ICP.
+ * The person's corrections (user_verdict) are fed back in as examples on the next run.
+ */
+
+export const VERDICTS = [
+  { value: "qualified", label: "Qualified" },
+  { value: "maybe", label: "Maybe" },
+  { value: "not", label: "Not qualified" },
+] as const;
+export type Verdict = (typeof VERDICTS)[number]["value"];
+
+export interface ScoreInput {
+  ref: string; // short id used inside the prompt
+  username: string;
+  name: string | null;
+  bio: string | null;
+  website: string | null;
+  followers: number | null;
+  verified: boolean;
+  engagement: string[]; // like | repost | reply | quote
+  wrote: string[]; // reply / quote text
+}
+
+export interface ScoreResult {
+  ref: string;
+  verdict: Verdict;
+  score: number;
+  role: string | null;
+  company: string | null;
+  reason: string;
+}
+
+const ResultSchema = z.object({
+  people: z.array(
+    z.object({
+      ref: z.string(),
+      verdict: z.enum(["qualified", "maybe", "not"]),
+      score: z.number().int().min(0).max(100),
+      role: z.string().nullable(),
+      company: z.string().nullable(),
+      reason: z.string(),
+    }),
+  ),
+});
+
+export interface Example {
+  input: Omit<ScoreInput, "ref">;
+  verdict: Verdict;
+}
+
+export type Scorer = (args: { business: Business; people: ScoreInput[]; examples: Example[] }) => Promise<{
+  results: ScoreResult[];
+  costUsd: number;
+  model: string;
+}>;
+
+/** $ per 1M tokens (input, output). Unknown models fall back to Opus pricing. */
+const PRICES: Record<string, [number, number]> = {
+  "claude-opus-5-5": [4, 20],
+  "claude-sonnet-5-5": [2, 10],
+  "claude-haiku-5-5": [0.1, 0.5],
+};
+const price = (model: string) => PRICES[model] ?? PRICES["claude-opus-5-5"];
+
+/** Rough per-person cost, for the estimate shown before a scan. */
+export function estimateScoringCost(people: number, model = env.scoringModel()) {
+  const [inp, out] = price(model);
+  // ~250 input tokens and ~90 output tokens per person, plus ~1.5K prompt tokens per batch of 25.
+  const batches = Math.ceil(people / BATCH);
+  return (people * 250 + batches * 1500) * (inp / 1e6) + people * 90 * (out / 1e6);
+}
+
+const BATCH = 25;
+
+function describeBusiness(b: Business) {
+  const lines = [
+    `Company: ${b.name}${b.website ? ` (${b.website})` : ""}`,
+    b.product_description && `What it sells: ${b.product_description}`,
+    b.icp && `Ideal customer: ${b.icp}`,
+    b.industries.length && `Target industries: ${b.industries.join("; ")}`,
+    b.buyer_roles.length && `Buyer roles: ${b.buyer_roles.join("; ")}`,
+    b.secondary_relationships.length && `Also worth knowing (partners, investors, agencies): ${b.secondary_relationships.join("; ")}`,
+    b.exclusions && `Exclusions: ${b.exclusions}`,
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+const personJson = (p: Omit<ScoreInput, "ref"> & { ref?: string }) =>
+  JSON.stringify({
+    ...(p.ref ? { ref: p.ref } : {}),
+    handle: `@${p.username}`,
+    name: p.name,
+    bio: p.bio,
+    website: p.website,
+    followers: p.followers,
+    verified: p.verified,
+    engaged_by: p.engagement,
+    wrote: p.wrote.length ? p.wrote : undefined,
+  });
+
+const SYSTEM = `You qualify sales leads from people who engaged with a founder's posts on X.
+
+For each person, decide whether they could plausibly buy from (or be a valuable relationship for) the company described below, using only the public profile and what they wrote. Return:
+- verdict: "qualified" (a likely buyer or decision-maker at a fitting company, or a strong partner/investor fit), "maybe" (plausible but the profile lacks evidence), or "not" (no fit, a pure consumer, a bot, a giveaway/engagement account, or someone selling to the same audience).
+- score: 0-100, how likely they are a fit.
+- role and company: as stated or clearly implied by the profile, else null. Never invent them.
+- reason: one short sentence a busy founder can scan, citing the evidence (a phrase from the bio, their website, or what they wrote). If evidence is thin, say so.
+
+Rules: judge the role and company, not the person. Do not infer sensitive characteristics. Unknown stays unknown: an empty bio is "maybe" or "not", never "qualified". A reply or quote that shows the problem the company solves counts as strong evidence. Return one entry per input ref.`;
+
+export const claudeScorer: Scorer = async ({ business, people, examples }) => {
+  const client = new Anthropic();
+  const model = env.scoringModel();
+  const ex = examples.length
+    ? `\n\nThe founder corrected these earlier verdicts. Follow their judgment for similar profiles:\n${examples
+        .map((e) => `${personJson(e.input)} -> ${e.verdict}`)
+        .join("\n")}`
+    : "";
+  const response = await client.messages.parse({
+    model,
+    max_tokens: 16000,
+    output_config: { effort: "low", format: zodOutputFormat(ResultSchema) },
+    system: [{ type: "text", text: `${SYSTEM}\n\n${describeBusiness(business)}${ex}`, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: `People to qualify (one JSON object per line):\n${people.map(personJson).join("\n")}` }],
+  });
+  if (response.stop_reason === "refusal") throw new Error("Claude declined to score this batch.");
+  if (!response.parsed_output) throw new Error(`Scoring returned no usable result (stop reason: ${response.stop_reason}).`);
+  const [inp, out] = price(model);
+  const u = response.usage;
+  const inputTokens = u.input_tokens + (u.cache_creation_input_tokens ?? 0) * 1.25 + (u.cache_read_input_tokens ?? 0) * 0.1;
+  const costUsd = inputTokens * (inp / 1e6) + u.output_tokens * (out / 1e6);
+  return { results: response.parsed_output.people, costUsd, model };
+};
+
+let scorerOverride: Scorer | null = null;
+/** Tests swap in a deterministic scorer; nothing in the app calls this. */
+export function setScorerForTests(s: Scorer | null) {
+  scorerOverride = s;
+}
+
+interface Row {
+  account_id: string;
+  username: string;
+  name: string | null;
+  bio: string | null;
+  website: string | null;
+  followers: number | null;
+  verified: number;
+  protected: number;
+  source: "live" | "synthetic";
+  types: string;
+  wrote: string | null;
+}
+
+const ROW_SQL = `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.followers, a.verified, a.protected, a.source,
+    string_agg(DISTINCT e.type, ',') AS types,
+    string_agg(DISTINCT e.content, E'\\n---\\n') AS wrote
+  FROM accounts a JOIN engagements e ON e.account_id = a.id`;
+
+const toInput = (r: Row, ref: string): ScoreInput => ({
+  ref,
+  username: r.username,
+  name: r.name,
+  bio: r.bio,
+  website: r.website,
+  followers: r.followers,
+  verified: Boolean(r.verified),
+  engagement: r.types.split(","),
+  wrote: r.wrote ? r.wrote.split("\n---\n").map((t) => t.slice(0, 500)).slice(0, 3) : [],
+});
+
+async function feedbackExamples(businessId: number, limit = 20): Promise<Example[]> {
+  const rows = await q<Row & { user_verdict: Verdict }>(
+    `${ROW_SQL} JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $1
+     WHERE s.user_verdict IS NOT NULL AND a.protected = 0
+     GROUP BY a.id, s.user_verdict, s.feedback_at ORDER BY s.feedback_at DESC LIMIT $2`,
+    [businessId, limit],
+  );
+  return rows.map((r) => {
+    const { ref: _ref, ...input } = toInput(r, "");
+    void _ref;
+    return { input, verdict: r.user_verdict };
+  });
+}
+
+/**
+ * Scores every account that engaged with a post and has no score yet for this business
+ * (pass rescore to redo them all). Protected accounts are skipped: we store no profile for them.
+ */
+export async function scorePost(postId: string, business: Business, opts: { rescore?: boolean } = {}) {
+  const scorer = scorerOverride ?? (gates.autoQualification() ? claudeScorer : null);
+  if (!scorer) throw new Error("AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY.");
+  const rows = await q<Row>(
+    `${ROW_SQL}
+     LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
+     WHERE e.post_id = $1 AND a.protected = 0 ${opts.rescore ? "" : "AND s.account_id IS NULL"}
+     GROUP BY a.id`,
+    [postId, business.id],
+  );
+  if (!rows.length) return { scored: 0, costUsd: 0 };
+  const mode = rows[0].source;
+  const examples = await feedbackExamples(business.id);
+
+  const batches: Row[][] = [];
+  for (let i = 0; i < rows.length; i += BATCH) batches.push(rows.slice(i, i + BATCH));
+
+  let scored = 0;
+  let total = 0;
+  // A few batches at a time keeps a 300-person post to well under a minute.
+  for (let i = 0; i < batches.length; i += 4) {
+    await Promise.all(
+      batches.slice(i, i + 4).map(async (batch) => {
+        const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`));
+        const byRef = new Map(inputs.map((inp, j) => [inp.ref, batch[j]]));
+        const { results, costUsd, model } = await scorer({ business, people: inputs, examples });
+        total += costUsd;
+        await recordCall({
+          platform: "anthropic",
+          mode,
+          endpoint: `POST /v1/messages (${model})`,
+          status: 200,
+          usage: {},
+          costUsd,
+          postId,
+          note: `scored ${results.length} accounts`,
+        });
+        await tx(async (t) => {
+          for (const r of results) {
+            const row = byRef.get(r.ref);
+            if (!row) continue;
+            await t.query(
+              `INSERT INTO ai_scores (account_id, business_id, verdict, score, role, company, reason, model, scored_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,${SQL_NOW})
+               ON CONFLICT (account_id, business_id) DO UPDATE SET verdict=excluded.verdict, score=excluded.score, role=excluded.role,
+                 company=excluded.company, reason=excluded.reason, model=excluded.model, scored_at=excluded.scored_at`,
+              [row.account_id, business.id, r.verdict, Math.round(r.score), r.role, r.company, r.reason, model],
+            );
+            scored++;
+          }
+        });
+      }),
+    );
+  }
+  return { scored, costUsd: total };
+}
+
+/** The person's correction. Pass null to clear it. */
+export async function setUserVerdict(accountId: string, businessId: number, verdict: Verdict | null) {
+  await q(
+    `UPDATE ai_scores SET user_verdict = $3, feedback_at = CASE WHEN $3::text IS NULL THEN NULL ELSE ${SQL_NOW} END
+     WHERE account_id = $1 AND business_id = $2`,
+    [accountId, businessId, verdict],
+  );
+}
+
+export async function scoreSummary(postId: string, businessId: number) {
+  const r = await one<{ qualified: number; maybe: number; not: number; unscored: number }>(
+    `SELECT
+       COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'qualified')::int AS qualified,
+       COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'maybe')::int AS maybe,
+       COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'not')::int AS not,
+       COUNT(DISTINCT a.id) FILTER (WHERE s.account_id IS NULL AND a.protected = 0)::int AS unscored
+     FROM engagements e JOIN accounts a ON a.id = e.account_id
+     LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
+     WHERE e.post_id = $1`,
+    [postId, businessId],
+  );
+  return r ?? { qualified: 0, maybe: 0, not: 0, unscored: 0 };
+}

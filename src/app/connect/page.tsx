@@ -26,8 +26,7 @@ export default async function ConnectPage(props: PageProps<"/connect">) {
     { name: "X_LIVE_OWN_READS", on: gates.liveOwnReads(), what: "Connect your account; read your profile and your own posts.", needs: "X developer app + pay-per-use credits. Your own data only." },
     { name: "X_LIVE_ENGAGEMENT", on: gates.liveEngagement(), what: "Retrieve the individual accounts that liked, reposted, quoted or replied.", needs: "X's confirmation that the described use case is permitted." },
     { name: "X_ACTIVITY_API", on: gates.activityApi(), what: "Store inbound like/reply/repost/quote events from the webhook.", needs: "Same confirmation, plus a public HTTPS webhook URL." },
-    { name: "Automated ICP qualification", on: gates.autoQualification(), what: "Scoring individual accounts against the ICP.", needs: "Explicit written approval from X. Not implemented in code.", locked: true },
-    { name: "External AI processing", on: gates.externalAi(), what: "Sending X user data to an AI provider.", needs: "Confirmation this complies with X's redistribution terms. Not implemented.", locked: true },
+    { name: "AI_SCORING", on: gates.autoQualification(), what: "Score each engaged account against your ICP with Claude (sends public profile fields and reply/quote text to the Anthropic API).", needs: "AI_SCORING=on plus ANTHROPIC_API_KEY in the environment." },
   ];
 
   return (
@@ -81,8 +80,8 @@ export default async function ConnectPage(props: PageProps<"/connect">) {
             <ul className="flex flex-col gap-3 text-xs">
               {gateRows.map((g) => (
                 <li key={g.name} className="flex items-start gap-3">
-                  <Badge variant={g.on ? "success" : g.locked ? "danger" : "outline"} className="mt-0.5 w-14 justify-center">
-                    {g.on ? "on" : g.locked ? "locked" : "off"}
+                  <Badge variant={g.on ? "success" : "outline"} className="mt-0.5 w-14 justify-center">
+                    {g.on ? "on" : "off"}
                   </Badge>
                   <div>
                     <div className="font-mono text-[11px] font-medium">{g.name}</div>

@@ -16,6 +16,8 @@ import {
   syncRecentPosts,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
+import { gates } from "@/lib/config";
+import { scorePost, setUserVerdict, type Verdict } from "@/lib/scoring";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -41,7 +43,23 @@ export async function addPostAction(url: string): Promise<ActionResult> {
 }
 
 export async function importEngagementAction(postId: string): Promise<ActionResult> {
-  return run(async () => `Imported ${await importEngagement(postId)} engagement records.`);
+  return run(async () => {
+    const n = await importEngagement(postId);
+    if (!gates.autoQualification()) return `Imported ${n} engagement records.`;
+    const s = await scorePost(postId, await activeBusiness());
+    return `Imported ${n} engagement records and scored ${s.scored} people ($${s.costUsd.toFixed(3)} AI).`;
+  });
+}
+
+export async function scorePostAction(postId: string, rescore = false): Promise<ActionResult> {
+  return run(async () => {
+    const s = await scorePost(postId, await activeBusiness(), { rescore });
+    return `Scored ${s.scored} people ($${s.costUsd.toFixed(3)}).`;
+  });
+}
+
+export async function userVerdictAction(accountId: string, verdict: Verdict | null): Promise<ActionResult> {
+  return run(async () => setUserVerdict(accountId, (await activeBusiness()).id, verdict));
 }
 
 export async function setCategoryAction(postId: string, category: string): Promise<ActionResult> {

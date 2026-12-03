@@ -23,8 +23,10 @@ export async function recordCall(args: {
   eventType?: string;
   postId?: string;
   note?: string;
+  /** Pre-computed cost for non-X calls (e.g. Claude scoring). */
+  costUsd?: number;
 }) {
-  const cost = costOf(args.usage, args.eventType);
+  const cost = args.costUsd ?? costOf(args.usage, args.eventType);
   await q(
     `INSERT INTO api_calls (platform, mode, endpoint, status, post_reads, user_reads, owned_reads, events, est_cost_usd, post_id, note)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,

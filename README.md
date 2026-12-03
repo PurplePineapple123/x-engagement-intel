@@ -64,8 +64,7 @@ Set in `.env.local`; restart after changes.
 | `X_LIVE_OWN_READS` | off | You have an X app and credits. Reads only your profile and posts. |
 | `X_LIVE_ENGAGEMENT` | off | X has confirmed in writing that the use case in `docs/X_USE_CASE.md` is permitted. |
 | `X_ACTIVITY_API` | off | Same confirmation, plus a public HTTPS webhook URL. |
-| Automated qualification | locked | Not implemented. Needs explicit written approval from X first. |
-| External AI processing | locked | Not implemented. Needs confirmation it complies with X's terms. |
+| `AI_SCORING` | off | Scores each engaged account against the ICP with Claude (`src/lib/scoring.ts`). Needs `ANTHROPIC_API_KEY`. Unlocked by Philip on 2026-12-03 without X's written approval; see docs/FEASIBILITY.md for the policy risk. |
 
 ## 5. Connecting your account and the first live experiment
 

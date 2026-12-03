@@ -19,6 +19,8 @@ export function AnalyzeButton(props: {
   analysed: boolean;
   mode: "live" | "synthetic";
   estimate: Estimate;
+  /** Estimated Claude cost to score everyone, when AI scoring is on. */
+  aiEstimate?: number | null;
   remaining: number;
   blockedReason?: string | null;
   size?: "sm" | "default";
@@ -68,6 +70,12 @@ export function AnalyzeButton(props: {
         <span>Total</span>
         <span className="tabular-nums">${props.estimate.total.toFixed(3)}</span>
       </div>
+      {props.aiEstimate != null && (
+        <div className="mb-2 flex justify-between gap-2 text-muted-foreground">
+          <span>Then AI scoring (Claude)</span>
+          <span className="tabular-nums">~${props.aiEstimate.toFixed(3)}</span>
+        </div>
+      )}
       {props.mode === "live" && <div className="mb-2 text-muted-foreground">Budget remaining: ${props.remaining.toFixed(3)}</div>}
       {props.blockedReason && <div className="mb-2 text-amber-700 dark:text-amber-400">{props.blockedReason}</div>}
       {over && <div className="mb-2 text-rose-600">Exceeds the remaining budget.</div>}
