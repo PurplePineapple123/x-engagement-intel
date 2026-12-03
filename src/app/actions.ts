@@ -1,0 +1,115 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import {
+  activeBusiness,
+  addOutcome,
+  addPostByUrl,
+  importEngagement,
+  purgeXData,
+  removeOutcome,
+  resetSynthetic,
+  saveBusiness,
+  setActiveBusiness,
+  setPostCategory,
+  setReview,
+  syncRecentPosts,
+} from "@/lib/data";
+import { disconnect } from "@/lib/platforms/x/oauth";
+
+export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
+
+async function run(fn: () => Promise<string | void> | string | void): Promise<ActionResult> {
+  try {
+    const message = (await fn()) ?? undefined;
+    revalidatePath("/", "layout");
+    return { ok: true, message };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function syncPostsAction(): Promise<ActionResult> {
+  return run(async () => `Synced ${await syncRecentPosts(20)} posts.`);
+}
+
+export async function addPostAction(url: string): Promise<ActionResult> {
+  return run(async () => {
+    await addPostByUrl(url);
+    return "Post added.";
+  });
+}
+
+export async function importEngagementAction(postId: string): Promise<ActionResult> {
+  return run(async () => `Imported ${await importEngagement(postId)} engagement records.`);
+}
+
+export async function setCategoryAction(postId: string, category: string): Promise<ActionResult> {
+  return run(() => setPostCategory(postId, category));
+}
+
+export async function setReviewAction(
+  accountId: string,
+  patch: { classification?: string | null; status?: string; notes?: string },
+): Promise<ActionResult> {
+  return run(() => setReview(accountId, activeBusiness().id, patch));
+}
+
+export async function outcomeAction(accountId: string, kind: "conversation" | "opportunity", delta: 1 | -1): Promise<ActionResult> {
+  return run(() => (delta > 0 ? addOutcome(accountId, activeBusiness().id, kind) : removeOutcome(accountId, activeBusiness().id, kind)));
+}
+
+const list = (v: FormDataEntryValue | null) =>
+  String(v ?? "")
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export async function saveBusinessAction(form: FormData): Promise<ActionResult> {
+  return run(() => {
+    const id = Number(form.get("id")) || null;
+    const name = String(form.get("name") ?? "").trim();
+    if (!name) throw new Error("Company name is required.");
+    const newId = saveBusiness({
+      id,
+      name,
+      website: String(form.get("website") ?? "").trim() || null,
+      product_description: String(form.get("product_description") ?? "").trim() || null,
+      icp: String(form.get("icp") ?? "").trim() || null,
+      industries: list(form.get("industries")),
+      buyer_roles: list(form.get("buyer_roles")),
+      secondary_relationships: list(form.get("secondary_relationships")),
+      exclusions: String(form.get("exclusions") ?? "").trim() || null,
+    });
+    if (!id) setActiveBusiness(newId);
+    return "Saved.";
+  });
+}
+
+export async function setActiveBusinessAction(id: number): Promise<ActionResult> {
+  return run(() => setActiveBusiness(id));
+}
+
+export async function disconnectAction(): Promise<ActionResult> {
+  return run(async () => {
+    const r = await disconnect();
+    return r.revoked
+      ? "Disconnected and revoked the token."
+      : "Disconnected and deleted local tokens. Also remove the app at x.com → Settings → Security → Connected apps.";
+  });
+}
+
+export async function purgeLiveDataAction(): Promise<ActionResult> {
+  return run(() => {
+    purgeXData("live");
+    return "Deleted all stored live X posts, profiles, engagement and reviews.";
+  });
+}
+
+export async function resetSyntheticAction(): Promise<ActionResult> {
+  return run(async () => {
+    resetSynthetic();
+    await syncRecentPosts(20);
+    return "Synthetic data reset.";
+  });
+}

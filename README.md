@@ -1,36 +1,93 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# X Engagement Intelligence
 
-## Getting Started
+Internal prototype for 188 Labs: open one of your own X posts, see which accounts engaged with it through the official API, review them by hand against a business's ideal customer profile, and measure which content produces real business relationships and at what cost.
 
-First, run the development server:
+Runs locally on **synthetic data** until you add X credentials. Everything that touches other people's X data is **off by default** behind explicit gates. Read [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md) before enabling anything live.
+
+## 1. Run it (no credentials needed)
+
+Requires Node.js 22.13 or newer (uses the built-in `node:sqlite`).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local
+npm run dev          # http://localhost:3000
+npm test             # 11 tests: OAuth state/PKCE, CRC, signatures, idempotency, caps, budget, synthetic flow
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The first page load seeds four synthetic posts (one per experiment arm plus one uncategorized). Every synthetic handle starts with `demo_` and every website uses a reserved `.example` domain, so nothing maps to a real person. Synthetic runs record **simulated** costs at real prices so you can rehearse the economics.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 2. What's in the app
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Page | What it does |
+|---|---|
+| **Posts** | Your recent posts with impressions, likes, replies, reposts, *accessible* engaged accounts vs. total engagement, manually identified relevant accounts, and cost. Assign each post to an experiment arm. "Analyze audience" shows a worst-case cost estimate before anything runs. |
+| **Audience review** (per post, or all posts) | Avatar, name, handle, bio, website, followers, engagement type, source post, manual classification (customer / partner / relationship / not relevant / insufficient info), follow-up flag, conversations and opportunities, and "Open on X". Keyboard: `j`/`k` move, `1`–`5` classify, `f` follow-up, `o` open. |
+| **Economics** | The first experiment's comparison by arm: reach, engagement, accessible, reviewed, relevant, relevant per 1k impressions, X cost, cost per relevant account, conversations, opportunities. Plus a request ledger and budget. |
+| **Business & ICP** | Editable company, product, ICP, industries, buyer roles, secondary relationships, exclusions. Redux is the default; Foodfluence is a placeholder. Reviews are stored per business. |
+| **Connection & compliance** | Connect/disconnect X, gate status, delete all live X data. |
 
-## Learn More
+## 3. Architecture
 
-To learn more about Next.js, take a look at the following resources:
+```
+src/lib/platforms/types.ts      platform-neutral interfaces (EngagementSource, PlatformProfile, …)
+src/lib/platforms/x/            X adapter: OAuth PKCE, metered client, live + synthetic sources, webhook
+src/lib/data.ts                 app logic on SQLite: posts, engagement, reviews, outcomes, economics, purge
+src/lib/costs.ts                cost ledger, $10 budget guard, pre-run estimates
+src/lib/config.ts               gates and env
+src/app/                        Next.js App Router pages, server actions, OAuth + webhook routes
+scripts/activity.ts             Activity API webhook/subscription management (gated)
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- Tokens are encrypted at rest with AES-256-GCM. OAuth `state` is single-use and expires after 10 minutes.
+- Every live request goes through one metered client that checks the remaining budget against the request's worst case first, logs billable resources, and surfaces 429s without retrying around them.
+- `liking_users` is called once with `max_results=100`; the app never pages past X's 100-liker cap.
+- Only posts authored by the connected account can be analysed.
+- Protected accounts are counted but their name, bio and website are never stored.
+- UI components follow shadcn/ui conventions (`components.json` is present), but were written by hand because the shadcn registry was unreachable from the build environment. `npx shadcn add <component>` works normally on your machine.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 4. Gates
 
-## Deploy on Vercel
+Set in `.env.local`; restart after changes.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Gate | Default | Turn on when |
+|---|---|---|
+| `X_LIVE_OWN_READS` | off | You have an X app and credits. Reads only your profile and posts. |
+| `X_LIVE_ENGAGEMENT` | off | X has confirmed in writing that the use case in `docs/X_USE_CASE.md` is permitted. |
+| `X_ACTIVITY_API` | off | Same confirmation, plus a public HTTPS webhook URL. |
+| Automated qualification | locked | Not implemented. Needs explicit written approval from X first. |
+| External AI processing | locked | Not implemented. Needs confirmation it complies with X's terms. |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## 5. Connecting your account and the first live experiment
+
+### Step 0: setup (you)
+1. At developer.x.com create a Project and an App. In **User authentication settings** choose OAuth 2.0, type **Web App**, permissions **Read**, callback `http://localhost:3000/api/auth/x/callback`, website `https://reduxpayments.com`.
+2. Copy the OAuth 2.0 **Client ID** and **Client Secret** into `.env.local`. Generate `TOKEN_ENCRYPTION_KEY` with `openssl rand -base64 32`.
+3. In the developer console, buy the smallest credit pack you're comfortable with and **set the spending limit to $10**.
+4. Submit `docs/X_USE_CASE.md` and send X its three questions.
+
+### Step 1: your own data only (safe to do now)
+1. Set `X_LIVE_OWN_READS=on`, restart, open **Connection & compliance**, click **Connect X account**, approve on X.
+2. **Posts → Sync recent posts.** Up to 20 posts at the owned-read rate: at most $0.02.
+3. Paste URLs for any older posts you want in the experiment (one post read, $0.005 each).
+4. Assign each post to an arm: the Austin sunset post as *Broad*, one subscriptions/payments post as *Industry*, one Redux post as *Product*.
+5. Compare the app's ledger with **Usage** in the developer console. Record the real response fields (is `impression_count` present?) and the real charges.
+
+### Step 2: engaged accounts (only after X's written confirmation)
+1. Set `X_LIVE_ENGAGEMENT=on`, restart.
+2. Start with **one small post** (under 20 likes). Click **Analyze audience**, check the estimate, confirm. Then check the console: did `liking_users` bill $0.010 or $0.001 per user? Update `ENGAGER_USER_UNIT` in `src/lib/platforms/x/pricing.ts` to match.
+3. Analyze one post per arm. Worst case for all three is roughly $3.
+4. Review every accessible account by hand. Mark conversations and opportunities as they happen. Read the comparison on **Economics**.
+
+### Step 3: forward capture with the Activity API (after confirmation)
+1. Expose the app over HTTPS (for example `cloudflared tunnel --url http://localhost:3000`) and set `X_ACTIVITY_API=on` and `X_BEARER_TOKEN`.
+2. `npm run activity -- register-webhook https://<your-tunnel>/api/webhooks/x` (X runs the CRC check).
+3. `npm run activity -- subscribe <webhook_id> like.create`, then repeat for `post.reply.create`, `post.quote.create`, `post.repost.create` if wanted.
+4. Publish a post. Inbound likes now arrive as events at $0.001 each, without the 100-liker cap.
+
+## 6. Data handling
+
+- **Delete everything live:** Connection & compliance → Delete all live X data. Disconnecting deletes tokens.
+- `post.delete` and `oauth.revoke` events are always processed, even with collection off.
+- Profiles older than `PROFILE_MAX_AGE_DAYS` (default 30) are flagged stale. Automatic re-checking for deleted, suspended or protected accounts is not built yet (see FEASIBILITY §6).
+- The SQLite file lives in `./data/` and is git-ignored.

@@ -1,0 +1,60 @@
+/**
+ * Platform-neutral shapes. The app only depends on these; each platform adapter
+ * (currently just X) maps its API responses into them.
+ */
+export type Platform = "x";
+export type EngagementType = "like" | "repost" | "reply" | "quote";
+
+export interface PlatformProfile {
+  platformUserId: string;
+  username: string;
+  name: string | null;
+  bio: string | null;
+  website: string | null;
+  avatarUrl: string | null;
+  followers: number | null;
+  verified: boolean;
+  protected: boolean;
+}
+
+export interface PlatformPost {
+  platformPostId: string;
+  authorId: string;
+  text: string;
+  url: string;
+  createdAt: string;
+  impressions: number | null;
+  likes: number;
+  replies: number;
+  reposts: number;
+  quotes: number;
+}
+
+export interface EngagedProfile {
+  type: EngagementType;
+  profile: PlatformProfile;
+  occurredAt: string | null;
+}
+
+/** Billable units consumed by a call, used for cost metering. */
+export interface Usage {
+  postReads: number;
+  userReads: number;
+  ownedReads: number;
+  events: number;
+}
+
+export interface EngagementFetchResult {
+  engaged: EngagedProfile[];
+  /** Per engagement type: how many accounts the API made available vs. the public total. */
+  coverage: Record<EngagementType, { accessible: number; note: string }>;
+}
+
+export interface EngagementSource {
+  readonly platform: Platform;
+  readonly mode: "live" | "synthetic";
+  me(): Promise<PlatformProfile>;
+  recentPosts(limit: number): Promise<PlatformPost[]>;
+  post(id: string): Promise<PlatformPost | null>;
+  engagement(post: PlatformPost): Promise<EngagementFetchResult>;
+}

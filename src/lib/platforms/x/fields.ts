@@ -1,0 +1,24 @@
+/** Request profile fields inline so engaged accounts need no follow-up user lookups. */
+export const USER_FIELDS = [
+  "id",
+  "name",
+  "username",
+  "description",
+  "url",
+  "entities",
+  "profile_image_url",
+  "public_metrics",
+  "verified",
+  "protected",
+].join(",");
+
+export const POST_FIELDS = ["id", "text", "author_id", "created_at", "public_metrics", "conversation_id"].join(",");
+
+/** OAuth 2.0 scopes. Read-only. offline.access gives a refresh token (access tokens last 2h). */
+export const X_SCOPES = ["tweet.read", "users.read", "like.read", "offline.access"];
+
+export const X_AUTHORIZE_URL = "https://x.com/i/oauth2/authorize";
+export const X_TOKEN_URL = "https://api.x.com/2/oauth2/token";
+/** Not documented on docs.x.com as of 2026-12-03; best-effort only. Users can always revoke in X settings. */
+export const X_REVOKE_URL = "https://api.x.com/2/oauth2/revoke";
+export const X_API = "https://api.x.com/2";

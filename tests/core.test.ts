@@ -1,0 +1,196 @@
+/**
+ * Core behaviour tests: run with `npm test`.
+ * Uses a throwaway SQLite file and a mocked fetch; never touches the real X API.
+ */
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+
+const SECRET = "test-client-secret";
+process.env.DATABASE_PATH = path.join(os.tmpdir(), `xei-test-${process.pid}-${Date.now()}.db`);
+process.env.X_CLIENT_ID = "test-client-id";
+process.env.X_CLIENT_SECRET = SECRET;
+process.env.TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString("base64");
+process.env.APP_BUDGET_USD = "10";
+
+type Mods = {
+  webhook: typeof import("../src/lib/platforms/x/webhook");
+  oauth: typeof import("../src/lib/platforms/x/oauth");
+  map: typeof import("../src/lib/platforms/x/map");
+  costs: typeof import("../src/lib/costs");
+  data: typeof import("../src/lib/data");
+  live: typeof import("../src/lib/platforms/x/live");
+  db: typeof import("../src/lib/db");
+};
+let m: Mods;
+
+before(async () => {
+  m = {
+    webhook: await import("../src/lib/platforms/x/webhook"),
+    oauth: await import("../src/lib/platforms/x/oauth"),
+    map: await import("../src/lib/platforms/x/map"),
+    costs: await import("../src/lib/costs"),
+    data: await import("../src/lib/data"),
+    live: await import("../src/lib/platforms/x/live"),
+    db: await import("../src/lib/db"),
+  };
+});
+
+const connect = (userId = "42", username = "me") =>
+  m.oauth.saveConnection(
+    { access_token: "at", refresh_token: "rt", expires_in: 7200, scope: "tweet.read users.read like.read offline.access", token_type: "bearer" },
+    { id: userId, username, name: "Me", avatarUrl: null },
+  );
+
+test("parsePostId accepts x.com, twitter.com and bare ids", () => {
+  assert.equal(m.map.parsePostId("https://x.com/PhilipPages/status/1234567890123456789"), "1234567890123456789");
+  assert.equal(m.map.parsePostId("twitter.com/a/status/55?s=20"), "55");
+  assert.equal(m.map.parsePostId("1234"), "1234");
+  assert.equal(m.map.parsePostId("https://example.com/status/1"), null);
+});
+
+test("CRC response is HMAC-SHA256(client secret, crc_token) base64 with sha256= prefix", () => {
+  const token = "a".repeat(48);
+  const expected = "sha256=" + crypto.createHmac("sha256", SECRET).update(token).digest("base64");
+  assert.deepEqual(m.webhook.crcResponse(token), { response_token: expected });
+  assert.equal(m.webhook.crcResponse("short"), null);
+  assert.equal(m.webhook.crcResponse("a".repeat(47) + "!"), null);
+});
+
+test("webhook signature verification", () => {
+  const body = JSON.stringify({ hello: "world" });
+  const good = "sha256=" + crypto.createHmac("sha256", SECRET).update(body).digest("base64");
+  assert.equal(m.webhook.verifySignature(body, good), true);
+  assert.equal(m.webhook.verifySignature(body + " ", good), false);
+  assert.equal(m.webhook.verifySignature(body, null), false);
+});
+
+test("OAuth state is single-use and the authorize URL uses PKCE S256", () => {
+  const url = new URL(m.oauth.buildAuthorizeUrl());
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(url.searchParams.get("scope"), "tweet.read users.read like.read offline.access");
+  const state = url.searchParams.get("state")!;
+  assert.ok(m.oauth.consumeState(state));
+  assert.equal(m.oauth.consumeState(state), null);
+});
+
+const likeEvent = (uuid: string, authorId = "42") => ({
+  data: {
+    event_uuid: uuid,
+    event_type: "like.create",
+    created_at: new Date().toISOString(),
+    filter: { user_id: "42", direction: "inbound" },
+    payload: { id: "l1", liking_user_id: "777", liked_tweet_id: "9001", liked_tweet_author_id: authorId },
+    includes: {
+      users: [{ id: "777", username: "liker", name: "Liker", description: "Founder of an app" }],
+      tweets: [{ id: "9001", text: "my post", created_at: new Date().toISOString() }],
+    },
+  },
+});
+
+test("activity events: discarded when gate is off, stored once when on, duplicates ignored", () => {
+  connect();
+  process.env.X_ACTIVITY_API = "off";
+  assert.equal(m.webhook.handleActivityEvent(likeEvent("e1")), "discarded_gate_off");
+  assert.equal(m.db.db().prepare("SELECT COUNT(*) n FROM accounts WHERE id='x:777'").get()!.n, 0);
+
+  process.env.X_ACTIVITY_API = "on";
+  assert.equal(m.webhook.handleActivityEvent(likeEvent("e2")), "stored");
+  assert.equal(m.webhook.handleActivityEvent(likeEvent("e2")), "duplicate");
+  assert.equal(m.webhook.handleActivityEvent(likeEvent("e3", "someone-else")), "ignored");
+  const n = m.db.db().prepare("SELECT COUNT(*) n FROM engagements WHERE post_id='x:9001'").get()!.n;
+  assert.equal(n, 1);
+  const cost = m.db.db().prepare("SELECT SUM(est_cost_usd) c FROM api_calls WHERE endpoint='EVENT like.create'").get()!.c as number;
+  assert.ok(Math.abs(cost - 0.001) < 1e-9);
+});
+
+test("post.delete removes the post and orphaned profiles; oauth.revoke deletes tokens", () => {
+  assert.equal(m.webhook.handleActivityEvent({ data: { event_uuid: "d1", event_type: "post.delete", payload: { id: "9001" } } }), "deleted");
+  assert.equal(m.db.db().prepare("SELECT COUNT(*) n FROM posts WHERE id='x:9001'").get()!.n, 0);
+  assert.equal(m.db.db().prepare("SELECT COUNT(*) n FROM accounts WHERE id='x:777'").get()!.n, 0);
+  assert.equal(m.webhook.handleActivityEvent({ data: { event_uuid: "r1", event_type: "oauth.revoke", payload: {} } }), "revoked");
+  assert.equal(m.oauth.getConnection(), null);
+  process.env.X_ACTIVITY_API = "off";
+});
+
+test("budget guard refuses work that would exceed the remaining live budget", () => {
+  assert.doesNotThrow(() => m.costs.assertWithinBudget(9.99));
+  assert.throws(() => m.costs.assertWithinBudget(10.01), m.costs.BudgetExceededError);
+});
+
+test("engagement estimate caps likers at 100 and drops replies on posts older than 7 days", () => {
+  const old = m.costs.estimateEngagementImport({ likes: 635, reposts: 14, quotes: 3, replies: 22, createdAt: new Date(Date.now() - 12 * 864e5).toISOString() });
+  assert.equal(old.lines[0].userReads, 100);
+  assert.equal(old.lines[3].userReads, 0);
+  assert.ok(Math.abs(old.total - (100 * 0.01 + 14 * 0.01 + 3 * 0.015)) < 1e-9);
+});
+
+test("live engagement is blocked by the gate, and when enabled makes exactly one liking_users call", async () => {
+  connect();
+  const src = new m.live.LiveXSource();
+  const post = { platformPostId: "5555", authorId: "42", text: "t", url: "u", createdAt: new Date(Date.now() - 864e5).toISOString(), impressions: 1, likes: 635, replies: 0, reposts: 0, quotes: 0 };
+  process.env.X_LIVE_ENGAGEMENT = "off";
+  await assert.rejects(src.engagement(post), m.live.GateError);
+
+  process.env.X_LIVE_ENGAGEMENT = "on";
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    calls.push(String(url));
+    const users = Array.from({ length: 100 }, (_, i) => ({ id: String(1000 + i), username: `u${i}`, public_metrics: { followers_count: i } }));
+    return new Response(JSON.stringify({ data: users, meta: { result_count: 100, next_token: "MORE" } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const r = await src.engagement(post);
+    assert.equal(calls.length, 1, "must not paginate past the 100-liker cap");
+    assert.match(calls[0], /\/2\/tweets\/5555\/liking_users\?max_results=100&user\.fields=/);
+    assert.equal(r.engaged.length, 100);
+    const logged = m.db.db().prepare("SELECT user_reads, est_cost_usd FROM api_calls WHERE endpoint LIKE '%liking_users' AND mode='live'").get()!;
+    assert.equal(logged.user_reads, 100);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.X_LIVE_ENGAGEMENT = "off";
+  }
+});
+
+test("live post lookup refuses posts authored by other accounts", async () => {
+  process.env.X_LIVE_OWN_READS = "on";
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ data: { id: "1", text: "x", author_id: "999" } }), { status: 200 })) as typeof fetch;
+  try {
+    await assert.rejects(new m.live.LiveXSource().post("1"), /only analyses your own posts/);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.X_LIVE_OWN_READS = "off";
+  }
+});
+
+test("synthetic flow: sync, import respects caps, review, economics", async () => {
+  m.oauth.disconnect().catch(() => {});
+  m.db.db().prepare("DELETE FROM connections").run();
+  assert.equal(m.data.dataMode(), "synthetic");
+  await m.data.syncRecentPosts(20);
+  const biz = m.data.activeBusiness();
+  assert.equal(biz.name, "Redux Payments");
+  const n = await m.data.importEngagement("x:2000000000000000001");
+  const post = m.data.getPost("x:2000000000000000001", biz.id)!;
+  const cov = JSON.parse(post.coverage!);
+  assert.ok(cov.like.accessible <= 100);
+  assert.equal(cov.reply.accessible, 0, "12-day-old post: replies unreachable");
+  assert.ok(n > 0);
+  const rows = m.data.audience({ businessId: biz.id, postId: post.id, mode: "synthetic" });
+  m.data.setReview(rows[0].account_id, biz.id, { classification: "potential_customer" });
+  m.data.addOutcome(rows[0].account_id, biz.id, "conversation");
+  const e = m.data.economics(biz.id, "synthetic");
+  const broad = e.byCategory.find((c) => c.key === "broad")!;
+  assert.equal(broad.relevant, 1);
+  assert.equal(broad.conversations, 1);
+  assert.ok(broad.costPerRelevant! > 0);
+  assert.ok(handlesAreSynthetic(rows.map((r) => r.username)));
+});
+
+function handlesAreSynthetic(h: string[]) {
+  return h.every((x) => x.startsWith("demo_"));
+}

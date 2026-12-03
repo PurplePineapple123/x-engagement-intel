@@ -1,69 +1,132 @@
-import Image from "next/image";
+import Link from "next/link";
+import { PageHeader } from "@/components/page-header";
+import { PostsToolbar } from "@/components/posts-toolbar";
+import { CategorySelect } from "@/components/category-select";
+import { AnalyzeButton } from "@/components/analyze-button";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { activeBusiness, dataMode, listPosts, previewEngagementImport, syncRecentPosts } from "@/lib/data";
+import { budget } from "@/lib/costs";
+import { gates, env } from "@/lib/config";
+import { X_PRICING } from "@/lib/platforms/x/pricing";
+import { compact, fmtDate } from "@/lib/utils";
 
-export default function Home() {
+export default async function PostsPage() {
+  const mode = dataMode();
+  const biz = activeBusiness();
+  let posts = listPosts(biz.id, mode);
+  if (mode === "synthetic" && posts.length === 0) {
+    await syncRecentPosts(20); // first run: load synthetic fixtures
+    posts = listPosts(biz.id, mode);
+  }
+  const b = budget();
+  const unit = env.appOwner() ? X_PRICING.ownedRead : X_PRICING.postRead;
+  const syncEstimate = `Sync reads up to 20 of your posts: ≤ $${(20 * unit).toFixed(3)}${env.appOwner() ? " (owned-read rate)" : ""}.`;
+  const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off until X confirms the use case (X_LIVE_ENGAGEMENT)." : null;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div>
+      <PageHeader
+        title="Posts"
+        description={
+          <>
+            Total engagement is what X reports publicly. <span className="font-medium text-foreground">Accessible</span> is the subset of accounts the API
+            actually returned (likers are capped at {X_PRICING.likingUsersCap} per post).
+          </>
+        }
+      >
+        <PostsToolbar mode={mode} syncEstimate={syncEstimate} />
+      </PageHeader>
+      <div className="px-6 py-4">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[38%]">Post</TableHead>
+              <TableHead>Experiment arm</TableHead>
+              <TableHead className="text-right">Impr.</TableHead>
+              <TableHead className="text-right">Likes</TableHead>
+              <TableHead className="text-right">Replies</TableHead>
+              <TableHead className="text-right">Reposts</TableHead>
+              <TableHead className="text-right" title="Distinct accounts returned by the API">
+                Accessible
+              </TableHead>
+              <TableHead className="text-right" title={`Manually marked relevant for ${biz.name}`}>
+                Relevant
+              </TableHead>
+              <TableHead className="text-right">Cost</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {posts.map((p) => {
+              const total = p.likes + p.replies + p.reposts + p.quotes;
+              return (
+                <TableRow key={p.id}>
+                  <TableCell className="max-w-0">
+                    <Link href={`/posts/${encodeURIComponent(p.id)}`} className="line-clamp-2 text-sm hover:underline">
+                      {p.text}
+                    </Link>
+                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
+                      {fmtDate(p.created_at)}
+                      {p.source === "live" && (
+                        <a href={p.url} target="_blank" rel="noreferrer" className="hover:text-foreground">
+                          View on X ↗
+                        </a>
+                      )}
+                      {p.source === "synthetic" && <Badge variant="warning">synthetic</Badge>}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <CategorySelect postId={p.id} value={p.category} />
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{compact(p.impressions)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{compact(p.likes)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{compact(p.replies)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{compact(p.reposts + p.quotes)}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {p.engagement_fetched_at ? (
+                      <span title={`${p.accessible} accessible of ${total} total engagements`}>
+                        {p.accessible}
+                        <span className="text-muted-foreground"> / {compact(total)}</span>
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {p.engagement_fetched_at ? (
+                      <span>
+                        {p.relevant}
+                        <span className="text-muted-foreground"> ({p.reviewed} rev.)</span>
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums text-muted-foreground">${p.cost.toFixed(2)}</TableCell>
+                  <TableCell className="text-right">
+                    <AnalyzeButton
+                      postId={p.id}
+                      analysed={Boolean(p.engagement_fetched_at)}
+                      mode={p.source}
+                      estimate={previewEngagementImport(p)}
+                      remaining={b.remaining}
+                      blockedReason={p.source === "live" ? blocked : null}
+                    />
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {posts.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={10} className="py-10 text-center text-muted-foreground">
+                  No posts yet. Sync your recent posts or paste a post URL.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }

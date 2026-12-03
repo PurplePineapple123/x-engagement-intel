@@ -1,0 +1,83 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { BarChart3, Building2, FileText, Plug, Users } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Avatar } from "./avatar";
+
+const NAV = [
+  { href: "/", label: "Posts", icon: FileText },
+  { href: "/audience", label: "Audience", icon: Users },
+  { href: "/economics", label: "Economics", icon: BarChart3 },
+  { href: "/business", label: "Business & ICP", icon: Building2 },
+  { href: "/connect", label: "Connection & compliance", icon: Plug },
+];
+
+export function Sidebar(props: {
+  mode: "live" | "synthetic";
+  businessName: string;
+  budget: { limit: number; spent: number; remaining: number };
+  connection: { username: string; avatar: string | null } | null;
+}) {
+  const path = usePathname();
+  const pct = Math.min(100, (props.budget.spent / props.budget.limit) * 100);
+  return (
+    <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-border bg-sidebar px-3 py-4">
+      <div className="px-2 pb-4">
+        <div className="text-sm font-semibold">Engagement Intel</div>
+        <div className="text-xs text-muted-foreground">{props.businessName}</div>
+      </div>
+      <nav className="flex flex-col gap-0.5">
+        {NAV.map(({ href, label, icon: Icon }) => {
+          const active = href === "/" ? path === "/" || path.startsWith("/posts") : path.startsWith(href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={cn(
+                "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
+                active && "bg-accent font-medium text-foreground",
+              )}
+            >
+              <Icon className="size-4" />
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="mt-auto flex flex-col gap-3 px-2 text-xs">
+        <div
+          className={cn(
+            "rounded-md px-2 py-1.5 font-medium",
+            props.mode === "live" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+          )}
+        >
+          {props.mode === "live" ? "Live X data" : "Synthetic data"}
+        </div>
+        <div>
+          <div className="mb-1 flex justify-between text-muted-foreground">
+            <span>Live X spend</span>
+            <span>
+              ${props.budget.spent.toFixed(2)} / ${props.budget.limit.toFixed(0)}
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-muted">
+            <div className={cn("h-1.5 rounded-full", pct > 80 ? "bg-rose-500" : "bg-foreground/70")} style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+        {props.connection ? (
+          <div className="flex items-center gap-2">
+            <Avatar src={props.connection.avatar} name={props.connection.username} size={20} />
+            <span className="truncate">@{props.connection.username}</span>
+            <span className="ml-auto text-muted-foreground" title="Data source">𝕏</span>
+          </div>
+        ) : (
+          <Link href="/connect" className="text-muted-foreground hover:text-foreground">
+            X not connected →
+          </Link>
+        )}
+      </div>
+    </aside>
+  );
+}
