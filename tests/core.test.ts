@@ -77,7 +77,7 @@ test("webhook signature verification", () => {
 test("OAuth state is single-use and the authorize URL uses PKCE S256", async () => {
   const url = new URL(await m.oauth.buildAuthorizeUrl());
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(url.searchParams.get("scope"), "tweet.read users.read like.read offline.access");
+  assert.equal(url.searchParams.get("scope"), "tweet.read users.read like.read follows.read offline.access");
   const state = url.searchParams.get("state")!;
   assert.ok(await m.oauth.consumeState(state));
   assert.equal(await m.oauth.consumeState(state), null);
@@ -704,4 +704,98 @@ test("reconciliation: balance drops vs the app's estimate, top-ups left out of t
   assert.equal(r.windows[1].topUp, true);
   assert.ok(Math.abs(r.charged - 0.8) < 1e-9);
   assert.ok(Math.abs(r.estimated - 0.75) < 1e-9);
+});
+
+test("followers: first check is a capped baseline, later checks find new followers and stop early, and they're scored with the follow", async () => {
+  await connect("77", "fol", false);
+  const scoring = await import("../src/lib/scoring");
+  const followers = await import("../src/lib/followers");
+  const synthetic = await import("../src/lib/platforms/x/synthetic");
+  synthetic.resetSyntheticFollowersForTests();
+  const biz = await m.data.activeBusiness();
+  const seen: { followed?: { on: string | null }; engagement: string[] }[] = [];
+  scoring.setScorerForTests(async ({ people }) => {
+    seen.push(...people);
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "maybe", score: 50, role: null, company: null, reason: "r" })) };
+  });
+  try {
+    const first = await followers.checkFollowers({ limit: 50 });
+    assert.equal(first.first, true);
+    assert.equal(first.read, 50, "first check reads only the newest N");
+    assert.equal(first.newFollowers, 0, "people already following aren't 'new'");
+    const base = await m.data.audience({ businessId: biz.id, mode: "synthetic", followersOnly: true });
+    assert.equal(base.length, 50);
+    assert.ok(base.every((r) => r.types.split(",").includes("follow") && r.follow_baseline === 1));
+
+    // Scoring follows the check when a scorer is available; everyone sent knows they follow.
+    const scored = seen.length;
+    assert.ok(scored > 0 && seen.every((p) => p.followed && p.followed.on === null));
+
+    const second = await followers.checkFollowers();
+    assert.equal(second.newFollowers, 6, "six people followed since the last check");
+    assert.equal(second.read, 20, "a quiet check reads one small page and stops at known followers");
+    const fresh = (await m.data.audience({ businessId: biz.id, mode: "synthetic", followersOnly: true })).filter((r) => !r.follow_baseline);
+    assert.equal(fresh.length, 6);
+    assert.ok(seen.slice(scored).every((p) => p.followed?.on), "new followers are scored as new follows");
+
+    const st = await followers.followerStatus(biz.id);
+    assert.equal(st.newThisWeek, 6);
+    assert.equal(st.total, 56);
+    assert.equal(st.unscored, 0);
+
+    // Followers who never engaged still show up in All leads and on their person page.
+    const all = await m.data.audience({ businessId: biz.id, mode: "synthetic" });
+    assert.ok(all.some((r) => r.account_id === fresh[0].account_id));
+    const person = await m.data.getPerson(fresh[0].account_id, biz.id);
+    assert.ok(person && person.followed_at && person.events.length === 0);
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
+test("followers: daily check is scheduled, runs from the cron and stops on budget errors", async () => {
+  await connect("77", "fol", false);
+  const followers = await import("../src/lib/followers");
+  const next = await followers.setFollowerDaily(true);
+  assert.ok(next);
+  await m.db.q("UPDATE follower_sync SET next_at = $1 WHERE owner_id = '77'", [new Date(Date.now() - 1000).toISOString()]);
+  const ran = await followers.runDueFollowerChecks();
+  assert.equal(ran.length, 1);
+  assert.ok(ran[0].ok);
+  const row = await m.db.one<{ daily: number; next_at: string }>("SELECT daily, next_at FROM follower_sync WHERE owner_id = '77'");
+  assert.equal(row!.daily, 1);
+  assert.ok(new Date(row!.next_at).getTime() > Date.now() + 23 * 3_600_000, "next run is a day later");
+  assert.equal((await followers.runDueFollowerChecks()).length, 0, "nothing else due");
+  await followers.setFollowerDaily(false);
+});
+
+test("live followers: need follows.read, use /users/{id}/followers, and bill owned reads for the app owner", async () => {
+  await connect();
+  process.env.X_LIVE_OWN_READS = "on";
+  process.env.X_LIVE_ENGAGEMENT = "on";
+  const src = new m.live.LiveXSource();
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    calls.push(String(url));
+    const users = Array.from({ length: 20 }, (_, i) => ({ id: String(9000 + i), username: `f${i}` }));
+    return new Response(JSON.stringify({ data: users, meta: { result_count: 20, next_token: "NEXTTOKEN1234567" } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(src.followers(20), /follows\.read/, "old tokens without follows.read are refused before any call");
+    assert.equal(calls.length, 0);
+    await m.db.q("UPDATE users SET scopes = 'tweet.read users.read like.read follows.read offline.access' WHERE id = '42'");
+    const page = await src.followers(20);
+    assert.equal(page.profiles.length, 20);
+    assert.equal(page.nextToken, "NEXTTOKEN1234567");
+    assert.match(calls[0], /\/2\/users\/42\/followers\?max_results=20&user\.fields=/);
+    const logged = (await m.db.one<{ owned_reads: number; user_reads: number }>(
+      "SELECT owned_reads, user_reads FROM api_calls WHERE endpoint LIKE '%followers' AND mode='live' ORDER BY id DESC LIMIT 1",
+    ))!;
+    assert.deepEqual(logged, { owned_reads: 20, user_reads: 0 });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.X_LIVE_OWN_READS = "off";
+    process.env.X_LIVE_ENGAGEMENT = "off";
+  }
 });

@@ -25,6 +25,11 @@ export const X_PRICING = {
     "oauth.revoke": 0,
     "post.delete": 0,
   } as Record<string, number>,
+  /**
+   * GET /2/users/{id}/followers bills "Following/Followers: Read" ($0.010 per user), or the owned-read
+   * rate when {id} is the authenticated app owner. Checked on docs.x.com 2026-12-04.
+   */
+  followerRead: 0.01,
   /** Hard platform limit: liking_users returns at most 100 users per post, all time. */
   likingUsersCap: 100,
   /** Recent search only covers the last 7 days. */

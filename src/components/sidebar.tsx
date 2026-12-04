@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Building2, FileText, LogOut, Plug, UserPlus, Users } from "lucide-react";
+import { BarChart3, Building2, FileText, LogOut, Plug, UserCheck, UserPlus, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
 
 const NAV = [
   { href: "/", label: "Posts", icon: FileText },
   { href: "/audience", label: "All leads", icon: Users },
+  { href: "/followers", label: "Followers", icon: UserCheck },
   { href: "/economics", label: "Economics", icon: BarChart3 },
   { href: "/business", label: "Business & ICP", icon: Building2 },
   { href: "/connect", label: "Connection & compliance", icon: Plug },

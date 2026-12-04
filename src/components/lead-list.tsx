@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, UserPlus, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -25,12 +25,18 @@ const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
 
 // Soft tinted pills so signals stand out without shouting; colours follow X's own (reply blue, repost green, like pink).
 const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string; pill: string }> = {
+  follow: { icon: UserPlus, label: "Followed you", pill: "bg-amber-50 text-amber-800 ring-amber-200" },
   reply: { icon: MessageCircle, label: "Replied", pill: "bg-sky-50 text-sky-700 ring-sky-200" },
   quote: { icon: Quote, label: "Quoted", pill: "bg-violet-50 text-violet-700 ring-violet-200" },
   repost: { icon: Repeat2, label: "Reposted", pill: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
   like: { icon: Heart, label: "Liked", pill: "bg-rose-50 text-rose-700 ring-rose-200" },
 };
-const ENGAGEMENT_ORDER = ["reply", "quote", "repost", "like"];
+const ENGAGEMENT_ORDER = ["follow", "reply", "quote", "repost", "like"];
+
+const DAY = 86_400_000;
+/** A follow counts as new when a check saw it appear (not one of the followers there when tracking began). */
+const newFollowAt = (r: AudienceItem) => (r.followed_at && !r.follow_baseline ? new Date(r.followed_at).getTime() : null);
+const shortDate = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** Link to the reply or quote itself; falls back to an X search for rows imported before post ids were stored. */
 function writeHref(username: string, w: { type: string; id: string | null; post: string }) {
@@ -78,10 +84,11 @@ const SORTS = {
   followers_asc: { label: "Fewest followers", cmp: byNum((r) => r.followers, 1) },
   signals: { label: "Most engaged", cmp: byNum(signalsOf, -1) },
   wrote: { label: "Wrote something first", cmp: byNum((r) => (/reply|quote/.test(r.types) ? 1 : 0), -1) },
+  followed: { label: "Newest followers", cmp: byNum((r) => (r.followed_at ? (newFollowAt(r) ?? 0) : null), -1) },
   enrichment: { label: "Enrichment score", cmp: byNum((r) => enrichmentOf(r)?.total_score, -1) },
   name: { label: "Name A–Z", cmp: (a: AudienceItem, b: AudienceItem) => (a.name ?? a.username).localeCompare(b.name ?? b.username) },
 } as const;
-type SortKey = keyof typeof SORTS;
+export type SortKey = keyof typeof SORTS;
 
 /** The extra filters from the Filters panel. */
 function passes(r: AudienceItem, f: LeadFilterState) {
@@ -94,6 +101,9 @@ function passes(r: AudienceItem, f: LeadFilterState) {
   if (f.multiPost && posts.length < 2) return false;
   if (f.post && !posts.includes(f.post)) return false;
   if (f.website && !websiteFor(r)) return false;
+  const followed = f.followed ?? "any";
+  if (followed === "yes" && !r.followed_at) return false;
+  if ((followed === "7" || followed === "30") && !((newFollowAt(r) ?? 0) >= Date.now() - Number(followed) * DAY)) return false;
   const e = enrichmentOf(r);
   if (f.email && !e?.email) return false;
   if (f.enrichment === "enriched" && !e) return false;
@@ -106,12 +116,16 @@ export function LeadList({
   items,
   postLabels,
   enrich,
+  initialSort = "fit",
+  initialFilters,
   view = "active",
   removedCount = 0,
 }: {
   items: AudienceItem[];
   postLabels?: Record<string, string>;
   enrich?: EnrichConfig;
+  initialSort?: SortKey;
+  initialFilters?: Partial<LeadFilterState>;
   /** "removed" lists the leads you removed, with Restore instead of Remove. */
   view?: "active" | "removed";
   /** How many leads are removed (shown as a link to the Removed view). */
@@ -178,7 +192,7 @@ export function LeadList({
     });
   };
   const [q, setQ] = useState("");
-  const [filters, setFiltersRaw] = useState<LeadFilterState>(NO_FILTERS);
+  const [filters, setFiltersRaw] = useState<LeadFilterState>({ ...NO_FILTERS, ...initialFilters });
   // Keep the list at least as tall as it was before a filter change, so a shorter result
   // doesn't shrink the page under the cursor and make the browser jump the scroll position.
   const listRef = useRef<HTMLUListElement>(null);
@@ -194,7 +208,7 @@ export function LeadList({
     hold();
     setFiltersRaw(v);
   };
-  const [sort, setSort] = useState<SortKey>("fit");
+  const [sort, setSort] = useState<SortKey>(initialSort);
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
   // The lead shown in the quick-view panel on the right, if any.
@@ -265,7 +279,7 @@ export function LeadList({
 
   // How many people (in the ticked verdicts) gave each signal, for the quick chips.
   const signalCounts = useMemo(() => {
-    const c: Record<string, number> = { reply: 0, quote: 0, repost: 0, like: 0 };
+    const c: Record<string, number> = { follow: 0, reply: 0, quote: 0, repost: 0, like: 0 };
     for (const r of rows) {
       if (!shown.has(verdictOf(r) ?? "unscored")) continue;
       for (const t of r.types ? r.types.split(",") : []) if (t in c) c[t]++;
@@ -439,7 +453,7 @@ export function LeadList({
           </div>
         )}
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Filter by how they engaged">
-          {ENGAGEMENT_ORDER.map((t) => {
+          {ENGAGEMENT_ORDER.filter((t) => t !== "follow" || (signalCounts.follow > 0 && rows.some((r) => !r.followed_at))).map((t) => {
             const e = ENGAGEMENT[t];
             const Icon = e.icon;
             const on = filters.signals.includes(t);
@@ -631,10 +645,15 @@ export function LeadList({
                   <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                     {types.map((t) => {
                       const E = ENGAGEMENT[t];
+                      const at = t === "follow" ? newFollowAt(r) : null;
                       return (
-                        <span key={t} className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset", E.pill)}>
+                        <span
+                          key={t}
+                          className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset", E.pill)}
+                          title={t === "follow" ? (at ? `First seen following you on ${shortDate(at)}` : "Already followed you when follower tracking started") : undefined}
+                        >
                           <E.icon className="size-3.5" />
-                          {E.label}
+                          {t === "follow" ? (at ? `Followed you · ${shortDate(at)}` : "Follows you") : E.label}
                         </span>
                       );
                     })}
@@ -748,13 +767,14 @@ function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
 const SORT_GROUPS: { label: string; keys: SortKey[] }[] = [
   { label: "Fit", keys: ["fit", "enrichment"] },
   { label: "Followers", keys: ["followers", "followers_asc"] },
-  { label: "Engagement", keys: ["signals", "wrote"] },
+  { label: "Engagement", keys: ["signals", "wrote", "followed"] },
   { label: "Other", keys: ["name"] },
 ];
 const SORT_HINT: Partial<Record<SortKey, string>> = {
   fit: "Your corrections first, then the AI score",
   signals: "Most signals across your posts",
   wrote: "Replies and quotes before likes and reposts",
+  followed: "Most recent follows first",
 };
 
 /** Sort picker in the same popover style as Filters. */

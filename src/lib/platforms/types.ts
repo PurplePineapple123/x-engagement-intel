@@ -71,4 +71,11 @@ export interface EngagementSource {
   recentPosts(limit: number, since?: Date, until?: Date): Promise<PlatformPost[]>;
   post(id: string): Promise<PlatformPost | null>;
   engagement(post: PlatformPost): Promise<EngagementFetchResult>;
+  /** One page of the connected account's followers (X lists them newest first). */
+  followers(maxResults: number, paginationToken?: string): Promise<FollowerPage>;
+}
+
+export interface FollowerPage {
+  profiles: PlatformProfile[];
+  nextToken?: string;
 }

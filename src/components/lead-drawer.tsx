@@ -77,6 +77,7 @@ export function LeadDrawer({
 
   const engagements = (r.trail_likes ?? 0) + (r.trail_replies ?? 0) + (r.trail_reposts ?? 0) + (r.trail_quotes ?? 0);
   const stats = [
+    r.followed_at ? (r.follow_baseline ? "follows you" : `followed you ${shortDate(r.followed_at)}`) : null,
     r.trail_posts ? `${r.trail_posts} post${r.trail_posts === 1 ? "" : "s"}` : null,
     engagements ? `${engagements} engagement${engagements === 1 ? "" : "s"}` : null,
     r.first_seen ? `first ${shortDate(r.first_seen)}` : null,
@@ -193,6 +194,7 @@ function Trail({ id, onRetry }: { id: string; onRetry: () => void }) {
       </p>
     );
   const p = data.person;
+  if (!p.events.length) return <p className="text-xs text-muted-foreground">No engagement on the posts you’ve scanned yet. They’re here because they follow you.</p>;
   return (
     <PersonTrail
       person={{ name: p.name, username: p.username, avatarUrl: p.avatar_url, href: `/people/${encodeURIComponent(p.account_id)}` }}
