@@ -5,7 +5,9 @@ import { activeBusiness, audience, dataMode, freshConfig, listCompetitorPosts, l
 import { budget } from "@/lib/costs";
 import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 
-export default async function AudiencePage() {
+export default async function AudiencePage({ searchParams }: PageProps<"/audience">) {
+  const sp = await searchParams;
+  const q = typeof sp.q === "string" ? sp.q : undefined;
   const biz = await activeBusiness();
   const mode = await dataMode();
   const rows = await audience({ businessId: biz.id, mode });
@@ -35,6 +37,8 @@ export default async function AudiencePage() {
         </Link>
       )}
       <LeadList
+        key={q ?? ""}
+        initialQuery={q}
         items={rows}
         postLabels={postLabels}
         fresh={await freshConfig()}

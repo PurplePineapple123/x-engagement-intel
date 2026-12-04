@@ -11,14 +11,14 @@ import { XLogo } from "./verdict";
  * The app's main action: paste a post link, see what it costs, open the post to find its engagers.
  * Lives at the top of the sidebar so it's one click away from any page.
  */
-export function CheckPostButton({ mode, cost }: { mode: "live" | "synthetic"; cost: number }) {
+export function CheckPostButton({ mode, cost, compact }: { mode: "live" | "synthetic"; cost: number; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+        className={`flex ${compact ? "h-8 text-[13px]" : "h-10 text-sm"} w-full items-center justify-center gap-2 rounded-lg bg-primary font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none`}
       >
         <XLogo className="size-3.5" />
         Check a post
