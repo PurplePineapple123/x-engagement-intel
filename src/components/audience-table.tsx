@@ -16,6 +16,8 @@ export interface AudienceItem {
   trail_posts?: number;
   trail_replies?: number;
   trail_quotes?: number;
+  trail_likes?: number;
+  trail_reposts?: number;
   first_seen?: string | null;
   last_seen?: string | null;
   writes?: { type: string; text: string; id: string | null; post: string }[] | null;

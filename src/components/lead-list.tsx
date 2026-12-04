@@ -12,8 +12,8 @@ import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
 import { RichText } from "./x-post-card";
 import { LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
-
-type Verdict = "qualified" | "maybe" | "not";
+import { LeadDrawer, loadTrail } from "./lead-drawer";
+import { ScoreBar, VerdictToggle, type Verdict } from "./verdict";
 
 const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
   { value: "qualified", label: "Qualified", dot: "bg-emerald-500" },
@@ -21,12 +21,6 @@ const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
   { value: "not", label: "Not a fit", dot: "bg-zinc-400" },
   { value: "unscored", label: "Not scored", dot: "bg-zinc-200" },
 ];
-
-const VERDICT_STYLE: Record<Verdict, { label: string; on: string; bar: string }> = {
-  qualified: { label: "Qualified", on: "bg-emerald-600 text-white border-emerald-600", bar: "bg-emerald-500" },
-  maybe: { label: "Maybe", on: "bg-amber-500 text-white border-amber-500", bar: "bg-amber-400" },
-  not: { label: "Not a fit", on: "bg-zinc-700 text-white border-zinc-700", bar: "bg-zinc-300" },
-};
 
 // Soft tinted pills so signals stand out without shouting; colours follow X's own (reply blue, repost green, like pink).
 const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string; pill: string }> = {
@@ -150,13 +144,15 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   const [sort, setSort] = useState<SortKey>("fit");
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
+  // The lead shown in the quick-view panel on the right, if any.
+  const [openId, setOpenId] = useState<string | null>(null);
 
   // Come back to the same spot: opening a person and pressing Back restores the ticked verdicts,
   // filters, search, sort and the lead you were on (kept per page for this browser tab).
   const memKey = `leads:${usePathname()}`;
-  const ui = useRef({ shown, q, filters, sort });
+  const ui = useRef({ shown, q, filters, sort, openId });
   useEffect(() => {
-    ui.current = { shown, q, filters, sort };
+    ui.current = { shown, q, filters, sort, openId };
   });
   const last = useRef<string | null>(null);
   const restored = useRef(false);
@@ -165,18 +161,18 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   const remember = useCallback(
     (withSpot = false) => {
       if (!restored.current) return;
-      const { shown, q, filters, sort } = ui.current;
+      const { shown, q, filters, sort, openId } = ui.current;
       try {
         const prev = JSON.parse(sessionStorage.getItem(memKey) ?? "{}");
         const el = last.current ? document.getElementById(`lead-${last.current}`) : null;
         const spot = withSpot ? { y: window.scrollY, last: last.current, top: el?.getBoundingClientRect().top } : { y: prev.y, last: prev.last, top: prev.top };
-        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, ...spot }));
+        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, open: openId, ...spot }));
       } catch {}
     },
     [memKey],
   );
   useEffect(() => {
-    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; y?: number; last?: string | null; top?: number } | null = null;
+    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; open?: string | null; y?: number; last?: string | null; top?: number } | null = null;
     try {
       saved = JSON.parse(sessionStorage.getItem(memKey) ?? "null");
     } catch {}
@@ -189,6 +185,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       setQ(saved.q ?? "");
       setFiltersRaw({ ...NO_FILTERS, ...saved.filters });
       if (saved.sort in SORTS) setSort(saved.sort);
+      if (saved.open) setOpenId(saved.open);
       /* eslint-enable react-hooks/set-state-in-effect */
       const { y = 0, last: id = null, top = 120 } = saved;
       last.current = id;
@@ -211,7 +208,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       window.removeEventListener("touchmove", stop);
     };
   }, [memKey]);
-  useEffect(() => remember(), [shown, q, filters, sort, remember]);
+  useEffect(() => remember(), [shown, q, filters, sort, openId, remember]);
 
   // How many people (in the ticked verdicts) gave each signal, for the quick chips.
   const signalCounts = useMemo(() => {
@@ -244,6 +241,80 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       apply({ id: r.account_id, verdict: v });
       await userVerdictAction(r.account_id, v);
     });
+
+  // ---- quick view ----
+  const openRow = openId ? rows.find((r) => r.account_id === openId) : undefined;
+  const openIdx = openId ? visible.findIndex((r) => r.account_id === openId) : -1;
+  // Where the open lead last sat in the list, so J/K still work after a correction filters it out.
+  const lastIdx = useRef(0);
+  useEffect(() => {
+    if (openIdx >= 0) lastIdx.current = openIdx;
+  }, [openIdx]);
+  const show = useCallback((id: string | null, reveal = false) => {
+    setOpenId(id);
+    if (!id) return;
+    last.current = id;
+    if (!reveal) return;
+    // Stepping with the keyboard: bring the lead into view (centred) only if it isn't already fully visible.
+    const el = document.getElementById(`lead-${id}`);
+    const box = el?.getBoundingClientRect();
+    if (el && box && (box.top < 0 || box.bottom > window.innerHeight)) el.scrollIntoView({ block: box.height > window.innerHeight ? "start" : "center" });
+  }, []);
+  const step = useCallback(
+    (dir: 1 | -1) => {
+      if (!visible.length) return;
+      let i: number;
+      if (openIdx >= 0) i = openIdx + dir;
+      // The open lead dropped out of the list: the next one now sits at its old index.
+      else if (openId) i = dir === 1 ? lastIdx.current : lastIdx.current - 1;
+      else i = 0;
+      i = Math.max(0, Math.min(visible.length - 1, i));
+      show(visible[i].account_id, true);
+    },
+    [visible, openIdx, openId, show],
+  );
+  // Load the neighbours' trails in the background so J/K feels instant.
+  useEffect(() => {
+    if (openIdx < 0) return;
+    for (const n of [visible[openIdx + 1], visible[openIdx - 1]]) if (n) loadTrail(n.account_id);
+  }, [openIdx, visible]);
+  // J/K or arrows to move, Esc to close. Ignored while typing or with a modifier held.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (e.key === "Escape" && openId) {
+        e.preventDefault();
+        setOpenId(null);
+      } else if (e.key === "j" || (openId && e.key === "ArrowDown")) {
+        e.preventDefault();
+        step(1);
+      } else if (e.key === "k" || (openId && e.key === "ArrowUp")) {
+        e.preventDefault();
+        step(-1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openId, step]);
+  // Clicking anywhere that isn't the panel or a lead card closes it.
+  useEffect(() => {
+    if (!openId) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.isConnected || t.closest("[data-lead-drawer],[data-lead-card]")) return;
+      setOpenId(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [openId]);
+  /** Avatar and name open the quick view; Cmd/Ctrl/middle-click still opens the full page in a new tab. */
+  const quick = (id: string) => (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    show(id);
+  };
 
   return (
     <div>
@@ -334,18 +405,29 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             <li
               key={r.account_id}
               id={`lead-${r.account_id}`}
+              data-lead-card
               onClickCapture={() => {
                 last.current = r.account_id;
                 remember(true);
               }}
-              className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 hover:bg-muted/30">
+              onClick={(e) => {
+                // The card body opens the quick view; links, buttons and text selection keep their own behaviour.
+                if ((e.target as Element).closest("a,button,input,label,select,textarea,details,[role=menu]")) return;
+                if (window.getSelection()?.toString()) return;
+                show(openId === r.account_id ? null : r.account_id);
+              }}
+              aria-current={openId === r.account_id || undefined}
+              className={cn(
+                "grid cursor-pointer grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 transition-colors",
+                openId === r.account_id ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]" : "hover:bg-muted/30",
+              )}>
               <div className="flex min-w-0 gap-3">
-                <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="shrink-0 self-start rounded-full hover:opacity-90" title="See their engagement trail">
+                <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="shrink-0 self-start rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
                   <Avatar src={r.avatar_url} name={r.username} size={40} />
                 </Link>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 leading-6">
-                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="text-[15px] font-semibold hover:underline" title="See their engagement trail">
+                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="text-[15px] font-semibold hover:underline" title="Quick view (Cmd-click for full profile)">
                       {r.name ?? `@${r.username}`}
                     </Link>
                     <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="text-sm text-muted-foreground hover:text-sky-600 hover:underline" title="Open their X profile">
@@ -424,31 +506,8 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
               </div>
 
               <div className="flex flex-col items-end gap-2">
-                {r.ai_score != null && v && (
-                  <div className="flex items-center gap-2" title="AI fit score">
-                    <div className="h-1.5 w-20 rounded-full bg-muted">
-                      <div className={cn("h-1.5 rounded-full", VERDICT_STYLE[v].bar)} style={{ width: `${r.ai_score}%` }} />
-                    </div>
-                    <span className="w-6 text-right text-sm font-medium tabular-nums">{r.ai_score}</span>
-                  </div>
-                )}
-                {r.ai_verdict && (
-                  <div className="inline-flex overflow-hidden rounded-md border border-border text-xs">
-                    {(Object.keys(VERDICT_STYLE) as Verdict[]).map((k) => (
-                      <button
-                        key={k}
-                        onClick={() => correct(r, k)}
-                        title={k === r.ai_verdict ? "AI's verdict" : `Mark as ${VERDICT_STYLE[k].label}`}
-                        className={cn(
-                          "border-l border-border px-2 py-1 first:border-l-0",
-                          v === k ? VERDICT_STYLE[k].on : "bg-background text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {VERDICT_STYLE[k].label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {r.ai_score != null && v && <ScoreBar score={r.ai_score} verdict={v} />}
+                {r.ai_verdict && <VerdictToggle value={v} ai={r.ai_verdict as Verdict} onChange={(k) => correct(r, k)} />}
                 {enrich && r.source === "live" && !r.protected && (
                   <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
                 )}
@@ -468,6 +527,20 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
         })}
         {visible.length === 0 && <li className="px-5 py-12 text-center text-sm text-muted-foreground">{shown.size === 0 ? "Tick a verdict above to see people." : "Nobody matches."}</li>}
       </ul>
+      {openRow && (
+        <LeadDrawer
+          r={openRow}
+          verdict={verdictOf(openRow)}
+          position={openIdx}
+          total={visible.length}
+          enrich={enrich}
+          enrichment={enrichmentOf(openRow)}
+          onCorrect={(k) => correct(openRow, k)}
+          onStep={step}
+          onClose={() => setOpenId(null)}
+          onOpenFull={() => remember(true)}
+        />
+      )}
     </div>
   );
 }
