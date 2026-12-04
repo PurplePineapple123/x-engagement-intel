@@ -140,6 +140,61 @@ CREATE TABLE IF NOT EXISTS ai_scores (
 );
 
 ALTER TABLE engagements ADD COLUMN IF NOT EXISTS content TEXT;
+-- The reply or quote post itself, so the UI can link straight to it.
+ALTER TABLE engagements ADD COLUMN IF NOT EXISTS ref_post_id TEXT;
+
+-- Multi-user: everyone signs in with X; the X user id is the app user id.
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  name TEXT,
+  avatar_url TEXT,
+  access_token_enc TEXT,
+  refresh_token_enc TEXT,
+  expires_at BIGINT,
+  scopes TEXT,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  budget_usd DOUBLE PRECISION,
+  created_at TEXT NOT NULL DEFAULT ${NOW},
+  last_login_at TEXT
+);
+
+-- Invite-only: an X handle must be listed here (or be an admin) to sign in for the first time.
+CREATE TABLE IF NOT EXISTS invites (
+  username TEXT PRIMARY KEY,
+  invited_by TEXT,
+  created_at TEXT NOT NULL DEFAULT ${NOW}
+);
+
+-- One-time move of the single-user connection into users; that person becomes the admin.
+INSERT INTO users (id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes, is_admin)
+  SELECT platform_user_id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes, 1
+  FROM connections WHERE platform = 'x'
+  ON CONFLICT (id) DO NOTHING;
+DELETE FROM connections;
+
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS owner_id TEXT;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS owner_id TEXT;
+ALTER TABLE api_calls ADD COLUMN IF NOT EXISTS owner_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_posts_owner ON posts(owner_id);
+CREATE INDEX IF NOT EXISTS idx_biz_owner ON businesses(owner_id);
+CREATE INDEX IF NOT EXISTS idx_calls_owner ON api_calls(owner_id);
+
+-- Enrichment waterfall (src/lib/enrichment.ts): per-business scoring rules and one result per lead.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_rules TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_threshold DOUBLE PRECISION;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_keywords TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_keyword_points DOUBLE PRECISION;
+CREATE TABLE IF NOT EXISTS enrichments (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  data TEXT NOT NULL,
+  status TEXT NOT NULL,
+  total_score DOUBLE PRECISION,
+  email TEXT,
+  updated_at TEXT NOT NULL DEFAULT ${NOW},
+  PRIMARY KEY (account_id, business_id)
+);
 
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);

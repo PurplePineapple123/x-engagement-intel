@@ -64,6 +64,33 @@ export function BusinessForm({ businesses, active }: { businesses: Business[]; a
         <Field label="Exclusion criteria">
           <Textarea name="exclusions" defaultValue={b?.exclusions ?? ""} rows={3} />
         </Field>
+        <div className="mt-2 border-t border-border pt-4">
+          <div className="text-sm font-medium">Enrichment scoring</div>
+          <p className="mt-0.5 mb-3 text-xs text-muted-foreground">
+            When you enrich a lead we crawl their website and check it against these rules. Matching rules add their points; a matching
+            &ldquo;discard&rdquo; rule drops the lead (e.g. a competitor). Leads that reach the pass score go on to the email lookup.
+          </p>
+          <Field label="Rules" hint="One per line: condition => points, or condition => discard">
+            <Textarea
+              name="enrich_rules"
+              defaultValue={b?.enrich_rules ?? ""}
+              rows={7}
+              className="font-mono text-xs"
+              placeholder={"Has a mobile app => 8.5\nSells failed payment recovery (competitor) => discard"}
+            />
+          </Field>
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            <Field label="Pass score">
+              <Input name="enrich_threshold" type="number" step="0.5" defaultValue={b?.enrich_threshold ?? 8} />
+            </Field>
+            <Field label="Post keywords" hint="Comma separated">
+              <Input name="enrich_keywords" defaultValue={b?.enrich_keywords ?? ""} placeholder="subscription, billing, stripe" />
+            </Field>
+            <Field label="Points if their posts mention one">
+              <Input name="enrich_keyword_points" type="number" step="0.5" defaultValue={b?.enrich_keyword_points ?? 3} />
+            </Field>
+          </div>
+        </div>
         <div className="flex items-center gap-2">
           <Button disabled={pending}>{pending ? "Saving…" : "Save"}</Button>
           {b && !b.is_active && (
@@ -74,7 +101,7 @@ export function BusinessForm({ businesses, active }: { businesses: Business[]; a
           {msg && <span className={`text-xs ${msg.ok ? "text-muted-foreground" : "text-rose-600"}`}>{msg.ok ? (msg.message ?? "Done.") : msg.error}</span>}
         </div>
         <p className="text-xs text-muted-foreground">
-          The ICP is reference material for your manual review. Automated matching against it is disabled until X confirms the use case.
+          AI scoring reads this ICP to sort people into qualified, maybe and not a fit.
         </p>
       </form>
     </div>

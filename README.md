@@ -99,3 +99,23 @@ Set in `.env.local`; restart after changes.
 - `post.delete` and `oauth.revoke` events are always processed, even with collection off.
 - Profiles older than `PROFILE_MAX_AGE_DAYS` (default 30) are flagged stale. Automatic re-checking for deleted, suspended or protected accounts is not built yet (see FEASIBILITY §6).
 - The SQLite file lives in `./data/` and is git-ignored.
+
+## Multi-user (invite-only)
+
+- Sign-in is "Sign in with X" (the same OAuth app). The X user id is the app user id; tokens are stored per user, encrypted.
+- Invite-only: an admin adds X handles on the **Team** page. Anyone else is refused at sign-in and nothing of theirs is stored.
+- The account that was connected before multi-user becomes the first admin and keeps all existing data. `ADMIN_X_USERNAMES` can name more admins.
+- Posts, leads, AI scores, business/ICP and spend are per user. Each user has their own live spend cap (`APP_BUDGET_USD`, default $10, editable per user on the Team page).
+- Engaged-account profiles (public data) are shared storage, but a user only ever sees accounts that engaged with their own posts.
+
+## Enrichment waterfall
+
+`src/lib/enrichment.ts`. The Enrich button on a lead (or "Enrich shown" for up to 25 at once) shows the worst-case cost first. Then, per lead:
+
+1. Website from the X profile, or the first link in the bio.
+2. Firecrawl crawls that one page.
+3. Claude checks it against the business's rules (Business & ICP → Enrichment scoring). Each rule is `condition => points` or `condition => discard`. A discard stops the waterfall.
+4. Recent posts (X API, 20 posts) are checked for keywords, which add bonus points. This only runs when it could change the outcome.
+5. Hunter looks up an email from first name, last name and company domain, only for leads that reach the pass score, and only with `EMAIL_LOOKUP=on`.
+
+Every paid call goes into the per-user cost ledger and counts against that user's spend cap. Turn it on with `ENRICHMENT=on`, `FIRECRAWL_API_KEY` and `ANTHROPIC_API_KEY`.

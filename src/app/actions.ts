@@ -5,6 +5,8 @@ import {
   activeBusiness,
   addOutcome,
   addPostByUrl,
+  audience,
+  assertOwnPost,
   importEngagement,
   purgeXData,
   removeOutcome,
@@ -17,7 +19,10 @@ import {
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
 import { gates } from "@/lib/config";
+import { q } from "@/lib/db";
+import { requireUser } from "@/lib/session";
 import { scorePost, setUserVerdict, type Verdict } from "@/lib/scoring";
+import { enrichLead, type Enrichment } from "@/lib/enrichment";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -53,6 +58,7 @@ export async function importEngagementAction(postId: string): Promise<ActionResu
 
 export async function scorePostAction(postId: string, rescore = false): Promise<ActionResult> {
   return run(async () => {
+    await assertOwnPost(postId);
     const s = await scorePost(postId, await activeBusiness(), { rescore });
     return `Scored ${s.scored} people ($${s.costUsd.toFixed(3)}).`;
   });
@@ -86,6 +92,32 @@ const list = (v: FormDataEntryValue | null) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+const num = (v: FormDataEntryValue | null) => {
+  const s = String(v ?? "").trim();
+  return s === "" || !Number.isFinite(Number(s)) ? null : Number(s);
+};
+
+/** Runs the enrichment waterfall for up to 25 leads (4 at a time). Each lead's cost is checked against the budget first. */
+export async function enrichAction(accountIds: string[]): Promise<ActionResult & { results?: Enrichment[] }> {
+  const ids = [...new Set(accountIds)].slice(0, 25);
+  let results: Enrichment[] = [];
+  const r = await run(async () => {
+    const biz = await activeBusiness();
+    // Only leads that engaged with this user's own posts.
+    const mine = await audience({ businessId: biz.id });
+    const allowed = new Set(mine.map((m) => m.account_id));
+    const todo = ids.filter((id) => allowed.has(id));
+    for (let i = 0; i < todo.length; i += 4) results = results.concat(await Promise.all(todo.slice(i, i + 4).map((id) => enrichLead(id, biz))));
+    const passed = results.filter((x) => x.status === "passed").length;
+    const emails = results.filter((x) => x.email).length;
+    const cost = results.reduce((s, x) => s + x.cost_usd, 0);
+    const errors = results.filter((x) => x.status === "error");
+    if (errors.length === results.length && errors.length) throw new Error(errors[0].error ?? "Enrichment failed.");
+    return `Enriched ${results.length}: ${passed} passed, ${emails} emails found ($${cost.toFixed(3)}).`;
+  });
+  return { ...r, results };
+}
+
 export async function saveBusinessAction(form: FormData): Promise<ActionResult> {
   return run(async () => {
     const id = Number(form.get("id")) || null;
@@ -101,6 +133,10 @@ export async function saveBusinessAction(form: FormData): Promise<ActionResult> 
       buyer_roles: list(form.get("buyer_roles")),
       secondary_relationships: list(form.get("secondary_relationships")),
       exclusions: String(form.get("exclusions") ?? "").trim() || null,
+      enrich_rules: String(form.get("enrich_rules") ?? "").trim() || null,
+      enrich_threshold: num(form.get("enrich_threshold")),
+      enrich_keywords: String(form.get("enrich_keywords") ?? "").trim() || null,
+      enrich_keyword_points: num(form.get("enrich_keyword_points")),
     });
     if (!id) await setActiveBusiness(newId);
     return "Saved.";
@@ -132,5 +168,50 @@ export async function resetSyntheticAction(): Promise<ActionResult> {
     await resetSynthetic();
     await syncRecentPosts(20);
     return "Synthetic data reset.";
+  });
+}
+
+// ---------- team (admins only) ----------
+
+async function requireAdmin() {
+  const u = await requireUser();
+  if (!u.is_admin) throw new Error("Only admins can manage the team.");
+  return u;
+}
+
+const handle = (v: string) => v.trim().replace(/^@/, "").replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//, "").split(/[/?]/)[0].toLowerCase();
+
+export async function inviteAction(username: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireAdmin();
+    const h = handle(username);
+    if (!/^[a-z0-9_]{1,15}$/.test(h)) throw new Error("That doesn't look like an X handle.");
+    await q("INSERT INTO invites (username, invited_by) VALUES ($1,$2) ON CONFLICT (username) DO NOTHING", [h, u.username]);
+    return `Invited @${h}. They can now sign in with X.`;
+  });
+}
+
+export async function uninviteAction(username: string): Promise<ActionResult> {
+  return run(async () => {
+    await requireAdmin();
+    await q("DELETE FROM invites WHERE username = $1", [handle(username)]);
+  });
+}
+
+/** Removes someone's access: their tokens and invite go; their data stays until purged. */
+export async function removeUserAction(userId: string): Promise<ActionResult> {
+  return run(async () => {
+    const me = await requireAdmin();
+    if (userId === me.id) throw new Error("You can't remove yourself.");
+    const row = await q<{ username: string }>("DELETE FROM users WHERE id = $1 AND is_admin = 0 RETURNING username", [userId]);
+    if (row[0]) await q("DELETE FROM invites WHERE username = $1", [row[0].username.toLowerCase()]);
+  });
+}
+
+export async function setUserBudgetAction(userId: string, usd: number | null): Promise<ActionResult> {
+  return run(async () => {
+    await requireAdmin();
+    if (usd != null && !(usd >= 0 && usd <= 1000)) throw new Error("Budget must be between $0 and $1,000.");
+    await q("UPDATE users SET budget_usd = $1 WHERE id = $2", [usd, userId]);
   });
 }

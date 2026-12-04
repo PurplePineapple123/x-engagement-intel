@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Building2, FileText, Plug, Users } from "lucide-react";
+import { BarChart3, Building2, FileText, LogOut, Plug, UserPlus, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
 
 const NAV = [
   { href: "/", label: "Posts", icon: FileText },
-  { href: "/audience", label: "Audience", icon: Users },
+  { href: "/audience", label: "All leads", icon: Users },
   { href: "/economics", label: "Economics", icon: BarChart3 },
   { href: "/business", label: "Business & ICP", icon: Building2 },
   { href: "/connect", label: "Connection & compliance", icon: Plug },
@@ -18,8 +18,9 @@ export function Sidebar(props: {
   mode: "live" | "synthetic";
   businessName: string;
   budget: { limit: number; spent: number; remaining: number };
-  connection: { username: string; avatar: string | null } | null;
+  user: { username: string; avatar: string | null; admin: boolean; connected: boolean };
 }) {
+  const nav = props.user.admin ? [...NAV, { href: "/team", label: "Team", icon: UserPlus }] : NAV;
   const path = usePathname();
   const pct = Math.min(100, (props.budget.spent / props.budget.limit) * 100);
   return (
@@ -29,7 +30,7 @@ export function Sidebar(props: {
         <div className="text-xs text-muted-foreground">{props.businessName}</div>
       </div>
       <nav className="flex flex-col gap-0.5">
-        {NAV.map(({ href, label, icon: Icon }) => {
+        {nav.map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? path === "/" || path.startsWith("/posts") : path.startsWith(href);
           return (
             <Link
@@ -57,7 +58,7 @@ export function Sidebar(props: {
         </div>
         <div>
           <div className="mb-1 flex justify-between text-muted-foreground">
-            <span>Live X spend</span>
+            <span>Your live spend</span>
             <span>
               ${props.budget.spent.toFixed(2)} / ${props.budget.limit.toFixed(0)}
             </span>
@@ -66,15 +67,18 @@ export function Sidebar(props: {
             <div className={cn("h-1.5 rounded-full", pct > 80 ? "bg-rose-500" : "bg-foreground/70")} style={{ width: `${pct}%` }} />
           </div>
         </div>
-        {props.connection ? (
-          <div className="flex items-center gap-2">
-            <Avatar src={props.connection.avatar} name={props.connection.username} size={20} />
-            <span className="truncate">@{props.connection.username}</span>
-            <span className="ml-auto text-muted-foreground" title="Data source">𝕏</span>
-          </div>
-        ) : (
+        <div className="flex items-center gap-2">
+          <Avatar src={props.user.avatar} name={props.user.username} size={20} />
+          <span className="truncate">@{props.user.username}</span>
+          <form action="/api/auth/logout" method="post" className="ml-auto">
+            <button type="submit" title="Sign out" className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+              <LogOut className="size-3.5" />
+            </button>
+          </form>
+        </div>
+        {!props.user.connected && (
           <Link href="/connect" className="text-muted-foreground hover:text-foreground">
-            X not connected →
+            X tokens removed. Reconnect →
           </Link>
         )}
       </div>

@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { recordCall } from "@/lib/costs";
 import { X_API, USER_FIELDS } from "@/lib/platforms/x/fields";
-import { consumeState, exchangeCode, saveConnection } from "@/lib/platforms/x/oauth";
+import { consumeState, exchangeCode, maySignIn, saveUser } from "@/lib/platforms/x/oauth";
 import { mapUser, type XUser } from "@/lib/platforms/x/map";
+import { startSession } from "@/lib/session";
 
+/** "Sign in with X": the OAuth callback both signs the person in and stores their X tokens. */
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const back = (q: string) => NextResponse.redirect(new URL(`/connect?${q}`, req.url));
+  const back = (q: string) => NextResponse.redirect(new URL(`/login?${q}`, req.url));
 
   const err = url.searchParams.get("error");
   if (err) return back(`error=${encodeURIComponent(err)}`);
@@ -23,11 +25,16 @@ export async function GET(req: Request) {
       cache: "no-store",
     });
     const body = (await res.json()) as { data?: XUser };
-    await recordCall({ platform: "x", mode: "live", endpoint: "GET /users/me", status: res.status, usage: res.ok ? { userReads: 1 } : {} });
     if (!res.ok || !body.data) return back(`error=${encodeURIComponent(`users/me ${res.status}`)}`);
     const me = mapUser(body.data);
-    await saveConnection(token, { id: me.platformUserId, username: me.username, name: me.name, avatarUrl: me.avatarUrl });
-    return back("connected=1");
+    const who = { id: me.platformUserId, username: me.username, name: me.name, avatarUrl: me.avatarUrl };
+    const access = await maySignIn(who);
+    await recordCall({ platform: "x", mode: "live", endpoint: "GET /users/me", status: res.status, usage: { userReads: 1 }, ownerId: access.ok ? who.id : null, note: access.ok ? "sign-in" : `sign-in refused @${who.username}` });
+    // Not invited: keep nothing of theirs (the token is simply dropped).
+    if (!access.ok) return back(`error=not_invited&handle=${encodeURIComponent(who.username)}`);
+    await saveUser(token, who, access.admin);
+    await startSession(who.id);
+    return NextResponse.redirect(new URL("/", req.url));
   } catch (e) {
     console.error("[x oauth] callback failed:", e instanceof Error ? e.message : e);
     return back("error=token_exchange_failed");

@@ -6,6 +6,7 @@ import { estimateEngagementImport } from "./costs";
 import { LiveXSource } from "./platforms/x/live";
 import { SyntheticXSource, SYNTHETIC_POSTS } from "./platforms/x/synthetic";
 import { getConnection } from "./platforms/x/oauth";
+import { requireUser } from "./session";
 import { parsePostId } from "./platforms/x/map";
 import type { EngagedProfile, EngagementSource, EngagementType, PlatformPost, PlatformProfile } from "./platforms/types";
 import type { Queryable } from "./db";
@@ -13,6 +14,9 @@ import type { Queryable } from "./db";
 // ---------- mode ----------
 
 export type DataMode = "live" | "synthetic";
+
+/** Every query below is scoped to the signed-in user. */
+const me = async () => (await requireUser()).id;
 
 export async function dataMode(): Promise<DataMode> {
   return gates.liveOwnReads() && (await getConnection()) ? "live" : "synthetic";
@@ -45,6 +49,11 @@ export interface Business {
   secondary_relationships: string[];
   exclusions: string | null;
   is_active: number;
+  /** Enrichment rules, one per line: `condition => points` or `condition => discard`. */
+  enrich_rules: string | null;
+  enrich_threshold: number | null;
+  enrich_keywords: string | null;
+  enrich_keyword_points: number | null;
 }
 
 type BusinessRow = Omit<Business, "industries" | "buyer_roles" | "secondary_relationships"> & {
@@ -55,6 +64,8 @@ type BusinessRow = Omit<Business, "industries" | "buyer_roles" | "secondary_rela
 
 const parseBiz = (r: BusinessRow): Business => ({
   ...r,
+  enrich_threshold: r.enrich_threshold == null ? null : Number(r.enrich_threshold),
+  enrich_keyword_points: r.enrich_keyword_points == null ? null : Number(r.enrich_keyword_points),
   industries: JSON.parse(r.industries),
   buyer_roles: JSON.parse(r.buyer_roles),
   secondary_relationships: JSON.parse(r.secondary_relationships),
@@ -73,24 +84,39 @@ export const REDUX_DEFAULT = {
   exclusions: "B2B-only SaaS without consumer subscriptions. Pure consumers with no business role. Do not infer sensitive personal characteristics.",
 };
 
-export async function ensureSeedBusinesses() {
+/** First visit: admins get the Redux example, everyone else a blank business to fill in. */
+export async function ensureSeedBusinesses(ownerId: string, admin: boolean) {
   await tx(async (t) => {
     await t.query("SELECT pg_advisory_xact_lock(727275)");
-    const [{ n }] = await t.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM businesses");
+    const [{ n }] = await t.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM businesses WHERE owner_id = $1", [ownerId]);
     if (n > 0) return;
-    const ins = `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, is_active)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`;
+    const ins = `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, is_active, owner_id)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`;
     const r = REDUX_DEFAULT;
-    await t.query(ins, [r.name, r.website, r.product_description, r.icp, JSON.stringify(r.industries), JSON.stringify(r.buyer_roles), JSON.stringify(r.secondary_relationships), r.exclusions, 1]);
-    await t.query(ins, ["Foodfluence", null, "Placeholder — fill in to test a second ICP.", null, "[]", "[]", "[]", null, 0]);
+    if (admin) {
+      await t.query(ins, [r.name, r.website, r.product_description, r.icp, JSON.stringify(r.industries), JSON.stringify(r.buyer_roles), JSON.stringify(r.secondary_relationships), r.exclusions, 1, ownerId]);
+    } else {
+      await t.query(ins, ["My business", null, null, null, "[]", "[]", "[]", null, 1, ownerId]);
+    }
   });
 }
 
 export async function listBusinesses(): Promise<Business[]> {
-  let rows = await q<BusinessRow>("SELECT * FROM businesses ORDER BY id");
+  const u = await requireUser();
+  const sql = "SELECT * FROM businesses WHERE owner_id = $1 ORDER BY id";
+  let rows = await q<BusinessRow>(sql, [u.id]);
   if (!rows.length) {
-    await ensureSeedBusinesses();
-    rows = await q<BusinessRow>("SELECT * FROM businesses ORDER BY id");
+    await ensureSeedBusinesses(u.id, Boolean(u.is_admin));
+    rows = await q<BusinessRow>(sql, [u.id]);
+  }
+  // The Redux example ships with starter enrichment rules; other businesses write their own.
+  const redux = rows.filter((r) => r.name === REDUX_DEFAULT.name && r.enrich_rules == null);
+  if (redux.length) {
+    const { DEFAULT_RULES, DEFAULT_KEYWORDS } = await import("./enrichment");
+    for (const r of redux) {
+      await q("UPDATE businesses SET enrich_rules=$1, enrich_keywords=$2, enrich_threshold=8, enrich_keyword_points=3 WHERE id=$3", [DEFAULT_RULES, DEFAULT_KEYWORDS, r.id]);
+      Object.assign(r, { enrich_rules: DEFAULT_RULES, enrich_keywords: DEFAULT_KEYWORDS, enrich_threshold: 8, enrich_keyword_points: 3 });
+    }
   }
   return rows.map(parseBiz);
 }
@@ -101,48 +127,54 @@ export async function activeBusiness(): Promise<Business> {
 }
 
 export async function saveBusiness(b: Omit<Business, "is_active" | "id"> & { id: number | null }) {
-  const vals = [b.name, b.website, b.product_description, b.icp, JSON.stringify(b.industries), JSON.stringify(b.buyer_roles), JSON.stringify(b.secondary_relationships), b.exclusions];
+  const vals = [b.name, b.website, b.product_description, b.icp, JSON.stringify(b.industries), JSON.stringify(b.buyer_roles), JSON.stringify(b.secondary_relationships), b.exclusions,
+    b.enrich_rules, b.enrich_threshold, b.enrich_keywords, b.enrich_keyword_points];
   if (b.id) {
     await q(
-      `UPDATE businesses SET name=$1, website=$2, product_description=$3, icp=$4, industries=$5, buyer_roles=$6, secondary_relationships=$7, exclusions=$8, updated_at=${SQL_NOW} WHERE id=$9`,
-      [...vals, b.id],
+      `UPDATE businesses SET name=$1, website=$2, product_description=$3, icp=$4, industries=$5, buyer_roles=$6, secondary_relationships=$7, exclusions=$8,
+         enrich_rules=$9, enrich_threshold=$10, enrich_keywords=$11, enrich_keyword_points=$12, updated_at=${SQL_NOW} WHERE id=$13 AND owner_id=$14`,
+      [...vals, b.id, await me()],
     );
     return b.id;
   }
   const r = await one<{ id: number }>(
-    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-    vals,
+    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions,
+       enrich_rules, enrich_threshold, enrich_keywords, enrich_keyword_points, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+    [...vals, await me()],
   );
   return r!.id;
 }
 
 export async function setActiveBusiness(id: number) {
+  const owner = await me();
   await tx(async (t) => {
-    await t.query("UPDATE businesses SET is_active = 0");
+    if (!(await t.query("SELECT id FROM businesses WHERE id = $1 AND owner_id = $2", [id, owner])).length) throw new Error("Unknown business.");
+    await t.query("UPDATE businesses SET is_active = 0 WHERE owner_id = $1", [owner]);
     await t.query("UPDATE businesses SET is_active = 1 WHERE id = $1", [id]);
   });
 }
 
 // ---------- posts ----------
 
-async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, category: string | null = null) {
+async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId: string, category: string | null = null) {
   await t.query(
-    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, fetched_at)
-     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${SQL_NOW})
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, fetched_at)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, ${SQL_NOW})
      ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
        reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at,
-       category=COALESCE(posts.category, excluded.category)`,
-    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src],
+       category=COALESCE(posts.category, excluded.category), owner_id=COALESCE(posts.owner_id, excluded.owner_id)`,
+    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId],
   );
 }
 
 export async function syncRecentPosts(limit = 20) {
+  const owner = await me();
   const s = await source();
   const posts = await s.recentPosts(limit);
   await tx(async (t) => {
     for (const p of posts) {
       const cat = s.mode === "synthetic" ? (SYNTHETIC_POSTS.find((x) => x.platformPostId === p.platformPostId)?.category ?? null) : null;
-      await upsertPost(t, p, s.mode, cat);
+      await upsertPost(t, p, s.mode, owner, cat);
     }
   });
   return posts.length;
@@ -151,15 +183,16 @@ export async function syncRecentPosts(limit = 20) {
 export async function addPostByUrl(input: string) {
   const id = parsePostId(input);
   if (!id) throw new Error("That doesn't look like an X post URL or ID.");
-  if (await one("SELECT id FROM posts WHERE id = $1", [`x:${id}`])) return `x:${id}`;
+  const owner = await me();
+  if (await one("SELECT id FROM posts WHERE id = $1 AND owner_id = $2", [`x:${id}`, owner])) return `x:${id}`;
   const p = await (await source()).post(id);
   if (!p) throw new Error("Post not found (or not available in synthetic mode).");
-  await upsertPost({ query: q }, p, await dataMode());
+  await upsertPost({ query: q }, p, await dataMode(), owner);
   return `x:${id}`;
 }
 
 export async function setPostCategory(postId: string, category: string | null) {
-  await q("UPDATE posts SET category = $1 WHERE id = $2", [category || null, postId]);
+  await q("UPDATE posts SET category = $1 WHERE id = $2 AND owner_id = $3", [category || null, postId, await me()]);
 }
 
 export interface PostRow {
@@ -180,6 +213,7 @@ export interface PostRow {
   accessible: number;
   reviewed: number;
   relevant: number;
+  qualified: number;
   cost: number;
 }
 
@@ -191,15 +225,17 @@ const POST_SELECT = `SELECT p.*,
       WHERE e.post_id = p.id AND r.classification IS NOT NULL) AS reviewed,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = $1
       WHERE e.post_id = p.id AND r.classification IN (${REL_SQL})) AS relevant,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
+      WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified,
    (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost
  FROM posts p`;
 
 export async function listPosts(businessId: number, mode?: DataMode): Promise<PostRow[]> {
-  return q<PostRow>(`${POST_SELECT} WHERE p.source = $2 ORDER BY p.created_at DESC`, [businessId, mode ?? (await dataMode())]);
+  return q<PostRow>(`${POST_SELECT} WHERE p.source = $2 AND p.owner_id = $3 ORDER BY p.created_at DESC`, [businessId, mode ?? (await dataMode()), await me()]);
 }
 
 export async function getPost(id: string, businessId: number): Promise<PostRow | null> {
-  return (await one<PostRow>(`${POST_SELECT} WHERE p.id = $2`, [businessId, id])) ?? null;
+  return (await one<PostRow>(`${POST_SELECT} WHERE p.id = $2 AND p.owner_id = $3`, [businessId, id, await me()])) ?? null;
 }
 
 export function previewEngagementImport(post: PostRow) {
@@ -233,9 +269,10 @@ export async function storeEngagement(
     for (const e of engaged) {
       await upsertAccount(t, e.profile, src);
       await t.query(
-        `INSERT INTO engagements (post_id, account_id, type, source, occurred_at, content) VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (post_id, account_id, type) DO UPDATE SET content = COALESCE(excluded.content, engagements.content)`,
-        [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt, e.profile.protected ? null : (e.text ?? null)],
+        `INSERT INTO engagements (post_id, account_id, type, source, occurred_at, content, ref_post_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (post_id, account_id, type) DO UPDATE SET content = COALESCE(excluded.content, engagements.content),
+           ref_post_id = COALESCE(excluded.ref_post_id, engagements.ref_post_id)`,
+        [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt, e.profile.protected ? null : (e.text ?? null), e.refPostId ?? null],
       );
     }
     if (coverage) {
@@ -247,7 +284,7 @@ export async function storeEngagement(
 }
 
 export async function importEngagement(postId: string) {
-  const row = await one<PostRow & { author_id: string }>("SELECT * FROM posts WHERE id = $1", [postId]);
+  const row = await one<PostRow & { author_id: string }>("SELECT * FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]);
   if (!row) throw new Error("Unknown post.");
   if (row.source === "live" && !gates.liveEngagement()) {
     throw new Error("Live engagement retrieval is disabled (X_LIVE_ENGAGEMENT=off) until X confirms the use case.");
@@ -299,15 +336,28 @@ export interface AudienceRow {
   ai_reason: string | null;
   user_verdict: string | null;
   wrote: string | null;
+  /** Each reply / quote they wrote, with the id of that post so the UI can link to it. */
+  writes: Write[] | null;
+  /** Latest enrichment result (JSON text of src/lib/enrichment.ts Enrichment), if any. */
+  enrichment: string | null;
+}
+
+export interface Write {
+  type: string;
+  text: string;
+  /** Reply or quote post id (null for engagement imported before ids were stored). */
+  id: string | null;
+  /** The post they engaged with, e.g. "x:123". */
+  post: string;
 }
 
 export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode }): Promise<AudienceRow[]> {
   const mode = opts.mode ?? (await dataMode());
-  const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode];
+  const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode, await me()];
   let where = "a.source = $3";
   if (opts.postId) {
     params.push(opts.postId);
-    where += " AND e.post_id = $4";
+    where += " AND e.post_id = $5";
   }
   return q<AudienceRow>(
     `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.fetched_at, a.source,
@@ -316,14 +366,19 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        r.classification, r.status, r.notes,
        s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict,
        string_agg(DISTINCT e.content, E'\\n---\\n') AS wrote,
+       jsonb_agg(DISTINCT jsonb_build_object('type', e.type, 'text', e.content, 'id', e.ref_post_id, 'post', e.post_id))
+         FILTER (WHERE e.content IS NOT NULL) AS writes,
+       en.data AS enrichment,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
      FROM accounts a
      JOIN engagements e ON e.account_id = a.id
+     JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4
      LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
+     LEFT JOIN enrichments en ON en.account_id = a.id AND en.business_id = $2
      WHERE ${where}
-     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict
+     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );
@@ -441,7 +496,7 @@ export async function costLedger(mode: DataMode, limit = 50) {
     events: number;
     est_cost_usd: number;
     note: string | null;
-  }>("SELECT * FROM api_calls WHERE mode = $1 ORDER BY id DESC LIMIT $2", [mode, limit]);
+  }>("SELECT * FROM api_calls WHERE mode = $1 AND owner_id = $3 ORDER BY id DESC LIMIT $2", [mode, limit, await me()]);
 }
 
 // ---------- compliance ----------
@@ -458,18 +513,24 @@ export async function deletePostAndEngagement(platformPostId: string) {
   });
 }
 
-/** Purge every piece of X content for a mode (used on disconnect / access termination). */
-export async function purgeXData(mode: DataMode) {
+/** Purge the signed-in user's X content for a mode (used on disconnect / access termination). */
+export async function purgeXData(mode: DataMode, ownerId?: string) {
+  const owner = ownerId ?? (await me());
   await tx(async (t) => {
-    await t.query("DELETE FROM posts WHERE source = $1", [mode]);
-    await t.query("DELETE FROM accounts WHERE source = $1", [mode]);
-    if (mode === "live") await t.query("DELETE FROM webhook_events");
+    await t.query("DELETE FROM posts WHERE source = $1 AND owner_id = $2", [mode, owner]);
+    // Profiles are shared between users: drop only those nobody's posts reference any more.
+    await t.query("DELETE FROM accounts WHERE source = $1 AND id NOT IN (SELECT DISTINCT account_id FROM engagements)", [mode]);
   });
 }
 
 export async function resetSynthetic() {
   await purgeXData("synthetic");
-  await q("DELETE FROM api_calls WHERE mode = 'synthetic'");
+  await q("DELETE FROM api_calls WHERE mode = 'synthetic' AND owner_id = $1", [await me()]);
+}
+
+/** Throws unless the post belongs to the signed-in user. */
+export async function assertOwnPost(postId: string) {
+  if (!(await one("SELECT id FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]))) throw new Error("Unknown post.");
 }
 
 export type { EngagementType };
