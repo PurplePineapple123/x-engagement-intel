@@ -32,7 +32,7 @@ const userOf = (ctx: ServerContext): string | null => {
 // ---------- shaping ----------
 
 const xUrl = (handle: string) => `https://x.com/${handle}`;
-const postUrl = (id: string | null) => (id ? `https://x.com/i/status/${id.replace(/^x:/, "")}` : null);
+const postUrl = (id: string | null) => (id ? `https://x.com/i/status/${id.replace(/^.*:/, "")}` : null);
 const clip = (s: string | null, n: number) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const verdictOf = (r: { user_verdict: string | null; ai_verdict: string | null }) => r.user_verdict ?? r.ai_verdict ?? "unscored";
 
@@ -235,8 +235,11 @@ export function registerTools(server: McpServer) {
       annotations: { ...READ_ONLY, title: "Get a post's leads" },
     },
     as(async (a: LeadFilterArgs & { post_id: string }) => {
-      const id = normalizePostId(a.post_id);
       const owner = await requireUser();
+      let id = normalizePostId(a.post_id);
+      // A post URL can also name someone else's post the user checked (stored as xu:<owner>:<id>).
+      const m = id.match(/^x:(\d+)$/);
+      if (m && !(await one("SELECT 1 FROM posts WHERE id = $1 AND owner_id = $2", [id, owner.id]))) id = `xu:${owner.id}:${m[1]}`;
       if (!(await one("SELECT 1 FROM posts WHERE id = $1 AND owner_id = $2", [id, owner.id]))) throw new Error(`No post ${a.post_id} for this user. Use list_posts to find post ids.`);
       return { post_id: id, ...(await findLeads({ ...a, post_id: id })) };
     }),
