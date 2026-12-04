@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/config";
 import { saveUser } from "@/lib/platforms/x/oauth";
-import { startSession } from "@/lib/session";
+import { safeNext, startSession } from "@/lib/session";
 
 /** Local development only (DEV_LOGIN=on, never on Vercel): sign in as a demo admin without X. */
 export async function POST(req: Request) {
@@ -9,5 +9,6 @@ export async function POST(req: Request) {
   const me = { id: "dev-user", username: "demo_admin", name: "Demo admin", avatarUrl: null };
   await saveUser(null, me, true);
   await startSession(me.id);
-  return NextResponse.redirect(new URL("/", req.url), 303);
+  const next = safeNext((await req.formData().catch(() => null))?.get("next"));
+  return NextResponse.redirect(new URL(next ?? "/", req.url), 303);
 }

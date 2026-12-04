@@ -276,6 +276,45 @@ CREATE TABLE IF NOT EXISTS removed_leads (
 -- When on, a removed person who later replies or quotes is flagged as "re-engaged" instead of staying silently hidden.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS resurface_removed INTEGER NOT NULL DEFAULT 1;
 
+-- MCP server (src/lib/mcp): OAuth 2.1 for AI clients (Claude, ChatGPT, Cursor...). Clients either register
+-- (Dynamic Client Registration, kind 'dcr') or identify by a metadata URL (Client ID Metadata Document, kind 'cimd').
+CREATE TABLE IF NOT EXISTS mcp_clients (
+  client_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  client_name TEXT,
+  client_uri TEXT,
+  logo_uri TEXT,
+  redirect_uris TEXT NOT NULL,
+  fetched_at BIGINT,
+  created_at TEXT NOT NULL DEFAULT ${NOW}
+);
+-- One per person per client they allowed; "Connected AI apps" lists these, and revoking one deletes its tokens.
+CREATE TABLE IF NOT EXISTS mcp_grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  client_name TEXT,
+  scope TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT ${NOW},
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_grants_user ON mcp_grants(user_id);
+-- Authorization codes, access tokens and refresh tokens. Only SHA-256 hashes are stored.
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  token_hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  grant_id TEXT REFERENCES mcp_grants(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  redirect_uri TEXT,
+  code_challenge TEXT,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_grant ON mcp_tokens(grant_id);
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

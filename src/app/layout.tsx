@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import "./globals.css";
 import { Sidebar } from "@/components/sidebar";
 import { activeBusiness, dataMode } from "@/lib/data";
@@ -15,7 +16,8 @@ export const dynamic = "force-dynamic";
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const user = await currentUser();
   // Signed out: only the sign-in page renders (the proxy sends everything else there).
-  if (!user) {
+  // The OAuth consent page for AI apps also renders on its own, without the sidebar.
+  if (!user || (await headers()).get("x-xei-bare")) {
     return (
       <html lang="en" className="h-full antialiased">
         <body className="min-h-full">{children}</body>
