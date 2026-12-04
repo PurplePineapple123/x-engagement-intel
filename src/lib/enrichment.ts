@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { one, q } from "./db";
+import { domainOf, websiteFor } from "./web";
 import { SQL_NOW } from "./schema";
 import { gates } from "./config";
 import { assertWithinBudget, recordCall } from "./costs";
@@ -194,20 +195,7 @@ export function setEnrichmentProvidersForTests(p: Providers | null) {
 
 const NOT_COMPANY = /(^|\.)(x\.com|twitter\.com|t\.co|linktr\.ee|instagram\.com|youtube\.com|youtu\.be|linkedin\.com|github\.com|medium\.com|substack\.com|beacons\.ai|bio\.link|tiktok\.com|facebook\.com|threads\.net|bsky\.app|calendly\.com|gumroad\.com|notion\.site)$/i;
 
-export function websiteFor(p: { website: string | null; bio: string | null }): string | null {
-  const raw = p.website ?? p.bio?.match(/https?:\/\/[^\s)]+|(?:[a-z0-9-]+\.)+(?:com|io|co|ai|app|so|dev|net|org)\b[^\s)]*/i)?.[0] ?? null;
-  if (!raw) return null;
-  const clean = raw.replace(/[.,;:!?'")\]]+$/, "");
-  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
-}
-
-export const domainOf = (url: string) => {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-  } catch {
-    return null;
-  }
-};
+export { websiteFor, domainOf };
 
 export interface RuleHit {
   when: string;

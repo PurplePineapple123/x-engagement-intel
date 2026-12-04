@@ -397,3 +397,10 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
     en.setEnrichmentProvidersForTests(null);
   }
 });
+
+test("bio handles and websites: company @s are found, own handle and emails ignored", async () => {
+  const web = await import("../src/lib/web");
+  assert.deepEqual(web.bioHandles({ username: "me", bio: "Founder @Acme (prev @stripe). Ping @me or me@mail.com" }), ["Acme", "stripe"]);
+  assert.deepEqual(web.bioHandles({ username: "x", bio: null }), []);
+  assert.equal(web.websiteFor({ website: null, bio: "Building acme.io, DM me" }), "https://acme.io");
+});

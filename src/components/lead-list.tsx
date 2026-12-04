@@ -6,6 +6,7 @@ import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
+import { bioHandles, domainOf, websiteFor } from "@/lib/web";
 import { EnrichButton, EnrichmentResult, type EnrichConfig, type EnrichmentView } from "./enrich";
 
 type Verdict = "qualified" | "maybe" | "not";
@@ -203,9 +204,38 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                     <span className="font-medium">{r.name ?? `@${r.username}`}</span>
                     <span className="text-sm text-muted-foreground">@{r.username}</span>
                     {r.followers != null && <span className="text-xs text-muted-foreground">· {compact(r.followers)} followers</span>}
+                    {(() => {
+                      const site = websiteFor(r);
+                      const host = site && domainOf(site);
+                      return host ? (
+                        <a
+                          href={site}
+                          target="_blank"
+                          rel="noreferrer nofollow"
+                          className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"
+                          title={site}
+                        >
+                          · {host} <ExternalLink className="size-3" />
+                        </a>
+                      ) : null;
+                    })()}
                   </div>
-                  {(r.ai_role || r.ai_company) && (
-                    <div className="mt-0.5 text-sm font-medium text-foreground/80">{[r.ai_role, r.ai_company].filter(Boolean).join(" at ")}</div>
+                  {(r.ai_role || r.ai_company || bioHandles(r).length > 0) && (
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-sm font-medium text-foreground/80">
+                      {(r.ai_role || r.ai_company) && <span>{[r.ai_role, r.ai_company].filter(Boolean).join(" at ")}</span>}
+                      {bioHandles(r).map((h) => (
+                        <a
+                          key={h}
+                          href={`https://x.com/${h}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sky-700 hover:underline"
+                          title={`Mentioned in their bio: open @${h} on X`}
+                        >
+                          @{h}
+                        </a>
+                      ))}
+                    </div>
                   )}
                   <p className="mt-1 text-sm text-muted-foreground">
                     {r.ai_reason ?? (r.protected ? "Protected account: not scored." : (r.bio ?? "No bio."))}
