@@ -12,7 +12,7 @@ export const USER_FIELDS = [
   "protected",
 ].join(",");
 
-export const POST_FIELDS = ["id", "text", "author_id", "created_at", "public_metrics", "conversation_id", "attachments", "entities"].join(",");
+export const POST_FIELDS = ["id", "text", "author_id", "created_at", "public_metrics", "conversation_id", "attachments", "entities", "note_tweet"].join(",");
 
 /** Photos and video thumbnails for your own posts, so the posts list can show them. */
 export const MEDIA_PARAMS = { expansions: "attachments.media_keys", "media.fields": "media_key,type,url,preview_image_url" };

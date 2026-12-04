@@ -15,10 +15,10 @@ export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"
   const [url, setUrl] = useState("");
   const [msg, setMsg] = useState<ActionResult | null>(null);
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex flex-col gap-1">
       <div className="flex gap-2">
         <form
-          className="flex gap-2"
+          className="flex min-w-0 flex-1 gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             start(async () => {
@@ -28,8 +28,8 @@ export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"
             });
           }}
         >
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a post URL from your account" className="h-9 w-72 bg-card text-sm" />
-          <Button size="sm" variant="outline" disabled={pending || !url}>
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a post URL from your account" className="h-9 min-w-0 flex-1 bg-card text-sm" />
+          <Button size="sm" variant="outline" className="h-9" disabled={pending || !url}>
             Add post
           </Button>
         </form>
@@ -41,7 +41,7 @@ export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"
               setMsg(null);
             }}
             aria-label="Which posts to sync"
-            className="h-8 rounded-l-lg border border-r-0 border-border bg-card px-2 text-sm"
+            className="h-9 rounded-l-lg border border-r-0 border-border bg-card px-2 text-sm"
           >
             {syncOptions.map((o) => (
               <option key={o.value} value={o.value}>
@@ -51,7 +51,7 @@ export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"
           </select>
           <Button
             size="sm"
-            className="rounded-l-none"
+            className="h-9 rounded-l-none"
             disabled={pending}
             onClick={() => start(async () => setMsg(await syncPostsAction(range as SyncRange)))}
             title={syncEstimate}
