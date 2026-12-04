@@ -1,36 +1,66 @@
-import { BarChart3, Heart, MessageCircle, Quote, Repeat2, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, ShieldCheck, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
 import Image from "next/image";
+import type { ReactNode } from "react";
 import { Mark, XLogo } from "@/components/brand";
 import { SigninScene } from "@/components/signin-scene";
 import { hasXCredentials } from "@/lib/config";
 
-function SignInButton({ className = "" }: { className?: string }) {
+function SignInButton({ className = "", label = "Sign in with X" }: { className?: string; label?: string }) {
   return (
     <a
       href="/api/auth/x/login"
       className={`inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-foreground px-7 text-[15px] font-semibold text-background shadow-[0_8px_24px_-10px_rgba(0,0,0,0.5)] transition-transform hover:-translate-y-px ${hasXCredentials() ? "" : "pointer-events-none opacity-40"} ${className}`}
     >
       <XLogo className="size-4" />
-      Sign in with X
+      {label}
     </a>
   );
 }
 
+const NAV = [
+  { href: "#discovery", label: "Lead discovery" },
+  { href: "#signals", label: "Signals" },
+  { href: "#competitors", label: "Competitors" },
+  { href: "#outreach", label: "Outreach" },
+];
+
 /** The public homepage for signed-out visitors. Signed-in users never see it ("/" is their Posts page). */
 export function Landing() {
   return (
-    <div className="min-h-screen overflow-x-hidden bg-card">
-      <header className="mx-auto flex max-w-[1120px] items-center justify-between px-5 py-5 sm:px-8">
-        <Mark />
-        <a href="/login" className="rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-          Sign in
-        </a>
+    <div className="min-h-screen overflow-x-hidden scroll-smooth bg-card">
+      <header className="sticky top-0 z-20 border-b border-transparent bg-card/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1120px] items-center justify-between gap-6 px-5 py-4 sm:px-8">
+          <Mark />
+          <nav className="hidden items-center gap-1 text-sm text-muted-foreground md:flex">
+            {NAV.map((n) => (
+              <a key={n.href} href={n.href} className="rounded-full px-3 py-1.5 hover:bg-muted hover:text-foreground">
+                {n.label}
+              </a>
+            ))}
+          </nav>
+          <div className="flex items-center gap-2">
+            <a href="/login" className="hidden rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground sm:block">
+              Sign in
+            </a>
+            <a
+              href="/api/auth/x/login"
+              className="inline-flex h-9 items-center gap-2 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background hover:opacity-90"
+            >
+              Get started
+            </a>
+          </div>
+        </div>
       </header>
 
-      <section className="mx-auto max-w-[760px] px-5 pt-10 text-center sm:pt-16">
-        <h1 className="text-[40px] leading-[1.02] font-semibold tracking-[-0.03em] text-balance sm:text-[64px]">Find customers in your X posts</h1>
-        <p className="mx-auto mt-5 max-w-[540px] text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
-          See who liked, replied, reposted and quoted your posts, and which of them could actually buy from you.
+      {/* Hero */}
+      <section className="mx-auto max-w-[800px] px-5 pt-12 text-center sm:pt-16">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">
+          <Target className="size-3.5" />
+          The lead tool for founders and sales teams on X
+        </span>
+        <h1 className="mt-5 text-[40px] leading-[1.02] font-semibold tracking-[-0.03em] text-balance sm:text-[64px]">Find customers in your X posts</h1>
+        <p className="mx-auto mt-5 max-w-[580px] text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
+          See everyone who engages with you and your competitors, which of them fit your ideal customer, and the best way to reach them.
         </p>
         <div className="mt-8 flex flex-col items-center gap-3">
           <SignInButton />
@@ -41,7 +71,6 @@ export function Landing() {
         </div>
       </section>
 
-      {/* The product, shown on the lighthouse art */}
       <section className="mx-auto mt-14 max-w-[1120px] px-3 sm:mt-16 sm:px-8">
         <div className="relative overflow-hidden rounded-[28px] bg-[#15163a] px-3 pt-8 pb-0 sm:px-14 sm:pt-14">
           <SigninScene className="absolute inset-0 size-full object-cover object-[50%_42%] opacity-90" />
@@ -51,26 +80,84 @@ export function Landing() {
         </div>
       </section>
 
-      <section className="mx-auto grid max-w-[1120px] gap-8 px-5 py-14 sm:grid-cols-3 sm:px-8 sm:pt-16 sm:pb-12">
+      {/* What you get, at a glance */}
+      <section className="mx-auto grid max-w-[1120px] grid-cols-2 gap-x-6 gap-y-8 px-5 py-14 sm:px-8 md:grid-cols-4">
         {[
-          { n: "1", title: "Connect X", body: "Sign in with X. We only read your posts and who engaged with them." },
-          { n: "2", title: "Pick a post", body: "Choose a post that got attention. You see the cost before it runs." },
-          { n: "3", title: "Get your customers", body: "Everyone is sorted into Qualified, Maybe and Not a fit, each with a reason." },
-        ].map((s) => (
-          <div key={s.n} className="flex gap-3.5">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[13px] font-semibold tabular-nums">{s.n}</span>
-            <div>
-              <h3 className="text-[15px] font-semibold tracking-tight">{s.title}</h3>
-              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{s.body}</p>
-            </div>
+          { icon: Search, title: "Every engager", body: "Likes included, not just replies." },
+          { icon: Sparkles, title: "Qualified by AI", body: "Against your ideal customer, with a reason." },
+          { icon: Users, title: "Competitor posts", body: "Their audience, sorted for you." },
+          { icon: Mail, title: "Ready to reach", body: "Company, email, and a reason to write." },
+        ].map(({ icon: Icon, title, body }) => (
+          <div key={title}>
+            <Icon className="size-5" />
+            <h3 className="mt-3 text-[15px] font-semibold tracking-tight">{title}</h3>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{body}</p>
           </div>
         ))}
       </section>
 
+      <Feature
+        id="discovery"
+        eyebrow="Lead discovery"
+        title="Every post is a lead list."
+        body="Pick a post and we read everyone who liked, replied, reposted or quoted it. Then we check each person against your ideal customer and sort them into Qualified, Maybe and Not a fit, each with a one-line reason you can trust."
+        points={["Likes included, which most tools skip", "You see the cost before a scan runs", "New leads stream in while it works"]}
+        visual={<QualifyCard />}
+      />
+
+      <Feature
+        id="signals"
+        flip
+        eyebrow="Signal selling"
+        title="Reach out when they're warm."
+        body="A like is a hint. Three likes, a reply and a follow is a buyer raising their hand. We track every signal across all your posts so the most engaged people rise to the top."
+        points={["Liked, replied, reposted, quoted and followed you", "Repeat engagers across your posts", "New leads flagged since your last visit"]}
+        visual={<SignalsCard />}
+      />
+
+      <Feature
+        id="competitors"
+        eyebrow="Competitor tracking"
+        title="Sell to your competitors' audience."
+        body="Add the brands and founders you compete with. We read the people engaging with their posts, qualify them the same way, and tag each lead with where we found them."
+        points={["AI suggests competitors from your website", "Leads labeled “via @their_handle”", "Their own staff are filtered out"]}
+        visual={<CompetitorsCard />}
+      />
+
+      <Feature
+        id="outreach"
+        flip
+        eyebrow="Enrich and reach out"
+        title="From like to conversation."
+        body="Enrich a lead to get their company, website and work email. Then reply on X, send a DM or email them, with the exact post they engaged with as your opener."
+        points={["Company and email lookup", "Reply, DM or email in one click", "Export any list to CSV, or ask for leads in Claude, ChatGPT and Cursor"]}
+        visual={<OutreachCard />}
+      />
+
+      {/* How it works */}
       <section className="mx-auto max-w-[1120px] px-5 sm:px-8">
-        <div className="flex flex-col items-center gap-5 border-t border-border py-14 text-center">
-          <h2 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Your next customer already liked your post.</h2>
-          <SignInButton />
+        <div className="grid gap-8 border-t border-border py-14 sm:grid-cols-3">
+          {[
+            { n: "1", title: "Connect X", body: "Sign in with X. We only read your posts and who engaged with them." },
+            { n: "2", title: "Describe your customer", body: "Add your website and we draft your ideal customer for you to edit." },
+            { n: "3", title: "Scan a post", body: "Get your qualified leads in minutes, then reach out." },
+          ].map((s) => (
+            <div key={s.n} className="flex gap-3.5">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-[13px] font-semibold text-background tabular-nums">{s.n}</span>
+              <div>
+                <h3 className="text-[15px] font-semibold tracking-tight">{s.title}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{s.body}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-[1120px] px-3 pb-14 sm:px-8">
+        <div className="flex flex-col items-center gap-5 rounded-[28px] bg-muted/60 px-6 py-14 text-center">
+          <h2 className="text-[28px] leading-tight font-semibold tracking-tight text-balance sm:text-4xl">Your next customer already liked your post.</h2>
+          <p className="max-w-md text-[15px] text-muted-foreground">Find out who it was.</p>
+          <SignInButton label="Find my leads" />
         </div>
       </section>
 
@@ -86,6 +173,274 @@ export function Landing() {
         </div>
       </footer>
     </div>
+  );
+}
+
+function Feature({
+  id,
+  eyebrow,
+  title,
+  body,
+  points,
+  visual,
+  flip = false,
+}: {
+  id: string;
+  eyebrow: string;
+  title: string;
+  body: string;
+  points: string[];
+  visual: ReactNode;
+  flip?: boolean;
+}) {
+  return (
+    <section id={id} className="mx-auto max-w-[1120px] scroll-mt-20 px-5 sm:px-8">
+      <div className="grid grid-cols-1 items-center gap-10 border-t border-border py-14 sm:py-20 lg:grid-cols-2 lg:gap-16">
+        <div className={`min-w-0 ${flip ? "lg:order-2" : ""}`}>
+          <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{eyebrow}</div>
+          <h2 className="mt-3 text-[30px] leading-[1.1] font-semibold tracking-[-0.02em] text-balance sm:text-[38px]">{title}</h2>
+          <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground sm:text-base">{body}</p>
+          <ul className="mt-6 space-y-2.5">
+            {points.map((p) => (
+              <li key={p} className="flex gap-2.5 text-sm">
+                <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+                {p}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className={`min-w-0 rounded-[24px] bg-gradient-to-br from-[#eef0ff] via-[#f6f1fb] to-[#fdf1ea] p-4 sm:p-8 ${flip ? "lg:order-1" : ""}`}>{visual}</div>
+      </div>
+    </section>
+  );
+}
+
+function Panel({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <div className={`overflow-hidden rounded-2xl bg-card text-left shadow-[0_20px_50px_-24px_rgba(21,22,58,0.45)] ring-1 ring-black/5 ${className}`}>{children}</div>;
+}
+
+function Chip({ kind }: { kind: keyof typeof SIGNAL }) {
+  const S = SIGNAL[kind];
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${S.pill}`}>
+      <S.icon className="size-3" />
+      {S.label}
+    </span>
+  );
+}
+
+function VerdictPill({ v, score }: { v: keyof typeof VERDICT; score: number }) {
+  return <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium ring-1 ring-inset ${VERDICT[v].pill}`}>{`${VERDICT[v].label} ${score}`}</span>;
+}
+
+/** Lead discovery: one lead, qualified against an ideal customer, with the reasons. */
+function QualifyCard() {
+  return (
+    <div className="space-y-3">
+      <Panel className="px-4 py-3">
+        <div className="flex items-center gap-2 text-[12px] font-medium text-muted-foreground">
+          <Target className="size-3.5" />
+          Your ideal customer
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5 text-[12px]">
+          {["B2B SaaS", "10–200 employees", "Head of Growth", "VP Marketing", "Founders"].map((t) => (
+            <span key={t} className="rounded-md bg-muted px-2 py-0.5">
+              {t}
+            </span>
+          ))}
+        </div>
+      </Panel>
+      <Panel className="px-4 py-4">
+        <div className="flex items-start gap-3">
+          <Photo src="/landing/hannah.jpg" size={44} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 text-[14px] leading-tight">
+                <div className="truncate">
+                  <span className="font-semibold">Hannah Weiss</span>
+                  <span className="text-muted-foreground"> @hannahweiss</span>
+                </div>
+                <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">VP Marketing at Fieldnote · 85 employees</div>
+              </div>
+              <VerdictPill v="qualified" score={91} />
+            </div>
+            <div className="mt-2 flex gap-1">
+              <Chip kind="like" />
+              <Chip kind="repost" />
+            </div>
+          </div>
+        </div>
+        <div className="mt-3 rounded-xl bg-emerald-50/70 px-3 py-2.5 text-[12.5px] ring-1 ring-emerald-600/10 ring-inset">
+          <div className="flex items-center gap-1.5 font-medium text-emerald-900">
+            <Sparkles className="size-3.5" />
+            Why she&apos;s qualified
+          </div>
+          <ul className="mt-1.5 space-y-1 text-emerald-950/80">
+            {["Runs marketing at a B2B SaaS in your size range", "Bio says they're “scaling outbound in 2027”", "Liked and reposted your post about activation"].map((r) => (
+              <li key={r} className="flex gap-1.5">
+                <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
+                {r}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+/** Signals: the most engaged people across all posts. */
+function SignalsCard() {
+  const rows: { photo: string; name: string; role: string; signals: (keyof typeof SIGNAL | "follow")[]; note: string; isNew?: boolean }[] = [
+    { photo: "/landing/marcus.jpg", name: "Marcus Bell", role: "Head of Sales, Arcline", signals: ["like", "reply", "follow"], note: "Engaged with 4 of your posts", isNew: true },
+    { photo: "/landing/elena.jpg", name: "Elena Park", role: "Founder, Tidepool", signals: ["like", "quote"], note: "Engaged with 3 of your posts" },
+    { photo: "/landing/claire.jpg", name: "Claire Dubois", role: "CMO, Northbeam Labs", signals: ["follow"], note: "Followed you yesterday", isNew: true },
+  ];
+  return (
+    <Panel>
+      <div className="flex items-center gap-1.5 border-b border-border px-4 py-2.5 text-[12px]">
+        <span className="rounded-full bg-foreground px-2.5 py-1 font-medium text-background">Most engaged</span>
+        <span className="rounded-full px-2.5 py-1 text-muted-foreground">Newest</span>
+        <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 font-medium text-sky-700 ring-1 ring-sky-200 ring-inset">
+          <Zap className="size-3" />2 new
+        </span>
+      </div>
+      <ul className="divide-y divide-border">
+        {rows.map((r) => (
+          <li key={r.name} className="flex gap-3 px-4 py-3">
+            <Photo src={r.photo} size={40} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-[13.5px] leading-tight">
+                <span className="truncate font-semibold">{r.name}</span>
+                {r.isNew && <span className="rounded-full bg-sky-500 px-1.5 py-px text-[10px] font-semibold text-white">New</span>}
+              </div>
+              <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{r.role}</div>
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                {r.signals.map((s) =>
+                  s === "follow" ? (
+                    <span key={s} className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset">
+                      <UserPlus className="size-3" />
+                      Followed you
+                    </span>
+                  ) : (
+                    <Chip key={s} kind={s} />
+                  ),
+                )}
+                <span className="ml-1 text-[12px] text-muted-foreground">{r.note}</span>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+/** Competitors: tracked accounts and a lead found on one of their posts. */
+function CompetitorsCard() {
+  return (
+    <div className="space-y-3">
+      <Panel className="px-4 py-3">
+        <div className="text-[12px] font-medium text-muted-foreground">Tracking</div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {[
+            { photo: "/landing/dev.jpg", handle: "@danielbrooks", label: "Founder" },
+            { photo: "/landing/ruth.jpg", handle: "@ruthsanders", label: "CEO" },
+          ].map((c) => (
+            <span key={c.handle} className="inline-flex items-center gap-2 rounded-full bg-muted py-1 pr-3 pl-1 text-[12.5px]">
+              <Photo src={c.photo} size={22} />
+              <span className="font-medium">{c.handle}</span>
+              <span className="text-muted-foreground">{c.label}</span>
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-2 rounded-full bg-muted py-1 pr-3 pl-1 text-[12.5px]">
+            <span className="flex size-[22px] items-center justify-center rounded-full bg-foreground text-background">
+              <Building2 className="size-3" />
+            </span>
+            <span className="font-medium">@pipelinehq</span>
+            <span className="text-muted-foreground">Brand</span>
+          </span>
+        </div>
+      </Panel>
+      <Panel>
+        {[
+          { photo: "/landing/nora.jpg", name: "Nora Lindgren", role: "RevOps Lead, Quillstack", via: "@pipelinehq", kind: "reply" as const, v: "qualified" as const, score: 89 },
+          { photo: "/landing/lena.jpg", name: "Lena Fischer", role: "Founder, Brightpath", via: "@danielbrooks", kind: "like" as const, v: "qualified" as const, score: 84 },
+        ].map((l, i) => (
+          <div key={l.name} className={`flex gap-3 px-4 py-3 ${i ? "border-t border-border" : ""}`}>
+            <Photo src={l.photo} size={40} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 text-[13.5px] leading-tight">
+                  <div className="truncate font-semibold">{l.name}</div>
+                  <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{l.role}</div>
+                </div>
+                <VerdictPill v={l.v} score={l.score} />
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <Chip kind={l.kind} />
+                <span className="inline-flex items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  <AtSign className="size-3" />
+                  via {l.via}
+                </span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </Panel>
+    </div>
+  );
+}
+
+/** Enrich and reach out: the lead's company and email, plus the three ways to reach them. */
+function OutreachCard() {
+  return (
+    <Panel>
+      <div className="flex items-center gap-3 px-4 pt-4">
+        <Photo src="/landing/jordan.jpg" size={48} />
+        <div className="min-w-0 flex-1 text-[14px] leading-tight">
+          <div className="truncate font-semibold">Jordan Reyes</div>
+          <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">@jordanreyes · Head of Growth</div>
+        </div>
+        <VerdictPill v="qualified" score={94} />
+      </div>
+      <dl className="mx-4 mt-4 divide-y divide-border rounded-xl ring-1 ring-border text-[13px]">
+        {[
+          { icon: Building2, k: "Works at", v: "Loopwise · loopwise.io" },
+          { icon: Mail, k: "Email", v: "jordan@loopwise.io" },
+          { icon: MessageCircle, k: "Replied", v: "“How are you pricing this?”" },
+        ].map(({ icon: Icon, k, v }) => (
+          <div key={k} className="flex items-center gap-3 px-3 py-2.5">
+            <Icon className="size-4 shrink-0 text-muted-foreground" />
+            <dt className="w-16 shrink-0 text-muted-foreground">{k}</dt>
+            <dd className="flex min-w-0 items-center gap-1.5 truncate font-medium">
+              {v}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-4 grid grid-cols-3 gap-2 border-t border-border bg-muted/40 px-4 py-3 text-[12.5px] font-medium">
+        <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-foreground py-2 text-background">
+          <XLogo className="size-3" />
+          Reply
+        </span>
+        <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-card py-2 ring-1 ring-border">
+          <MessageCircle className="size-3.5" />
+          DM
+        </span>
+        <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-card py-2 ring-1 ring-border">
+          <Mail className="size-3.5" />
+          Email
+        </span>
+      </div>
+      <div className="flex items-center justify-between border-t border-border px-4 py-2.5 text-[12px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <Download className="size-3.5" />
+          Export 14 qualified leads to CSV
+        </span>
+        <ArrowRight className="size-3.5" />
+      </div>
+    </Panel>
   );
 }
 
