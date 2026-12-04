@@ -743,7 +743,7 @@ test("users are isolated: posts, leads, business and spend are per user", async 
   assert.equal((await m.data.activeBusiness()).id, adminBiz.id);
 });
 
-test("enrichment waterfall: discard rules stop early, posts only checked when they can matter, email only for passes", async () => {
+test("enrichment waterfall: discard rules stop early, posts only checked when they can matter, email only when asked", async () => {
   const en = await import("../src/lib/enrichment");
   const biz = await m.data.activeBusiness();
   assert.match(biz.enrich_rules ?? "", /mobile app .*=> 8.5/, "Redux ships with starter rules");
@@ -776,10 +776,16 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
     const p = await en.enrichLead(leads[0].account_id, biz, { testing: true });
     assert.equal(p.status, "passed");
     assert.equal(p.domain, "acme.com");
-    assert.equal(p.email, "ada@acme.com");
-    assert.deepEqual(calls, ["crawl https://acme.com", "judge", "email Ada@acme.com"]);
-
-    assert.equal(p.email_outcome, "found");
+    assert.equal(p.email, null, "Enrich doesn't buy the email: that's its own click");
+    assert.equal(p.email_outcome, "not_asked");
+    assert.deepEqual(calls, ["crawl https://acme.com", "judge"]);
+    const withEmail = await en.findEmailFor(leads[0].account_id, biz, { testing: true });
+    assert.equal(withEmail.email, "ada@acme.com");
+    assert.equal(withEmail.email_outcome, "found");
+    assert.deepEqual(calls, ["crawl https://acme.com", "judge", "email Ada@acme.com"], "no second company check");
+    const again = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    assert.equal(again.email, "ada@acme.com", "re-enriching keeps the email");
+    const clear = () => m.db.q("DELETE FROM enrichments WHERE account_id = $1", [leads[0].account_id]);
 
     // Hunter can't guess the address: its domain search finds the person by name, else the company inbox.
     let domainList: { email: string; type: string; confidence: number; first_name: string | null; last_name: string | null; position: null }[] = [];
@@ -791,7 +797,9 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
       domainEmails: async () => ({ emails: domainList, charged: domainList.length > 0 }),
     });
     domainList = [];
-    const miss = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    await clear();
+    await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    const miss = await en.findEmailFor(leads[0].account_id, biz, { testing: true });
     assert.equal(miss.status, "passed");
     assert.equal(miss.email, null);
     assert.equal(miss.email_outcome, "not_found");
@@ -805,7 +813,8 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
     assert.equal(inbox.email, "hello@acme.com", "prefers hello@ over info@");
     assert.equal(inbox.email_kind, "inbox");
     domainList = [...domainList, { email: "ada.l@acme.com", type: "personal", confidence: 60, first_name: "Ada", last_name: "Lovelace", position: null }];
-    const theirs = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    await clear();
+    const theirs = await en.findEmailFor(leads[0].account_id, biz, { testing: true }); // not enriched yet: company check first
     assert.equal(theirs.email, "ada.l@acme.com", "their own address beats the shared inbox");
     assert.equal(theirs.email_outcome, "found");
     en.setEnrichmentProvidersForTests({
@@ -825,9 +834,10 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
 
     calls.length = 0;
     kind = "nothing"; // 0 + 3 bonus can't reach 8: posts skipped, stops below threshold
+    await clear();
     const b = await en.enrichLead(leads[0].account_id, biz, { testing: true });
     assert.equal(b.status, "below_threshold");
-    assert.equal(b.email_outcome, "not_passed");
+    assert.equal(b.email_outcome, "not_asked");
     assert.ok(!calls.includes("posts") && !calls.some((c) => c.startsWith("email")));
 
     const row = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === leads[0].account_id)!;
@@ -866,7 +876,7 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
   }
 });
 
-test("LinkedIn lookup: free sources first, People Data Labs only for passes and only when needed", async () => {
+test("contact fields are separate clicks: LinkedIn free sources first, then People Data Labs; email and LinkedIn each on demand", async () => {
   const en = await import("../src/lib/enrichment");
   assert.equal(en.normalizeLinkedIn("linkedin.com/in/ada-l"), "https://www.linkedin.com/in/ada-l");
   assert.equal(en.normalizeLinkedIn("https://uk.linkedin.com/in/ada-l/"), "https://www.linkedin.com/in/ada-l");
@@ -891,24 +901,37 @@ test("LinkedIn lookup: free sources first, People Data Labs only for passes and 
   };
   en.setEnrichmentProvidersForTests(base);
   await m.db.q("UPDATE accounts SET website = 'acme.com', bio = 'Building Acme' WHERE id = $1", [id]);
+  const clear = () => m.db.q("DELETE FROM enrichments WHERE account_id = $1", [id]);
   try {
+    // Enrich alone buys neither the email nor PDL.
     const a = await en.enrichLead(id, biz, { testing: true });
     assert.equal(a.status, "passed");
-    assert.equal(a.linkedin_url, "https://www.linkedin.com/in/ada-pdl");
-    assert.equal(a.linkedin_source, "pdl");
-    assert.equal(a.linkedin_outcome, "found");
-    assert.equal(pdl.length, 1);
-    assert.match(pdl[0], /\|Ada Lovelace\|acme\.com$/, "PDL gets their X handle, name and company domain");
+    assert.equal(a.email, null);
+    assert.equal(a.linkedin_outcome, "not_asked");
+    assert.equal(pdl.length, 0);
 
-    // Hunter already returned it: no PDL call.
+    // Find LinkedIn: PDL with their X handle, name and company domain.
+    const li = await en.findLinkedInFor(id, biz, { testing: true });
+    assert.equal(li.linkedin_url, "https://www.linkedin.com/in/ada-pdl");
+    assert.equal(li.linkedin_source, "pdl");
+    assert.equal(li.email, null, "only the field you clicked");
+    assert.equal(pdl.length, 1);
+    assert.match(pdl[0], /\|Ada Lovelace\|acme\.com$/);
+    const re = await en.enrichLead(id, biz, { testing: true });
+    assert.equal(re.linkedin_url, "https://www.linkedin.com/in/ada-pdl", "re-enrich keeps it");
+
+    // Hunter returns it with the email: a later Find LinkedIn needs no PDL call.
+    await clear();
     pdl.length = 0;
     hunterLi = "ada-hunter";
-    const h = await en.enrichLead(id, biz, { testing: true });
+    const h = await en.lookupFields(id, biz, ["email", "linkedin"], { testing: true });
+    assert.equal(h.email, "ada@acme.com");
     assert.equal(h.linkedin_url, "https://www.linkedin.com/in/ada-hunter");
     assert.equal(h.linkedin_source, "hunter");
     assert.equal(pdl.length, 0);
 
-    // Their own site links exactly one profile: free, no PDL.
+    // Their own site links exactly one profile: Enrich fills it in for free.
+    await clear();
     hunterLi = null;
     pageText = "Our iOS app. Founder: https://www.linkedin.com/in/ada-site";
     const s2 = await en.enrichLead(id, biz, { testing: true });
@@ -917,24 +940,26 @@ test("LinkedIn lookup: free sources first, People Data Labs only for passes and 
     assert.equal(pdl.length, 0);
 
     // PDL has no match: nothing charged, says so.
+    await clear();
     pageText = "Our iOS app";
     pdlUrl = null;
-    const cost0 = (await en.enrichLead(id, biz, { testing: true }));
-    assert.equal(cost0.linkedin_url ?? null, null);
-    assert.equal(cost0.linkedin_outcome, "not_found");
-    assert.ok(cost0.steps.some((st) => /no LinkedIn match/i.test(st)));
+    const none = await en.findLinkedInFor(id, biz, { testing: true });
+    assert.equal(none.linkedin_url ?? null, null);
+    assert.equal(none.linkedin_outcome, "not_found");
+    assert.ok(none.steps.some((st) => /no LinkedIn match/i.test(st)));
 
-    // Below the pass score: no lookup, but "Find LinkedIn" can still run on demand.
+    // Below the pass score still works when you ask.
+    await clear();
     pageText = "A blog";
     pdl.length = 0;
     pdlUrl = "https://www.linkedin.com/in/ada-pdl";
     const below = await en.enrichLead(id, biz, { testing: true });
     assert.equal(below.status, "below_threshold");
-    assert.equal(below.linkedin_outcome, "not_passed");
     assert.equal(pdl.length, 0);
     const found = await en.findLinkedInFor(id, biz, { testing: true });
     assert.equal(found.linkedin_url, "https://www.linkedin.com/in/ada-pdl");
     assert.equal(pdl.length, 1);
+    assert.equal((await en.enrichProgress([id], biz.id))[id], "done");
     const row = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === id)!;
     assert.equal(JSON.parse(row.enrichment!).linkedin_url, "https://www.linkedin.com/in/ada-pdl", "saved");
   } finally {

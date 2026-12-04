@@ -2,11 +2,14 @@ import { BackLink } from "@/components/back-link";
 import { notFound } from "next/navigation";
 import { ExternalLink, UserPlus } from "lucide-react";
 import { Avatar } from "@/components/avatar";
-import { activeBusiness, getPerson, type TrailEvent } from "@/lib/data";
+import { activeBusiness, dataMode, getPerson, type TrailEvent } from "@/lib/data";
 import { cn, compact, fmtDate } from "@/lib/utils";
 import { currentUser } from "@/lib/session";
 import { groupByPost, PersonTrail } from "@/components/person-trail";
 import { RemoveLeadButton } from "@/components/remove-lead";
+import { PersonContact } from "@/components/person-contact";
+import { budget } from "@/lib/costs";
+import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 
 const VERDICT: Record<string, { label: string; cls: string }> = {
   qualified: { label: "Qualified", cls: "bg-emerald-600 text-white" },
@@ -41,6 +44,10 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
   const u = await currentUser();
   const owner = { name: u?.name ?? null, username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
   const person = { name: p.name, username: p.username, avatarUrl: p.avatar_url };
+  const enrich =
+    (await dataMode()) === "live"
+      ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), linkedinLookup: linkedinLookupOn(), linkedinCost: pdlUsd(), remaining: (await budget()).remaining }
+      : undefined;
   const viaCompetitors = [...new Set(p.events.map((e) => e.comp_username).filter((x): x is string => Boolean(x)))];
 
   return (
@@ -118,6 +125,8 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
           </p>
         )}
       </section>
+
+      <PersonContact p={p} enrichment={p.enrichment} config={enrich} />
 
       {posts.length === 0 && <div className="h-6" />}
       <section className={cn("my-6 grid grid-cols-2 gap-3 md:grid-cols-4", posts.length === 0 && "hidden")}>

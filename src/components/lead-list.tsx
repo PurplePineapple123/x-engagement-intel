@@ -665,11 +665,24 @@ export function LeadList({
               Select all {visible.length} shown
             </button>
           )}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <button type="button" onClick={() => setSelected(new Set())} className="h-8 rounded-md px-3 text-muted-foreground hover:text-foreground">
               Clear
             </button>
             <CsvButton rows={visible.filter((r) => selected.has(r.account_id))} parse={enrichmentOf} label={`Download ${selected.size}`} />
+            {enrich && !removedView && (() => {
+              const live = visible.filter((r) => selected.has(r.account_id) && r.source === "live" && !r.protected);
+              const noEmail = live.filter((r) => !enrichmentOf(r)?.email).map((r) => r.account_id);
+              const noLinkedIn = live.filter((r) => { const e = enrichmentOf(r); return !e?.linkedin_url && e?.linkedin_outcome !== "not_found"; }).map((r) => r.account_id);
+              const notEnriched = live.filter((r) => !r.enrichment).map((r) => r.account_id);
+              return (
+                <>
+                  {notEnriched.length > 0 && <EnrichButton ids={notEnriched} config={enrich} label={`Enrich ${notEnriched.length}`} />}
+                  {noEmail.length > 0 && <EnrichButton ids={noEmail} config={enrich} fields={["email"]} label={`Find ${noEmail.length === 1 ? "email" : `${noEmail.length} emails`}`} />}
+                  {noLinkedIn.length > 0 && <EnrichButton ids={noLinkedIn} config={enrich} fields={["linkedin"]} label={`Find LinkedIn${noLinkedIn.length > 1 ? ` (${noLinkedIn.length})` : ""}`} />}
+                </>
+              );
+            })()}
             <button
               type="button"
               onClick={() => act([...selected])}

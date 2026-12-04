@@ -10,16 +10,20 @@ import { useRouter } from "next/navigation";
  * so a spinner can never outlive its result.
  */
 export type Step = "queued" | "crawl" | "rules" | "posts" | "email" | "linkedin" | "done";
+/** A contact field someone clicked on its own (Find email, Find LinkedIn). */
+export type Field = "email" | "linkedin";
 
 interface State {
   running: ReadonlySet<string>;
   steps: Readonly<Record<string, Step>>;
   errors: Readonly<Record<string, string>>;
+  /** For field lookups: which fields each running lead is getting. Absent for a full Enrich. */
+  fields: Readonly<Record<string, readonly Field[]>>;
   /** Bumps each time a lead finishes, so the page can refresh and show the result. */
   landed: number;
 }
 
-let state: State = { running: new Set(), steps: {}, errors: {}, landed: 0 };
+let state: State = { running: new Set(), steps: {}, errors: {}, fields: {}, landed: 0 };
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** When each lead last moved, to give up on a run the server lost (e.g. the function was stopped). */
@@ -76,24 +80,30 @@ async function poll() {
 }
 
 export const enrichRuns = {
-  /** Queues the leads on the server and tracks them. Resolves with an error message, or null once queued. */
-  async start(ids: string[]): Promise<string | null> {
+  /**
+   * Queues the leads on the server and tracks them: a full Enrich (company and fit), or with `only`,
+   * just those contact fields. Resolves with an error message, or null once queued.
+   */
+  async start(ids: string[], only?: Field[]): Promise<string | null> {
     const running = new Set(state.running);
     const steps = { ...state.steps };
     const errors = { ...state.errors };
+    const fields = { ...state.fields };
     const now = Date.now();
     for (const id of ids) {
       running.add(id);
       steps[id] = "queued";
       lastMove.set(id, now);
       delete errors[id];
+      if (only?.length) fields[id] = only;
+      else delete fields[id];
     }
-    set({ running, steps, errors });
+    set({ running, steps, errors, fields });
     try {
       const res = await fetch("/api/enrich/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ ids, fields: only }),
       });
       const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; ids?: string[] };
       if (!res.ok || !body.ok) {
