@@ -25,6 +25,10 @@ export interface User {
   scopes: string | null;
   expires_at: number | null;
   created_at: string;
+  /** When they finished or skipped the guided first run (null: still to do). */
+  onboarded_at: string | null;
+  /** The link on their X profile, if any. */
+  x_website: string | null;
 }
 
 function key(): Buffer {
@@ -92,7 +96,7 @@ async function sessionUserId(): Promise<string | null> {
 export async function loadUser(id: string): Promise<User | null> {
   return (
     (await one<User>(
-      `SELECT id, username, name, avatar_url, is_admin, budget_usd::float8 AS budget_usd, scopes, created_at,
+      `SELECT id, username, name, avatar_url, is_admin, budget_usd::float8 AS budget_usd, scopes, created_at, onboarded_at, x_website,
               expires_at::float8 AS expires_at, (access_token_enc IS NOT NULL) AS connected
        FROM users WHERE id = $1 AND blocked = 0`,
       [id],

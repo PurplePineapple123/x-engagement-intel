@@ -39,6 +39,31 @@ export const demoAsker: Asker = async ({ user }) => {
   const icpMatch = /"icp": "([^"]*)"/.exec(user)?.[1] ?? "";
   const industries = (/"industries": "([^"]*)"/.exec(user)?.[1] ?? "").replace(/\\n/g, "\n");
   const exclusions = /"exclusions": "([^"]*)"/.exec(user)?.[1] ?? "";
+  if (site && !icpMatch.trim()) {
+    // A brand-new account: draft every field, the way the real model does from an empty form.
+    return {
+      model: "demo",
+      costUsd: 0,
+      parsed: {
+        summary: "Drafted from the website: a meeting-notes tool sold to small product and research teams.",
+        changes: [
+          { field: "product_description", value: "Fieldnote records customer calls and turns them into searchable notes, quotes and insights for product teams.", why: "homepage" },
+          {
+            field: "icp",
+            value:
+              "Startups and scale-ups (10-500 people) with a product, UX research or customer success team that runs regular customer calls. Strong signals: a founder or PM who talks about user interviews, discovery or customer feedback. Unknown team size stays unknown.",
+            why: "homepage",
+          },
+          { field: "industries", value: "B2B SaaS\nConsumer apps\nFintech\nDeveloper tools", why: "customer logos" },
+          { field: "buyer_roles", value: "Founder\nHead of Product\nProduct manager\nUX researcher\nHead of Customer Success", why: "pricing page" },
+          { field: "secondary_relationships", value: "Product coaches and communities\nVCs with platform teams", why: "partners page" },
+          { field: "exclusions", value: "Other call-recording and note-taking tools (competitors). Students and job seekers. Agencies selling research services.", why: "competitors" },
+          { field: "enrich_rules", value: "Has a product or research team page => 6\nMentions user interviews or discovery => 7\nCompetitor in call recording => discard", why: "fit signals" },
+          { field: "enrich_keywords", value: "user interviews, discovery, customer calls, product research, feedback", why: "fit signals" },
+        ],
+      },
+    };
+  }
   if (recal || site) {
     return {
       model: "demo",

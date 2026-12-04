@@ -9,7 +9,8 @@ export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
   if (req.cookies.has("xei_session")) {
     // The OAuth consent page renders without the app sidebar; the layout reads this header.
-    if (path.startsWith("/oauth/")) {
+    // So does the guided first run for new accounts.
+    if (path.startsWith("/oauth/") || path === "/welcome") {
       const headers = new Headers(req.headers);
       headers.set("x-xei-bare", "1");
       return NextResponse.next({ request: { headers } });

@@ -41,6 +41,7 @@ import { enrichLead, markQueued, type Enrichment } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
 import { setFollowerDaily } from "@/lib/followers";
 import { demoAiOn } from "@/lib/demo-ai";
+import { draftFromWebsite, finishOnboarding, firstSync, saveDraft, type FirstPost } from "@/lib/onboarding";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -417,4 +418,38 @@ export async function markLeadsSeenAction(at?: string): Promise<ActionResult> {
   return run(async () => {
     await markLeadsSeen(at);
   });
+}
+
+// ---------- guided first run (/welcome) ----------
+
+export async function onboardingDraftAction(
+  name: string,
+  website: string,
+): Promise<{ ok: true; fields: IcpFields; summary: string | null; costUsd: number } | { ok: false; error: string }> {
+  try {
+    const r = await draftFromWebsite(String(name ?? "").slice(0, 200), String(website ?? "").slice(0, 500));
+    return { ok: true, ...r };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function onboardingSaveAction(name: string, website: string, fields: IcpFields): Promise<ActionResult> {
+  return run(() => saveDraft(String(name ?? "").slice(0, 200), String(website ?? "").slice(0, 500), cleanFields(fields)));
+}
+
+export async function onboardingSyncAction(): Promise<
+  { ok: true; synced: number; total: number; remaining: number; posts: FirstPost[] } | { ok: false; error: string }
+> {
+  try {
+    const r = await firstSync();
+    revalidatePath("/", "layout");
+    return { ok: true, ...r };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function finishOnboardingAction(): Promise<ActionResult> {
+  return run(() => finishOnboarding());
 }

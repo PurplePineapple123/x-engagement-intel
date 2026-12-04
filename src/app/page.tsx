@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
 import { demoAiOn } from "@/lib/demo-ai";
 import { MediaBackfill, PostsToolbar, SyncOlderButton } from "@/components/posts-toolbar";
 import { PostsFeed, type FeedPost } from "@/components/posts-feed";
@@ -34,6 +36,9 @@ const isDay = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2
 
 export default async function PostsPage(props: PageProps<"/">) {
   const sp = await props.searchParams;
+  // New accounts start with the guided first run (website → ICP → posts → first scan).
+  const viewer = await currentUser();
+  if (viewer && !viewer.onboarded_at) redirect("/welcome");
   const range = typeof sp.range === "string" && ["7", "30", "90", "all", "custom"].includes(sp.range) ? sp.range : "all";
   const from = range === "custom" && isDay(sp.from) ? sp.from : "";
   const to = range === "custom" && isDay(sp.to) ? sp.to : "";
@@ -97,6 +102,16 @@ export default async function PostsPage(props: PageProps<"/">) {
         </div>
       </div>
 
+      {!biz.icp?.trim() && (
+        <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+          <p className="text-[13px] text-muted-foreground">
+            <span className="font-medium text-foreground">Leads are scored against your ideal customer,</span> and yours isn&apos;t set yet.
+          </p>
+          <Link href="/welcome?again=1" className="shrink-0 rounded-full bg-foreground px-3 py-1.5 text-[13px] font-medium text-background hover:opacity-90">
+            Set it up
+          </Link>
+        </div>
+      )}
       {missingMedia > 0 && <MediaBackfill count={missingMedia} />}
       <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
 

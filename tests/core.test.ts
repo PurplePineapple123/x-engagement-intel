@@ -950,3 +950,73 @@ test("live followers: need follows.read, use /users/{id}/followers, and bill own
     process.env.X_LIVE_ENGAGEMENT = "off";
   }
 });
+
+test("guided first run: new accounts start un-onboarded, draft the ICP from their site, sync and get a first post to scan", async () => {
+  const ob = await import("../src/lib/onboarding");
+  const icp = await import("../src/lib/icp-ai");
+  const enrichment = await import("../src/lib/enrichment");
+  await connect("77", "newbie", false);
+  const prev = { ai: process.env.AI_SCORING, key: process.env.ANTHROPIC_API_KEY };
+  process.env.AI_SCORING = "on";
+  process.env.ANTHROPIC_API_KEY = "test";
+  icp.setIcpAskerForTests(async () => ({
+    model: "test-model",
+    costUsd: 0.03,
+    parsed: {
+      summary: "Drafted from the site.",
+      changes: [
+        { field: "product_description", value: "Acme sells scheduling software to clinics.", why: "site" },
+        { field: "icp", value: "Independent clinics with 2-50 staff.", why: "site" },
+        { field: "industries", value: "Healthcare\nDental", why: "site" },
+        { field: "enrich_rules", value: "Site mentions booking => 6", why: "site" },
+      ],
+    },
+  }));
+  enrichment.setEnrichmentProvidersForTests({
+    crawl: async () => { throw new Error("no crawl"); },
+    judge: async () => { throw new Error("unused"); },
+    posts: async () => [],
+    email: async () => ({ email: null, score: null, status: null, charged: false }),
+    fetchPage: async (url) => ({ markdown: "Acme: scheduling for clinics.", finalUrl: url, title: "Acme" }),
+  });
+  try {
+    assert.equal((await m.session.loadUser("77"))!.onboarded_at, null, "a brand-new account sees the first run");
+    assert.equal(ob.nameFromWebsite("https://www.acme.com/about"), "Acme");
+    await assert.rejects(ob.draftFromWebsite("", "not a site"), /doesn't look like a website/);
+
+    const d = await ob.draftFromWebsite("", "acme.com");
+    assert.equal(d.fields.icp, "Independent clinics with 2-50 staff.");
+    assert.equal(d.costUsd, 0.03);
+    let biz = await m.data.activeBusiness();
+    assert.equal(biz.name, "Acme", "name comes from the domain when left blank");
+    assert.equal(biz.website, "https://acme.com", "the website is stored before the AI runs");
+    assert.equal(biz.icp, null, "the draft is not saved until reviewed");
+
+    await ob.saveDraft("Acme Health", "acme.com", { ...d.fields, icp: "Clinics, edited by me." });
+    biz = await m.data.activeBusiness();
+    assert.equal(biz.name, "Acme Health");
+    assert.equal(biz.icp, "Clinics, edited by me.");
+    assert.deepEqual(biz.industries, ["Healthcare", "Dental"]);
+    assert.equal(biz.enrich_threshold, 8, "drafted enrichment rules get a pass mark");
+
+    // Sample posts share ids across accounts (the first test account owns them), so check suggestions there.
+    m.session.setUserForTests("42");
+    const s = await ob.firstSync();
+    m.session.setUserForTests("77");
+    assert.ok(s.synced > 0 && s.total >= s.synced);
+    assert.ok(s.posts.length > 0 && s.posts.length <= 3);
+    assert.ok(s.posts.every((p) => p.likes + p.replies + p.reposts > 0), "only posts with engagement are suggested");
+    assert.ok(s.posts[0].scanUsd > 0);
+
+    await ob.finishOnboarding();
+    assert.ok((await m.session.loadUser("77"))!.onboarded_at);
+  } finally {
+    icp.setIcpAskerForTests(null);
+    enrichment.setEnrichmentProvidersForTests(null);
+    if (prev.ai === undefined) delete process.env.AI_SCORING;
+    else process.env.AI_SCORING = prev.ai;
+    if (prev.key === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prev.key;
+    m.session.setUserForTests("42");
+  }
+});

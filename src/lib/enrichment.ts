@@ -1,4 +1,5 @@
 import "server-only";
+import { demoAiOn } from "./demo-ai";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
@@ -438,6 +439,8 @@ async function readSite(url: string): Promise<{ page: { markdown: string; finalU
 
 /** Reads a company's own site for the ICP draft: Firecrawl when enrichment is on, else a plain fetch. */
 export async function readCompanySite(url: string) {
+  // Local demo mode stays offline: the canned AI doesn't read the page anyway.
+  if (demoAiOn() && !gates.enrichment()) return { markdown: "(demo site)", finalUrl: url, title: null, costUsd: 0 };
   if (gates.enrichment()) {
     const r = await readSite(url);
     if (r.page) return { ...r.page, costUsd: r.charged ? firecrawlUsd() : 0 };
