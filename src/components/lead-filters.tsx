@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { control } from "@/components/ui/control";
+import { Popover } from "@/components/ui/popover";
 
 export interface LeadFilterState {
   minFollowers: number;
@@ -98,11 +99,13 @@ export function LeadFilters({
   showEnrichment: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   const n = activeFilterCount(value);
   const set = (patch: Partial<LeadFilterState>) => onChange({ ...value, ...patch });
   return (
     <div className="relative">
       <button
+        ref={anchor}
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={cn(
@@ -114,10 +117,7 @@ export function LeadFilters({
         Filters
         {n > 0 && <span className="rounded-full bg-foreground px-1.5 text-xs text-background tabular-nums">{n}</span>}
       </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-20 mt-2 w-[440px] max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-card p-4 shadow-lg">
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} className="w-[440px] rounded-xl border border-border bg-card p-4 shadow-lg">
             <div className="mb-1 flex items-center justify-between">
               <div className="text-sm font-medium">Filters</div>
               <div className="flex items-center gap-2">
@@ -220,9 +220,7 @@ export function LeadFilters({
                 </Row>
               )}
             </div>
-          </div>
-        </>
-      )}
+      </Popover>
     </div>
   );
 }

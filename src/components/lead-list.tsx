@@ -7,6 +7,7 @@ import { ArrowDownUp, Check, CheckCheck, ChevronDown, ExternalLink, EyeOff, Hear
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
+import { Popover } from "@/components/ui/popover";
 import { markLeadsSeenAction, removeLeadsAction, restoreLeadsAction, userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
@@ -195,6 +196,7 @@ export function LeadList({
   );
   const [shown, setShown] = useState<Set<string>>(() => new Set(defaultShown));
   const [confirmNot, setConfirmNot] = useState(false);
+  const clearNotRef = useRef<HTMLButtonElement>(null);
   const toggle = (k: string) => {
     hold();
     setShown((prev) => {
@@ -507,6 +509,7 @@ export function LeadList({
         {!removedView && counts.not > 0 && (
           <div className="relative">
             <button
+              ref={clearNotRef}
               type="button"
               onClick={() => setConfirmNot((o) => !o)}
               className={cn(control, "px-2")}
@@ -515,10 +518,7 @@ export function LeadList({
             >
               <EyeOff />
             </button>
-            {confirmNot && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setConfirmNot(false)} />
-                <div className="absolute left-0 z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
+            <Popover anchor={clearNotRef} open={confirmNot} onClose={() => setConfirmNot(false)} align="start" className="w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
                   <div className="text-sm font-medium">Remove {people(counts.not)} marked Not a fit?</div>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                     They leave {postLabels ? "All leads and every post" : "this post and All leads"}, stay gone on rescans, and won&apos;t be scored by AI
@@ -539,9 +539,7 @@ export function LeadList({
                       Remove {counts.not}
                     </button>
                   </div>
-                </div>
-              </>
-            )}
+            </Popover>
           </div>
         )}
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Filter by how they engaged">
@@ -995,9 +993,11 @@ const SORT_HINT: Partial<Record<SortKey, string>> = {
 /** Sort picker in the same popover style as Filters. */
 function SortMenu({ value, onChange, hasEnrichment }: { value: SortKey; onChange: (k: SortKey) => void; hasEnrichment: boolean }) {
   const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   return (
     <div className="relative">
       <button
+        ref={anchor}
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={control}
@@ -1008,10 +1008,7 @@ function SortMenu({ value, onChange, hasEnrichment }: { value: SortKey; onChange
         {SORTS[value].label}
         <ChevronDown className="size-3.5 text-muted-foreground" />
       </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div role="menu" className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-border bg-card p-1.5 shadow-lg">
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} role="menu" className="w-64 rounded-xl border border-border bg-card p-1.5 shadow-lg">
             {SORT_GROUPS.map((g) => {
               const keys = g.keys.filter((k) => k !== "enrichment" || hasEnrichment);
               if (!keys.length) return null;
@@ -1042,9 +1039,7 @@ function SortMenu({ value, onChange, hasEnrichment }: { value: SortKey; onChange
                 </div>
               );
             })}
-          </div>
-        </>
-      )}
+      </Popover>
     </div>
   );
 }

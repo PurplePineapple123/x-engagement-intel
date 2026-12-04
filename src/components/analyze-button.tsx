@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Popover } from "@/components/ui/popover";
 import type { ScanState } from "@/lib/scans";
 import { scanRuns, useScan } from "./scan-runs";
 
@@ -42,6 +43,7 @@ export function AnalyzeButton(props: {
   const [open, setOpen] = useState(Boolean(props.autoOpen));
   const [starting, setStarting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const anchor = useRef<HTMLDivElement>(null);
   const scan = useScan(props.postId, props.scan);
   const href = `/posts/${encodeURIComponent(props.postId)}`;
   const close = () => {
@@ -131,12 +133,11 @@ export function AnalyzeButton(props: {
   }
   const over = props.mode === "live" && props.estimate.total > props.remaining;
   return (
-    <div className="relative inline-block">
-    <div className="fixed inset-0 z-10" onClick={close} aria-hidden />
+    <div ref={anchor} className="relative inline-block">
     <Button size="sm" variant="outline" disabled className={props.prominent ? "h-8 rounded-lg px-3 text-[13px]" : undefined}>
       {props.analysed ? "Refresh" : "Find leads"}
     </Button>
-    <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
+    <Popover anchor={anchor} open onClose={close} className="w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
       <div className="mb-2 font-medium">{props.mode === "live" ? "Estimated cost (worst case)" : "Simulated cost (sample data, not billed)"}</div>
       <ul className="mb-2 space-y-1">
         {props.estimate.lines.map((l) => (
@@ -170,7 +171,7 @@ export function AnalyzeButton(props: {
           Confirm and run
         </Button>
       </div>
-    </div>
+    </Popover>
     </div>
   );
 }
