@@ -130,6 +130,7 @@ export function LeadList({
   fresh,
   view = "active",
   removedCount = 0,
+  initialQuery,
 }: {
   items: AudienceItem[];
   postLabels?: Record<string, string>;
@@ -141,6 +142,8 @@ export function LeadList({
   view?: "active" | "removed";
   /** How many leads are removed (shown as a link to the Removed view). */
   removedCount?: number;
+  /** Search text from the top bar (?q=); wins over the remembered search. */
+  initialQuery?: string;
 }) {
   const [, start] = useTransition();
   const removedView = view === "removed";
@@ -206,7 +209,7 @@ export function LeadList({
       return next;
     });
   };
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery ?? "");
   const [filters, setFiltersRaw] = useState<LeadFilterState>({ ...NO_FILTERS, ...initialFilters });
   // Keep the list at least as tall as it was before a filter change, so a shorter result
   // doesn't shrink the page under the cursor and make the browser jump the scroll position.
@@ -285,7 +288,7 @@ export function LeadList({
     if (saved?.shown) {
       /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from sessionStorage after hydration */
       setShown(new Set(saved.shown));
-      setQ(saved.q ?? "");
+      if (initialQuery === undefined) setQ(saved.q ?? "");
       setFiltersRaw({ ...NO_FILTERS, ...saved.filters });
       if (saved.sort in SORTS) setSort(saved.sort);
       if (saved.freshMode && saved.freshMode in FRESH_LABEL) setFreshModeRaw(saved.freshMode);
@@ -311,7 +314,7 @@ export function LeadList({
       window.removeEventListener("wheel", stop);
       window.removeEventListener("touchmove", stop);
     };
-  }, [memKey]);
+  }, [memKey, initialQuery]);
   useEffect(() => remember(), [shown, q, filters, sort, openId, freshMode, remember]);
 
   // How many people (in the ticked verdicts) gave each signal, for the quick chips.
