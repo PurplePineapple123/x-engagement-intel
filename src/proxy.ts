@@ -17,6 +17,8 @@ export function proxy(req: NextRequest) {
     }
     return NextResponse.next();
   }
+  // The homepage is public: signed-out visitors see the landing page there.
+  if (path === "/") return NextResponse.next();
   const login = new URL("/login", req.url);
   // An AI app asking for access: come back to its consent page after signing in.
   if (path === "/oauth/authorize") login.searchParams.set("next", path + req.nextUrl.search);
