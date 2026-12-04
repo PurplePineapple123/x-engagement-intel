@@ -37,7 +37,7 @@ const clip = (s: string | null, n: number) => (s && s.length > n ? `${s.slice(0,
 const verdictOf = (r: { user_verdict: string | null; ai_verdict: string | null }) => r.user_verdict ?? r.ai_verdict ?? "unscored";
 
 function lead(r: AudienceRow) {
-  const enr = r.enrichment ? (JSON.parse(r.enrichment) as { status: string; total_score: number; company_name: string | null; email: string | null; domain: string | null }) : null;
+  const enr = r.enrichment ? (JSON.parse(r.enrichment) as { status: string; total_score: number; company_name: string | null; email: string | null; domain: string | null; linkedin_url?: string | null }) : null;
   return {
     id: r.account_id,
     handle: r.username,
@@ -64,7 +64,7 @@ function lead(r: AudienceRow) {
       first_seen: r.first_seen,
       last_seen: r.last_seen,
     },
-    enrichment: enr ? { status: enr.status, score: enr.total_score, company: enr.company_name, domain: enr.domain, email: enr.email } : null,
+    enrichment: enr ? { status: enr.status, score: enr.total_score, company: enr.company_name, domain: enr.domain, email: enr.email, linkedin: enr.linkedin_url ?? null } : null,
     removed: r.removed_at != null,
   };
 }

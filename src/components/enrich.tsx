@@ -2,13 +2,13 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { findEmailAction } from "@/app/actions";
+import { findEmailAction, findLinkedInAction } from "@/app/actions";
 import { Building2, Check, ChevronRight, CircleDashed, Copy, Loader2, Mail, MailX, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { enrichRuns, useEnrichRuns, type Step } from "./enrich-runs";
 import { Button } from "@/components/ui/button";
 import { control } from "@/components/ui/control";
 import { cn } from "@/lib/utils";
-import { ICON_BUTTON, Tip } from "./verdict";
+import { ICON_BUTTON, LinkedInLogo, Tip } from "./verdict";
 
 export interface EnrichConfig {
   /** Why enrichment can't run (gate off, synthetic data), or null when it can. */
@@ -19,6 +19,10 @@ export interface EnrichConfig {
   emailLookup?: boolean;
   /** Price of one Hunter lookup that finds something. */
   emailCost?: number;
+  /** People Data Labs is wired up, so "Find LinkedIn" can run. */
+  linkedinLookup?: boolean;
+  /** Price of one People Data Labs match. */
+  linkedinCost?: number;
 }
 
 interface RuleHit {
@@ -42,6 +46,9 @@ export interface EnrichmentView {
   email_score: number | null;
   email_kind?: "person" | "inbox" | null;
   email_outcome?: "found" | "inbox" | "not_found" | "not_passed" | "off" | "no_domain" | "no_name";
+  linkedin_url?: string | null;
+  linkedin_outcome?: "found" | "not_found" | "not_passed" | "off";
+  linkedin_source?: "profile" | "hunter" | "pdl" | null;
   steps: string[];
   cost_usd: number;
   error: string | null;
@@ -52,6 +59,7 @@ export interface EnrichmentView {
 export function friendlyError(raw: string) {
   if (/firecrawl/i.test(raw)) return "Couldn't read their website.";
   if (/hunter/i.test(raw)) return "Email lookup failed.";
+  if (/people data labs|linkedin/i.test(raw)) return "LinkedIn lookup failed.";
   if (/budget|spending limit/i.test(raw)) return raw;
   if (/anthropic|claude|overloaded/i.test(raw)) return "The AI check failed. Try again in a minute.";
   if (/X API/i.test(raw)) return "X didn't return their posts.";
@@ -245,6 +253,58 @@ export function FindEmailButton({ id, config, label = "Find email" }: { id: stri
   );
 }
 
+/** Their LinkedIn profile as a small link chip. */
+export function LinkedInChip({ url, className }: { url: string; className?: string }) {
+  const handle = decodeURIComponent(url.replace(/\/+$/, "").split("/in/")[1] ?? "LinkedIn");
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      title="Open their LinkedIn profile"
+      className={cn("inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted", className)}
+    >
+      <LinkedInLogo className="size-3 shrink-0 text-[#0A66C2]" />
+      <span className="truncate">{handle}</span>
+    </a>
+  );
+}
+
+/** Whether "Find LinkedIn" makes sense: enriched, no URL yet, and not already looked up and missed. */
+export function canFindLinkedIn(e: EnrichmentView) {
+  return !e.linkedin_url && e.status !== "error" && e.linkedin_outcome !== "not_found";
+}
+
+/** "Find LinkedIn" for one enriched lead: People Data Labs on their X profile, name and company. */
+export function FindLinkedInButton({ id, config }: { id: string; config?: EnrichConfig }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!config?.linkedinLookup) return null;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            setMsg(null);
+            const r = await findLinkedInAction(id);
+            setMsg(r.ok ? (r.url ? null : "No match. Nothing was charged.") : friendlyError(r.error));
+            router.refresh();
+          })
+        }
+        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-60"
+        title={`People Data Labs: matches their X profile, name and company to a LinkedIn profile. About $${(config.linkedinCost ?? 0.28).toFixed(2)}, only charged on a match.`}
+      >
+        {pending ? <Loader2 className="size-3 animate-spin" /> : <LinkedInLogo className="size-3 text-[#0A66C2]" />}
+        {pending ? "Looking…" : "Find LinkedIn"}
+      </button>
+      {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
+    </span>
+  );
+}
+
 /** The email with Copy and Email buttons. */
 export function EmailChip({ s, className }: { s: Extract<EmailState, { email: string }>; className?: string }) {
   const [copied, setCopied] = useState(false);
@@ -347,6 +407,7 @@ export function EnrichmentResult({ id, e, config }: { id: string; e: EnrichmentV
           {canFindEmail(s, e.domain) && <FindEmailButton id={id} config={config} label={s.kind === "not_found" ? "Try company inbox" : "Find email"} />}
         </span>
       )}
+      {e.linkedin_url ? <LinkedInChip url={e.linkedin_url} /> : fit && canFindLinkedIn(e) && <FindLinkedInButton id={id} config={config} />}
       <EnrichmentDetails e={e} />
     </div>
   );
@@ -359,6 +420,7 @@ const STEPS: { key: Exclude<Step, "queued" | "done">; label: string }[] = [
   { key: "rules", label: "Checking your rules" },
   { key: "posts", label: "Reading recent posts" },
   { key: "email", label: "Finding email" },
+  { key: "linkedin", label: "Finding LinkedIn" },
 ];
 
 /** Live progress (or a failed run) on a lead card. Renders nothing when idle. */

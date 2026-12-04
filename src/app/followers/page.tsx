@@ -2,7 +2,7 @@ import { LeadList } from "@/components/lead-list";
 import { FollowerPanel } from "@/components/follower-panel";
 import { activeBusiness, audience } from "@/lib/data";
 import { budget } from "@/lib/costs";
-import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd } from "@/lib/enrichment";
+import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 import { estimateFollowerCheck, followerStatus, FOLLOWERS } from "@/lib/followers";
 import { estimateScoringCost } from "@/lib/scoring";
 
@@ -50,7 +50,7 @@ export default async function FollowersPage() {
         <LeadList
           items={rows}
           initialSort="followed"
-          enrich={st.mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), remaining: b.remaining } : undefined}
+          enrich={st.mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), linkedinLookup: linkedinLookupOn(), linkedinCost: pdlUsd(), remaining: b.remaining } : undefined}
         />
       )}
     </div>

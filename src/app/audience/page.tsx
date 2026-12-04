@@ -3,7 +3,7 @@ import { decodeEntities } from "@/lib/web";
 import Link from "next/link";
 import { activeBusiness, audience, dataMode, freshConfig, listCompetitorPosts, listPosts, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
-import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd } from "@/lib/enrichment";
+import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 
 export default async function AudiencePage() {
   const biz = await activeBusiness();
@@ -39,7 +39,7 @@ export default async function AudiencePage() {
         postLabels={postLabels}
         fresh={await freshConfig()}
         removedCount={removed.removed}
-        enrich={mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), remaining: (await budget()).remaining } : undefined}
+        enrich={mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), linkedinLookup: linkedinLookupOn(), linkedinCost: pdlUsd(), remaining: (await budget()).remaining } : undefined}
       />
     </div>
   );

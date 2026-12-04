@@ -26,8 +26,11 @@ import type { Business } from "./data";
  *   5. Email lookup with Hunter (first + last name + company domain), only for leads that pass,
  *      and only with EMAIL_LOOKUP=on. When Hunter can't guess the person's address, its domain search
  *      looks for anyone it knows at the domain: the person (by name), else the company inbox.
+ *   6. LinkedIn profile, only for leads that pass: free first (a linkedin.com/in link in their bio or on
+ *      their site, or the one Hunter returned with the email), then People Data Labs' person match on their
+ *      X profile + name + company domain, only with LINKEDIN_LOOKUP=on (+ PDL_API_KEY). PDL bills a match only.
  *
- * Every run ends with an `email_outcome`, so the lead card can say plainly what happened to the email.
+ * Every run ends with an `email_outcome` and a `linkedin_outcome`, so the lead card can say plainly what happened.
  */
 
 // ---------- rules ----------
@@ -72,6 +75,8 @@ export const DEFAULT_KEYWORDS = "subscription, subscribers, billing, stripe, chu
 
 const firecrawlUsd = () => Number(process.env.FIRECRAWL_USD_PER_PAGE ?? "0.005");
 export const hunterUsd = () => Number(process.env.HUNTER_USD_PER_EMAIL ?? "0.05");
+/** One People Data Labs person match (Pro, monthly). Their free plan gives 100 a month; we still price at the paid rate. */
+export const pdlUsd = () => Number(process.env.PDL_USD_PER_MATCH ?? "0.28");
 const POSTS = 20;
 const enrichModel = () => process.env.ENRICH_MODEL || "claude-haiku-5-5";
 const CLAUDE_PRICES: Record<string, [number, number]> = {
@@ -89,11 +94,13 @@ export function estimateEnrichment() {
     { label: `Recent posts (X API, up to ${POSTS})`, cost: POSTS * X_PRICING.postRead },
     ...(emailLookupOn() ? [{ label: "Email lookup (Hunter, only if found)", cost: hunterUsd() }] : []),
     ...(emailLookupOn() ? [{ label: "Company inbox fallback (Hunter, only if found)", cost: hunterUsd() }] : []),
+    ...(linkedinLookupOn() ? [{ label: "LinkedIn profile (People Data Labs, only if found)", cost: pdlUsd() }] : []),
   ];
   return { lines, total: lines.reduce((s, l) => s + l.cost, 0) };
 }
 
 export const emailLookupOn = () => (process.env.EMAIL_LOOKUP ?? "").toLowerCase() === "on" && Boolean(process.env.HUNTER_API_KEY);
+export const linkedinLookupOn = () => (process.env.LINKEDIN_LOOKUP ?? "").toLowerCase() === "on" && Boolean(process.env.PDL_API_KEY);
 
 // ---------- providers (swappable in tests) ----------
 
@@ -103,7 +110,9 @@ export interface Providers {
   posts(userId: string, accountId: string): Promise<string[]>;
   /** Free fallback when Firecrawl can't read a site: a plain GET of the page, HTML stripped to text. */
   fetchPage?(url: string): Promise<{ markdown: string; finalUrl: string; title: string | null }>;
-  email(args: { domain: string; first: string; last: string }): Promise<{ email: string | null; score: number | null; status: string | null; charged: boolean }>;
+  email(args: { domain: string; first: string; last: string }): Promise<{ email: string | null; score: number | null; status: string | null; charged: boolean; linkedin?: string | null }>;
+  /** People Data Labs person match: their LinkedIn URL from their X profile, name and company. Billed only on a match. */
+  linkedin?(args: { username: string; name: string | null; domain: string | null; company: string | null }): Promise<{ url: string | null; likelihood: number | null; charged: boolean }>;
   /** Everyone Hunter knows at a domain (up to 10). Billed only when it returns someone. */
   domainEmails?(domain: string): Promise<{ emails: DomainEmail[]; charged: boolean }>;
 }
@@ -115,6 +124,7 @@ export interface DomainEmail {
   first_name: string | null;
   last_name: string | null;
   position: string | null;
+  linkedin?: string | null;
 }
 
 interface LeadProfile {
@@ -226,7 +236,26 @@ Also give the company name, a one-sentence summary of what the company sells and
     const charged = Boolean(email) || Number(res.headers.get("x-credits-used") ?? 0) > 0;
     await recordCall({ platform: "hunter", mode: "live", endpoint: "GET /v2/email-finder", status: res.status, usage: {}, costUsd: charged ? hunterUsd() : 0, note: domain });
     if (!res.ok && res.status !== 404) throw new Error(`Hunter ${res.status}`);
-    return { email, score: body.data?.score ?? null, status: body.data?.verification?.status ?? null, charged };
+    return { email, score: body.data?.score ?? null, status: body.data?.verification?.status ?? null, charged, linkedin: (body.data as { linkedin_url?: string | null } | undefined)?.linkedin_url ?? null };
+  },
+
+  async linkedin({ username, name, domain, company }) {
+    const u = new URL("https://api.peopledatalabs.com/v5/person/enrich");
+    // Their X profile is the anchor; name and company make the match surer.
+    u.searchParams.set("profile", `twitter.com/${username}`);
+    if (name) u.searchParams.set("name", name);
+    if (domain) u.searchParams.set("company", domain);
+    else if (company) u.searchParams.set("company", company);
+    u.searchParams.set("min_likelihood", "6");
+    u.searchParams.set("required", "linkedin_url");
+    u.searchParams.set("titlecase", "false");
+    const res = await fetch(u, { headers: { "X-Api-Key": process.env.PDL_API_KEY ?? "" }, cache: "no-store", signal: AbortSignal.timeout(20000) });
+    const body = (await res.json().catch(() => ({}))) as { likelihood?: number; data?: { linkedin_url?: string | null }; error?: { message?: string } };
+    // PDL bills a match (200) only; 404 means no one matched.
+    const charged = res.status === 200;
+    await recordCall({ platform: "pdl", mode: "live", endpoint: "GET /v5/person/enrich", status: res.status, usage: {}, costUsd: charged ? pdlUsd() : 0, note: `@${username}` });
+    if (!res.ok && res.status !== 404) throw new Error(`People Data Labs ${res.status}: ${body.error?.message ?? "lookup failed"}`);
+    return { url: normalizeLinkedIn(body.data?.linkedin_url ?? null), likelihood: body.likelihood ?? null, charged };
   },
 
   async domainEmails(domain) {
@@ -235,7 +264,7 @@ Also give the company name, a one-sentence summary of what the company sells and
     u.searchParams.set("limit", "10");
     const res = await fetch(u, { headers: { "X-API-KEY": process.env.HUNTER_API_KEY ?? "" }, cache: "no-store" });
     const body = (await res.json().catch(() => ({}))) as {
-      data?: { emails?: { value: string; type?: string; confidence?: number | null; first_name?: string | null; last_name?: string | null; position?: string | null }[] };
+      data?: { emails?: { value: string; type?: string; confidence?: number | null; first_name?: string | null; last_name?: string | null; position?: string | null; linkedin?: string | null }[] };
     };
     const emails = (body.data?.emails ?? []).map((x) => ({
       email: x.value,
@@ -244,6 +273,7 @@ Also give the company name, a one-sentence summary of what the company sells and
       first_name: x.first_name ?? null,
       last_name: x.last_name ?? null,
       position: x.position ?? null,
+      linkedin: x.linkedin ?? null,
     }));
     // A domain search costs one credit per 10 emails returned, nothing when empty.
     const charged = emails.length > 0;
@@ -297,6 +327,12 @@ export interface Enrichment {
   steps: string[];
   cost_usd: number;
   error: string | null;
+  /** Their LinkedIn profile URL (https://www.linkedin.com/in/...), when one was found. */
+  linkedin_url?: string | null;
+  /** What happened to the LinkedIn lookup. Missing on runs before it existed. */
+  linkedin_outcome?: LinkedInOutcome;
+  /** Where the LinkedIn URL came from. */
+  linkedin_source?: "profile" | "hunter" | "pdl" | null;
   /** Why the site couldn't be read, when the crawl and its fallbacks all failed. */
   site_error?: string | null;
   updated_at?: string;
@@ -310,6 +346,35 @@ export type EmailOutcome =
   | "off" // EMAIL_LOOKUP is off
   | "no_domain" // no company domain (no site, or a link-in-bio / social site)
   | "no_name"; // no clear first and last name, and the domain search had nothing either
+
+export type LinkedInOutcome =
+  | "found"
+  | "not_found" // looked (free sources and PDL) and found nothing
+  | "not_passed" // the lead didn't pass, so no lookup ran
+  | "off"; // LINKEDIN_LOOKUP is off and the free sources had nothing
+
+/** A LinkedIn person URL in a canonical form, or null if it isn't one. */
+export function normalizeLinkedIn(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const m = /(?:^|[\s/.(])(?:[a-z]{2,3}\.)?linkedin\.com\/in\/([A-Za-z0-9\-_%.]+)/i.exec(` ${raw.trim()}`);
+  if (m) return `https://www.linkedin.com/in/${m[1].replace(/[.,)]+$/, "")}`;
+  // Hunter sometimes gives just the handle.
+  if (/^[A-Za-z0-9\-_%]{3,100}$/.test(raw.trim())) return `https://www.linkedin.com/in/${raw.trim()}`;
+  return null;
+}
+
+/** The one person-profile link on a page; null when there are none or several (a team page could be anyone's). */
+export function soleLinkedIn(text: string | null | undefined): string | null {
+  const all = new Set([...(text ?? "").matchAll(/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[A-Za-z0-9\-_%]+/gi)].map((m) => normalizeLinkedIn(m[0])?.toLowerCase()));
+  return all.size === 1 ? normalizeLinkedIn([...all][0]) : null;
+}
+
+/** A linkedin.com/in link anywhere in some text (a bio, a website page). Never a bare handle. */
+export function linkedInIn(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const m = /(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[A-Za-z0-9\-_%]+/i.exec(text);
+  return m ? normalizeLinkedIn(m[0]) : null;
+}
 
 export function enrichmentReady(): string | null {
   if (!gates.enrichment()) return "Enrichment is off. Set ENRICHMENT=on, FIRECRAWL_API_KEY and ANTHROPIC_API_KEY.";
@@ -358,9 +423,11 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     error: null,
     site_error: null,
   };
+  let siteLinkedIn: string | null = null;
   try {
     if (!e.website) {
       e.email_outcome = "no_domain";
+      e.linkedin_outcome = "not_passed";
       e.steps.push("No website on the profile: stopped.");
       return await save(e);
     }
@@ -370,6 +437,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     const site = await readSite(e.website);
     if (site.charged) e.cost_usd += firecrawlUsd();
     e.domain = domainOf(site.page?.finalUrl ?? e.website) ?? domainOf(e.website);
+    siteLinkedIn = soleLinkedIn(site.page?.markdown);
     if (site.page) {
       e.steps.push(`Read ${e.domain}${site.page.title ? ` ("${site.page.title}")` : ""}${site.via !== "Firecrawl" ? ` via ${site.via}` : ""}.`);
     } else {
@@ -395,6 +463,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     if (discard) {
       e.status = "discarded";
       e.email_outcome = "not_passed";
+      e.linkedin_outcome = "not_passed";
       e.steps.push(`Discarded: ${discard.when}.`);
       return await save(e);
     }
@@ -423,6 +492,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     if (e.total_score < threshold) {
       e.status = "below_threshold";
       e.email_outcome = "not_passed";
+      e.linkedin_outcome = "not_passed";
       e.steps.push(`Stopped below the threshold (${fmt(e.total_score)} < ${fmt(threshold)}).`);
       return await save(e);
     }
@@ -436,6 +506,9 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
       await setStep(accountId, business.id, "email");
       await lookupEmail(e);
     }
+
+    // 6. LinkedIn
+    await lookupLinkedIn(e, { username: acc.username, name: acc.name, freeText: [acc.bio, acc.website, siteLinkedIn] }, opts);
     return await save(e);
   } catch (err) {
     e.status = "error";
@@ -462,6 +535,7 @@ async function lookupEmail(e: Enrichment) {
   if (first && last) {
     const r = await providers.email({ domain: e.domain, first, last });
     if (r.charged) e.cost_usd += hunterUsd();
+    takeHunterLinkedIn(e, r.linkedin);
     if (r.email) {
       Object.assign(e, { email: r.email, email_score: r.score, email_status: r.status, email_kind: "person", email_outcome: "found" });
       e.steps.push(`Found ${r.email}${r.score != null ? ` (confidence ${r.score})` : ""}.`);
@@ -482,6 +556,7 @@ async function lookupEmail(e: Enrichment) {
   const inbox = d.emails
     .filter((x) => x.type === "generic")
     .sort((a, b) => rank(a.email) - rank(b.email) || (b.confidence ?? 0) - (a.confidence ?? 0))[0];
+  if (mine) takeHunterLinkedIn(e, mine.linkedin);
   const pick = mine ?? inbox;
   if (!pick) {
     e.email_outcome = first && last ? "not_found" : "no_name";
@@ -494,6 +569,82 @@ async function lookupEmail(e: Enrichment) {
   }
   Object.assign(e, { email: pick.email, email_score: pick.confidence, email_status: null, email_kind: mine ? "person" : "inbox", email_outcome: mine ? "found" : "inbox" });
   e.steps.push(mine ? `Found ${pick.email} in Hunter's list for ${e.domain}.` : `Only a company inbox at ${e.domain}: ${pick.email}.`);
+}
+
+function takeHunterLinkedIn(e: Enrichment, raw: string | null | undefined) {
+  const url = normalizeLinkedIn(raw);
+  if (url && !e.linkedin_url) Object.assign(e, { linkedin_url: url, linkedin_source: "hunter" });
+}
+
+/**
+ * Finds their LinkedIn profile: a link they posted themselves (bio, website), the one Hunter returned with
+ * the email, then People Data Labs (X profile + name + company), billed only on a match.
+ */
+async function lookupLinkedIn(
+  e: Enrichment,
+  who: { username: string; name: string | null; freeText: (string | null | undefined)[] },
+  opts: { testing?: boolean; force?: boolean } = {},
+) {
+  if (!e.linkedin_url) {
+    for (const t of who.freeText) {
+      const url = linkedInIn(t);
+      if (url) {
+        Object.assign(e, { linkedin_url: url, linkedin_source: "profile" });
+        break;
+      }
+    }
+  }
+  if (e.linkedin_url) {
+    e.linkedin_outcome = "found";
+    e.steps.push(`LinkedIn: ${e.linkedin_url}${e.linkedin_source === "hunter" ? " (from Hunter)" : e.linkedin_source === "profile" ? " (linked from their profile)" : ""}.`);
+    return;
+  }
+  const on = opts.testing ? Boolean(providers.linkedin) : linkedinLookupOn() && Boolean(providers.linkedin);
+  if (!on) {
+    e.linkedin_outcome = "off";
+    if (!opts.testing) e.steps.push("LinkedIn lookup is off (LINKEDIN_LOOKUP).");
+    return;
+  }
+  await setStep(e.account_id, e.business_id, "linkedin");
+  const name = [e.first_name, e.last_name].filter(Boolean).join(" ") || cleanName(who.name);
+  const r = await providers.linkedin!({ username: who.username, name, domain: e.domain && !NOT_COMPANY.test(e.domain) ? e.domain : null, company: e.company_name });
+  if (r.charged) e.cost_usd += pdlUsd();
+  if (r.url) {
+    Object.assign(e, { linkedin_url: r.url, linkedin_source: "pdl", linkedin_outcome: "found" });
+    e.steps.push(`LinkedIn: ${r.url} (People Data Labs${r.likelihood != null ? `, match ${r.likelihood}/10` : ""}).`);
+  } else {
+    e.linkedin_outcome = "not_found";
+    e.steps.push("People Data Labs had no LinkedIn match (not charged).");
+  }
+}
+
+/** Their X display name as a person's name, when it looks like one (two or more words, no emoji or company tags). */
+function cleanName(raw: string | null): string | null {
+  const parts = (raw ?? "").split(/[|@(•·,]/)[0].replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  return parts.length >= 2 ? parts.join(" ") : null;
+}
+
+/**
+ * "Find LinkedIn" on one enriched lead, outside the waterfall: for leads below the pass score, or whose
+ * lookup missed or ran before LinkedIn lookups existed.
+ */
+export async function findLinkedInFor(accountId: string, business: Business, opts: { testing?: boolean } = {}): Promise<Enrichment> {
+  if (!opts.testing && !linkedinLookupOn()) throw new Error("LinkedIn lookup is off. Set LINKEDIN_LOOKUP=on and PDL_API_KEY.");
+  const row = await one<{ data: string }>("SELECT data FROM enrichments WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
+  if (!row) throw new Error("Enrich this lead first.");
+  const e = JSON.parse(row.data) as Enrichment;
+  if (e.linkedin_url) return e;
+  const acc = await one<{ username: string; name: string | null; bio: string | null; website: string | null; protected: number }>(
+    "SELECT username, name, bio, website, protected FROM accounts WHERE id = $1",
+    [accountId],
+  );
+  if (!acc) throw new Error("Unknown lead.");
+  if (acc.protected) throw new Error("Protected account: not looked up.");
+  await assertWithinBudget(pdlUsd());
+  e.steps.push("You asked for their LinkedIn:");
+  await lookupLinkedIn(e, { username: acc.username, name: acc.name, freeText: [acc.bio, acc.website] }, opts);
+  await save(e);
+  return e;
 }
 
 function rank(email: string) {
@@ -578,7 +729,7 @@ export async function readCompanySite(url: string) {
 }
 
 /** Where each lead's run is right now, for the live progress on the lead card. */
-export type EnrichStep = "queued" | "crawl" | "rules" | "posts" | "email" | "done" | `error:${string}`;
+export type EnrichStep = "queued" | "crawl" | "rules" | "posts" | "email" | "linkedin" | "done" | `error:${string}`;
 async function setStep(accountId: string, businessId: number, step: EnrichStep) {
   await q(
     `INSERT INTO enrich_progress (account_id, business_id, step, updated_at) VALUES ($1,$2,$3,${SQL_NOW})

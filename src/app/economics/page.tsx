@@ -80,7 +80,7 @@ export default async function EconomicsPage() {
     costLedger(mode, 40),
     admin ? reconciliation() : Promise.resolve(null),
   ]);
-  const PLATFORM: Record<string, string> = { x: "X API", anthropic: "Claude (AI scoring)", firecrawl: "Firecrawl", hunter: "Hunter" };
+  const PLATFORM: Record<string, string> = { x: "X API", anthropic: "Claude (AI scoring)", firecrawl: "Firecrawl", hunter: "Hunter", pdl: "People Data Labs" };
   const dup = byPlatform.reduce((n, p) => n + p.dup, 0);
   return (
     <div>
@@ -138,7 +138,7 @@ export default async function EconomicsPage() {
             <CardDescription>
               X prices verified {X_PRICING.verifiedOn}: post ${X_PRICING.postRead}, user ${X_PRICING.userRead}, owned post ${X_PRICING.ownedRead}, image or video $
               {X_PRICING.mediaRead} (expansions bill since {X_PRICING.expansionsBilledSince}). X charges each resource once per UTC day, so repeats are not charged
-              {dup ? ` (${dup} skipped so far)` : ""}. Likers and reposters are charged at the user rate until X&apos;s balance shows otherwise. Claude, Firecrawl and Hunter are priced from each response.
+              {dup ? ` (${dup} skipped so far)` : ""}. Likers and reposters are charged at the user rate until X&apos;s balance shows otherwise. Claude, Firecrawl, Hunter and People Data Labs are priced from each response.
             </CardDescription>
           </CardHeader>
           <CardContent>

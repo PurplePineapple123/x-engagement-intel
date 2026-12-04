@@ -10,7 +10,7 @@ import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
 import { activeBusiness, audience, competitorLikesReadable, freshConfig, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
-import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd } from "@/lib/enrichment";
+import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 import { parseMedia } from "@/components/post-media";
 import { XPostCard } from "@/components/x-post-card";
 import { tweetText } from "@/lib/web";
@@ -180,7 +180,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
             items={rows}
             fresh={await freshConfig()}
             removedCount={(await removedSummary(post.source)).removed}
-            enrich={post.source === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), remaining } : undefined}
+            enrich={post.source === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), linkedinLookup: linkedinLookupOn(), linkedinCost: pdlUsd(), remaining } : undefined}
           />
         </div>
       ) : (
