@@ -55,6 +55,8 @@ export interface Business {
   enrich_threshold: number | null;
   enrich_keywords: string | null;
   enrich_keyword_points: number | null;
+  /** Not stored: tracked competitors' company names, filled in when scoring. */
+  competitors?: string[];
 }
 
 type BusinessRow = Omit<Business, "industries" | "buyer_roles" | "secondary_relationships"> & {

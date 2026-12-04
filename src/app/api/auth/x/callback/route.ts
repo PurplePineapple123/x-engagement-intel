@@ -37,7 +37,7 @@ export async function GET(req: Request) {
     if (!access.ok) return back(`error=${access.reason ?? "not_invited"}&handle=${encodeURIComponent(who.username)}`);
     await saveUser(token, who, access.admin);
     // Their profile link prefills the company website on the first-run screen.
-    await q("UPDATE users SET x_website = $1 WHERE id = $2", [websiteFor({ website: me.website, bio: me.bio }), who.id]);
+    await q("UPDATE users SET x_website = $1, x_bio = $2 WHERE id = $3", [websiteFor({ website: me.website, bio: me.bio }), me.bio, who.id]);
     await startSession(who.id);
     const next = safeNext((await cookies()).get(NEXT_COOKIE)?.value);
     const done = NextResponse.redirect(new URL(next ?? "/", req.url));

@@ -583,6 +583,58 @@ test("competitors: track an account, scan its post into labelled leads, keep own
   assert.equal(await count(`SELECT COUNT(*)::int AS n FROM posts WHERE id LIKE 'cx:42:%'`), 0);
 });
 
+test("competitor suggestions: AI list is checked on X, tracked for free, and tracked rivals' staff are excluded when scoring", async () => {
+  const ca = await import("../src/lib/competitor-ai");
+  const scoring = await import("../src/lib/scoring");
+  assert.deepEqual(ca.parseFound('Some notes.\n```json\n{"competitors":[{"company":"A","accounts":[{"handle":"@a_hq"}]}]}\n```').competitors[0].accounts[0].handle, "@a_hq");
+  assert.throws(() => ca.parseFound("no json here"), /couldn't be read/);
+
+  const biz = await m.data.activeBusiness();
+  ca.setCompetitorAskerForTests(async () => ({
+    model: "t",
+    costUsd: 0,
+    found: {
+      competitors: [
+        { company: "Rival One", website: "rival.one", why: "same thing", accounts: [{ handle: "rivalone", role: "brand" }, { handle: "@me", role: "founder" }, { handle: "not a handle!", role: "founder" }] },
+        { company: "Rival Two", accounts: [{ handle: "https://x.com/rivaltwo", role: "brand" }, { handle: "rivalone" }] },
+      ],
+    },
+  }));
+  try {
+    const r = await ca.findCompetitors({ name: "Acme", website: "acme.com" });
+    assert.deepEqual(r.suggestions.map((s) => s.username).sort(), ["rivalone", "rivaltwo"], "own handle, bad and repeated handles dropped");
+    assert.ok(r.suggestions.every((s) => s.verified === 1 && !s.tracked));
+    const calls = await count("SELECT COUNT(*)::int AS n FROM api_calls");
+    const one = r.suggestions.find((s) => s.username === "rivalone")!;
+    assert.equal(await ca.trackSuggestions([{ id: one.id, company: "Rival One Inc" }]), 1);
+    assert.equal(await count("SELECT COUNT(*)::int AS n FROM api_calls"), calls, "tracking a suggestion makes no X call");
+    const tracked = await m.data.listCompetitors(biz.id, "synthetic");
+    assert.equal(tracked.length, 1);
+    assert.equal(tracked[0].company, "Rival One Inc");
+    assert.equal(tracked[0].posts, 0, "posts aren't loaded until asked");
+    assert.ok((await ca.listSuggestions(biz.id, "synthetic")).find((s) => s.username === "rivalone")!.tracked);
+
+    const added = await ca.addSuggestion("@third_rival", "Third");
+    assert.ok(added.some((s) => s.username === "third_rival" && s.company === "Third"));
+    await assert.rejects(ca.addSuggestion("@me", ""), /your own account/);
+
+    let described = "";
+    scoring.setScorerForTests(async ({ business, people }) => {
+      described = (business.competitors ?? []).join(",");
+      return { model: "t", costUsd: 0, results: people.map((p) => ({ ref: p.ref, verdict: "maybe" as const, score: 50, role: null, company: null, reason: "r" })) };
+    });
+    try {
+      await scoring.scorePost("x:2000000000000000001", biz, { rescore: true });
+      assert.match(described, /Rival One Inc/);
+    } finally {
+      scoring.setScorerForTests(null);
+    }
+    await m.data.removeCompetitor(tracked[0].id);
+  } finally {
+    ca.setCompetitorAskerForTests(null);
+  }
+});
+
 test("AI scoring refuses to run when the gate is off and no test scorer is set", async () => {
   const scoring = await import("../src/lib/scoring");
   delete process.env.AI_SCORING;

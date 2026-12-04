@@ -368,6 +368,31 @@ CREATE TABLE IF NOT EXISTS post_scans (
 -- People who already have posts or an ICP are past it, so they never see it.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarded_at TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS x_website TEXT;
+-- x_bio is their X bio, a hint for who their competitors are.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS x_bio TEXT;
+-- Competitors Claude found from the website and X profile (first run or "Suggest competitors"): offered on
+-- /welcome and the Competitors page until tracked or dismissed. The X profile is looked up when suggested,
+-- so tracking one later costs nothing.
+CREATE TABLE IF NOT EXISTS competitor_suggestions (
+  id SERIAL PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  business_id INTEGER NOT NULL,
+  company TEXT NOT NULL,
+  company_website TEXT,
+  why TEXT,
+  username TEXT NOT NULL,
+  role TEXT,
+  platform_user_id TEXT,
+  name TEXT,
+  bio TEXT,
+  avatar_url TEXT,
+  followers INTEGER,
+  verified INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL,
+  dismissed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT ${NOW},
+  UNIQUE (owner_id, business_id, username, source)
+);
 UPDATE users u SET onboarded_at = u.created_at WHERE u.onboarded_at IS NULL AND (
   EXISTS (SELECT 1 FROM posts p WHERE p.owner_id = u.id)
   OR EXISTS (SELECT 1 FROM businesses b WHERE b.owner_id = u.id AND b.icp IS NOT NULL AND b.icp <> ''));

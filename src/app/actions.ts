@@ -38,6 +38,7 @@ import type { Business } from "@/lib/data";
 import { findEmailFor } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
 import { setFollowerDaily } from "@/lib/followers";
+import { addSuggestion, dismissSuggestion, findCompetitors, trackSuggestions, type CompetitorSuggestion } from "@/lib/competitor-ai";
 import { draftFromWebsite, finishOnboarding, firstSync, saveDraft, type FirstPost } from "@/lib/onboarding";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
@@ -390,6 +391,40 @@ export async function removeCompetitorAction(competitorId: number): Promise<Acti
   return run(async () => {
     await removeCompetitor(competitorId);
     return "Stopped tracking. Its posts and their engagement were removed.";
+  });
+}
+
+/** "Suggest competitors" on the Competitors page: Claude + X lookups, cost shown on the button. */
+export async function findCompetitorsAction(): Promise<ActionResult> {
+  return run(async () => {
+    const r = await findCompetitors();
+    revalidatePath("/competitors");
+    const n = r.suggestions.filter((s) => !s.tracked).length;
+    return n ? `Found ${n} account${n === 1 ? "" : "s"} to consider.` : "No new competitors found.";
+  });
+}
+
+export async function trackSuggestionsAction(picks: { id: number; company?: string }[]): Promise<ActionResult> {
+  return run(async () => {
+    const clean = (Array.isArray(picks) ? picks : []).filter((p) => Number.isInteger(p?.id)).map((p) => ({ id: p.id, company: typeof p.company === "string" ? p.company : undefined }));
+    const n = await trackSuggestions(clean);
+    revalidatePath("/competitors");
+    return n ? `Tracking ${n} account${n === 1 ? "" : "s"}. Load their posts from Competitors when you're ready.` : "Nothing new to track.";
+  });
+}
+
+export async function addSuggestionAction(handle: string, company: string): Promise<{ ok: true; suggestions: CompetitorSuggestion[] } | { ok: false; error: string }> {
+  try {
+    return { ok: true, suggestions: await addSuggestion(String(handle ?? "").slice(0, 200), String(company ?? "").slice(0, 120)) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function dismissSuggestionAction(id: number): Promise<ActionResult> {
+  return run(async () => {
+    await dismissSuggestion(Number(id));
+    revalidatePath("/competitors");
   });
 }
 

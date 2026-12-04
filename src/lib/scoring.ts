@@ -101,6 +101,15 @@ export function estimateScoringCost(people: number, model = env.scoringModel()) 
 
 const BATCH = 25;
 
+/** Company names of tracked competitors: people who work at them are never a fit. */
+async function competitorCompanies(owner: string, mode: string): Promise<string[]> {
+  const rows = await q<{ n: string }>(
+    "SELECT DISTINCT COALESCE(NULLIF(TRIM(company), ''), name, username) AS n FROM competitors WHERE owner_id = $1 AND source = $2",
+    [owner, mode],
+  );
+  return rows.map((r) => r.n).filter(Boolean).slice(0, 30);
+}
+
 function describeBusiness(b: Business) {
   const lines = [
     `Company: ${b.name}${b.website ? ` (${b.website})` : ""}`,
@@ -110,6 +119,7 @@ function describeBusiness(b: Business) {
     b.buyer_roles.length && `Buyer roles: ${b.buyer_roles.join("; ")}`,
     b.secondary_relationships.length && `Also worth knowing (partners, investors, agencies): ${b.secondary_relationships.join("; ")}`,
     b.exclusions && `Exclusions: ${b.exclusions}`,
+    b.competitors?.length && `Competitors the founder tracks (people who work at these are "not", whatever their role): ${b.competitors.join("; ")}`,
   ];
   return lines.filter(Boolean).join("\n");
 }
@@ -341,6 +351,7 @@ async function scoreRows(
 ): Promise<{ scored: number; costUsd: number; results: (ScoreResult & { account_id: string })[] }> {
   const mode = rows[0]?.source ?? "synthetic";
   const follows = await followsFor(o.owner, rows.map((r) => r.account_id));
+  const business = { ...o.business, competitors: o.owner ? await competitorCompanies(o.owner, mode) : [] };
   const batches: Row[][] = [];
   for (let i = 0; i < rows.length; i += BATCH) batches.push(rows.slice(i, i + BATCH));
 
@@ -353,7 +364,7 @@ async function scoreRows(
       batches.slice(i, i + 4).map(async (batch) => {
         const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`, o.trails.get(r.account_id), follows.get(r.account_id)));
         const byRef = new Map(inputs.map((inp, j) => [inp.ref, batch[j]]));
-        const { results, costUsd, model } = await o.scorer({ business: o.business, people: inputs, examples: o.examples, context: o.context });
+        const { results, costUsd, model } = await o.scorer({ business, people: inputs, examples: o.examples, context: o.context });
         total += costUsd;
         await recordCall({
           platform: "anthropic",

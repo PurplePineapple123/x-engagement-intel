@@ -57,7 +57,7 @@ export const demoAsker: Asker = async ({ user }) => {
           { field: "industries", value: "B2B SaaS\nConsumer apps\nFintech\nDeveloper tools", why: "customer logos" },
           { field: "buyer_roles", value: "Founder\nHead of Product\nProduct manager\nUX researcher\nHead of Customer Success", why: "pricing page" },
           { field: "secondary_relationships", value: "Product coaches and communities\nVCs with platform teams", why: "partners page" },
-          { field: "exclusions", value: "Other call-recording and note-taking tools (competitors). Students and job seekers. Agencies selling research services.", why: "competitors" },
+          { field: "exclusions", value: "People working at competing call-recording or research tools. Students and job seekers. Agencies selling research services.", why: "competitors" },
           { field: "enrich_rules", value: "Has a product or research team page => 6\nMentions user interviews or discovery => 7\nCompetitor in call recording => discard", why: "fit signals" },
           { field: "enrich_keywords", value: "user interviews, discovery, customer calls, product research, feedback", why: "fit signals" },
         ],
