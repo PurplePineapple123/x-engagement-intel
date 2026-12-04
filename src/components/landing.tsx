@@ -1,4 +1,4 @@
-import { ArrowRight, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, ShieldCheck, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
+import { ArrowRight, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
 import Image from "next/image";
 import type { ReactNode } from "react";
 import { Mark, XLogo } from "@/components/brand";
@@ -62,12 +62,8 @@ export function Landing() {
         <p className="mx-auto mt-5 max-w-[580px] text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
           See everyone who engages with you and your competitors, which of them fit your ideal customer, and the best way to reach them.
         </p>
-        <div className="mt-8 flex flex-col items-center gap-3">
+        <div className="mt-8 flex justify-center">
           <SignInButton />
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck className="size-3.5" />
-            Read-only. We never post, like or DM for you.
-          </span>
         </div>
       </section>
 
