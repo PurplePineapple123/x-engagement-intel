@@ -1,7 +1,7 @@
 import "server-only";
 import { recordCall } from "@/lib/costs";
 import { ENGAGER_USER_UNIT, X_PRICING } from "./pricing";
-import type { EngagedProfile, EngagementFetchResult, EngagementProgress, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile } from "../types";
+import type { EngagedProfile, EngagementFetchResult, EngagementProgress, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile, PostCounts } from "../types";
 
 /**
  * Synthetic X data for building and testing without credentials or approval.
@@ -393,6 +393,11 @@ export class SyntheticXSource implements EngagementSource {
     await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/followers", status: 200, usage: { ownedReads: page.length } });
     const next = start + maxResults;
     return { profiles: page, nextToken: next < list.length ? String(next) : undefined };
+  }
+
+  async metrics(id: string): Promise<PostCounts | null> {
+    const p = SYNTHETIC_POSTS.find((s) => s.platformPostId === id);
+    return p ? { likes: p.likes, reposts: p.reposts, quotes: p.quotes, replies: p.replies } : null;
   }
 
   async engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress): Promise<EngagementFetchResult> {

@@ -5,7 +5,7 @@ import { MEDIA_PARAMS, POST_FIELDS, USER_FIELDS } from "./fields";
 import { len, xGet, XApiError, type XResponse } from "./client";
 import { mapPost, mapUser, type XMedia, type XPost, type XUser } from "./map";
 import { getConnection } from "./oauth";
-import type { EngagedProfile, EngagementFetchResult, EngagementProgress, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile } from "../types";
+import type { EngagedProfile, EngagementFetchResult, EngagementProgress, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile, PostCounts } from "../types";
 
 export class GateError extends Error {}
 
@@ -165,7 +165,26 @@ export class LiveXSource implements EngagementSource {
     return { profiles: (r.data ?? []).map(mapUser), nextToken: r.meta?.next_token };
   }
 
-  async engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress): Promise<EngagementFetchResult> {
+  async metrics(id: string, dbPostId?: string): Promise<PostCounts | null> {
+    requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
+    await this.conn();
+    const r = await xGet<XPost>(`/tweets/${id}`, { "post.fields": "public_metrics" }, {
+      maxCostUsd: X_PRICING.postRead,
+      bill: "post",
+      postId: dbPostId,
+      note: "counts check before rescan",
+    });
+    const m = r.data?.public_metrics;
+    if (!m) return null;
+    return { likes: m.like_count ?? 0, reposts: m.retweet_count ?? 0, quotes: m.quote_count ?? 0, replies: m.reply_count ?? 0 };
+  }
+
+  async engagement(
+    post: PlatformPost,
+    dbPostId?: string,
+    onProgress?: EngagementProgress,
+    skip: ReadonlySet<EngagementType> = new Set(),
+  ): Promise<EngagementFetchResult> {
     requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
     const id = post.platformPostId;
     const pid = dbPostId ?? `x:${id}`;
@@ -178,18 +197,21 @@ export class LiveXSource implements EngagementSource {
 
     // Likers: hard-capped at 100 per post by X. One request, no attempt to go beyond it.
     await onProgress?.("like", []);
-    const likers = await xGet<XUser[]>(`/tweets/${id}/liking_users`, { max_results: "100", "user.fields": USER_FIELDS }, {
-      maxCostUsd: X_PRICING.likingUsersCap * ENGAGER_USER_UNIT,
-      bill: "user",
-      postId: pid,
-    });
+    const likers: XResponse<XUser[]> =
+      skip.has("like") || post.likes === 0
+        ? { data: [] }
+        : await xGet<XUser[]>(`/tweets/${id}/liking_users`, { max_results: "100", "user.fields": USER_FIELDS }, {
+            maxCostUsd: X_PRICING.likingUsersCap * ENGAGER_USER_UNIT,
+            bill: "user",
+            postId: pid,
+          });
     await add("like", (likers.data ?? []).map((u) => ({ type: "like" as const, profile: mapUser(u), occurredAt: null })));
 
     // Reposters: paginated, 100 per page.
     let token: string | undefined;
     let reposters = 0;
     await onProgress?.("repost", []);
-    for (let page = 0; page < PAGE_LIMIT && post.reposts > 0; page++) {
+    for (let page = 0; page < PAGE_LIMIT && post.reposts > 0 && !skip.has("repost"); page++) {
       const r = await xGet<XUser[]>(
         `/tweets/${id}/retweeted_by`,
         { max_results: "100", pagination_token: token, "user.fields": USER_FIELDS },
@@ -205,7 +227,7 @@ export class LiveXSource implements EngagementSource {
     token = undefined;
     let quoters = 0;
     await onProgress?.("quote", []);
-    for (let page = 0; page < PAGE_LIMIT && post.quotes > 0; page++) {
+    for (let page = 0; page < PAGE_LIMIT && post.quotes > 0 && !skip.has("quote"); page++) {
       const r: XResponse<XPost[]> = await xGet<XPost[]>(
         `/tweets/${id}/quote_tweets`,
         { max_results: "100", pagination_token: token, expansions: "author_id", "user.fields": USER_FIELDS, "post.fields": POST_FIELDS },
@@ -234,13 +256,14 @@ export class LiveXSource implements EngagementSource {
     let threadPosts = 0;
     const repliers = new Set<string>();
     await onProgress?.("reply", []);
-    if (post.replies > 0 && ageDays <= X_PRICING.recentSearchDays) {
+    if (post.replies > 0 && ageDays <= X_PRICING.recentSearchDays && !skip.has("reply")) {
       token = undefined;
       for (let page = 0; page < PAGE_LIMIT; page++) {
         const r: XResponse<XPost[]> = await xGet<XPost[]>(
           "/tweets/search/recent",
           {
-            query: `conversation_id:${id} is:reply`,
+            // -from: leaves out the post author's own replies in the thread: X would bill them and they're never leads.
+            query: post.authorId ? `conversation_id:${id} is:reply -from:${post.authorId}` : `conversation_id:${id} is:reply`,
             max_results: "100",
             next_token: token,
             expansions: "author_id",
