@@ -157,7 +157,15 @@ export async function setActiveBusiness(id: number) {
 
 // ---------- posts ----------
 
-async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId: string, category: string | null = null, competitorId: number | null = null) {
+async function upsertPost(
+  t: Queryable,
+  p: PlatformPost,
+  src: DataMode,
+  ownerId: string,
+  category: string | null = null,
+  competitorId: number | null = null,
+  id?: string,
+) {
   await t.query(
     `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at, media_checked, competitor_id)
      VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW}, 1, $16)
@@ -165,7 +173,7 @@ async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId:
        reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at, media=COALESCE(excluded.media, posts.media), media_checked=1,
        category=COALESCE(posts.category, excluded.category), owner_id=COALESCE(posts.owner_id, excluded.owner_id)`,
     [
-      competitorId ? competitorPostId(ownerId, p.platformPostId) : `x:${p.platformPostId}`,
+      id ?? (competitorId ? competitorPostId(ownerId, p.platformPostId) : `x:${p.platformPostId}`),
       p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId,
       p.media?.length ? JSON.stringify(p.media) : null, competitorId,
     ],
@@ -226,13 +234,21 @@ export async function addPostByUrl(input: string) {
   const id = parsePostId(input);
   if (!id) throw new Error("That doesn't look like an X post URL or ID.");
   const owner = await me();
-  if (await one("SELECT id FROM posts WHERE id = $1 AND owner_id = $2", [`x:${id}`, owner])) return `x:${id}`;
-  const comp = await one<{ id: string }>("SELECT id FROM posts WHERE platform_post_id = $1 AND owner_id = $2 AND competitor_id IS NOT NULL", [id, owner]);
-  if (comp) return comp.id;
+  // Already here: one of their own posts, one they checked before, or a competitor's post they scanned.
+  const have = await one<{ id: string }>(
+    "SELECT id FROM posts WHERE platform_post_id = $1 AND owner_id = $2 ORDER BY (id = $3) DESC, (competitor_id IS NULL) DESC LIMIT 1",
+    [id, owner, `x:${id}`],
+  );
+  if (have) return have.id;
   const p = await (await source()).post(id);
   if (!p) throw new Error("Post not found (or not available in synthetic mode).");
-  await upsertPost({ query: q }, p, await dataMode(), owner);
-  return `x:${id}`;
+  // x:<id> is reserved for the author's own copy. Anyone else checking the same post gets a copy of their own,
+  // so two people can scan one post, and the author still gets theirs when they sign up and sync.
+  const taken = await one<{ owner_id: string | null }>("SELECT owner_id FROM posts WHERE id = $1", [`x:${id}`]);
+  const own = p.authorId === owner && (!taken || taken.owner_id === owner);
+  const dbId = own ? `x:${id}` : checkedPostId(owner, id);
+  await upsertPost({ query: q }, p, await dataMode(), owner, null, null, dbId);
+  return dbId;
 }
 
 export async function setPostCategory(postId: string, category: string | null) {
@@ -921,6 +937,8 @@ export async function assertOwnPost(postId: string) {
 // ---------- competitors ----------
 
 export const competitorPostId = (ownerId: string, platformPostId: string) => `cx:${ownerId}:${platformPostId}`;
+/** Someone else's post that a user checked by URL: each user gets their own copy (x:<id> is the author's). */
+export const checkedPostId = (ownerId: string, platformPostId: string) => `xu:${ownerId}:${platformPostId}`;
 
 /** Posts read per "Load posts" (newest first) and per "Load older". */
 export const COMPETITOR_PAGE = 10;

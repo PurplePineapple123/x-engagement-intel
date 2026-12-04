@@ -1101,3 +1101,28 @@ test("background scan: claims once, streams progress per signal, ends with the p
   assert.ok((await m.db.one<{ engagement_fetched_at: string | null }>("SELECT engagement_fetched_at FROM posts WHERE id = $1", [postId]))!.engagement_fetched_at);
   assert.equal((await scans.claimScan(postId, owner)).ok, true, "a finished scan can run again");
 });
+
+test("checking someone else's post gives each user their own copy, and the author keeps x:<id>", async () => {
+  const scans = await import("../src/lib/scans");
+  m.session.setUserForTests("42");
+  await m.data.syncRecentPosts(20);
+  const pid = "2000000000000000002";
+  assert.equal((await m.db.one<{ owner_id: string }>("SELECT owner_id FROM posts WHERE id = $1", [`x:${pid}`]))!.owner_id, "42");
+  await m.oauth.saveUser(null, { id: "88", username: "checker", name: "Checker", avatarUrl: null }, false);
+  try {
+    m.session.setUserForTests("88");
+    const id = await m.data.addPostByUrl(`https://x.com/someone/status/${pid}`);
+    assert.equal(id, `xu:88:${pid}`, "not the author: a copy of their own");
+    assert.equal(await m.data.addPostByUrl(pid), id, "checking it again finds the same copy");
+    assert.equal((await m.db.one<{ owner_id: string }>("SELECT owner_id FROM posts WHERE id = $1", [`x:${pid}`]))!.owner_id, "42", "the author's post is untouched");
+    assert.deepEqual(await scans.claimScan(id, "88"), { ok: true }, "and they can scan their copy");
+    await scans.runScan(id);
+    assert.ok((await count(`SELECT COUNT(*)::int AS n FROM engagements WHERE post_id = 'xu:88:${pid}'`)) > 0, "engagement lands on their copy");
+    m.session.setUserForTests("42");
+    assert.equal(await m.data.addPostByUrl(pid), `x:${pid}`, "the author's own check finds their post");
+  } finally {
+    await m.db.q("DELETE FROM posts WHERE owner_id = '88'");
+    await m.db.q("DELETE FROM users WHERE id = '88'");
+    m.session.setUserForTests("42");
+  }
+});
