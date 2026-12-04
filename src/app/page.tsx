@@ -9,6 +9,7 @@ import { gates, env } from "@/lib/config";
 import { estimateScoringCost } from "@/lib/scoring";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
 import { currentUser } from "@/lib/session";
+import { Landing } from "@/components/landing";
 import { PostsFilter } from "@/components/posts-filter";
 import { parseMedia } from "@/components/post-media";
 import { OLDER_PAGE, SYNC_RANGES } from "@/lib/sync-ranges";
@@ -38,7 +39,9 @@ export default async function PostsPage(props: PageProps<"/">) {
   const sp = await props.searchParams;
   // New accounts start with the guided first run (website → ICP → posts → first scan).
   const viewer = await currentUser();
-  if (viewer && !viewer.onboarded_at) redirect("/welcome");
+  // Signed out: the public landing page.
+  if (!viewer) return <Landing />;
+  if (!viewer.onboarded_at) redirect("/welcome");
   const range = typeof sp.range === "string" && ["7", "30", "90", "all", "custom"].includes(sp.range) ? sp.range : "all";
   const from = range === "custom" && isDay(sp.from) ? sp.from : "";
   const to = range === "custom" && isDay(sp.to) ? sp.to : "";
