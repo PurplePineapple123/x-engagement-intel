@@ -1,10 +1,13 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 
 /**
  * Client-side tracker for enrichments in flight, shared by the Enrich buttons and the lead cards.
- * While anything runs it polls /api/enrich/progress so each card can show the step it's on.
+ * Runs happen on the server in the background (POST /api/enrich/run). While anything runs this polls
+ * /api/enrich/progress; each lead leaves the running set the moment the server says it's done (or failed),
+ * so a spinner can never outlive its result.
  */
 export type Step = "queued" | "crawl" | "rules" | "posts" | "email" | "done";
 
@@ -12,15 +15,34 @@ interface State {
   running: ReadonlySet<string>;
   steps: Readonly<Record<string, Step>>;
   errors: Readonly<Record<string, string>>;
+  /** Bumps each time a lead finishes, so the page can refresh and show the result. */
+  landed: number;
 }
 
-let state: State = { running: new Set(), steps: {}, errors: {} };
+let state: State = { running: new Set(), steps: {}, errors: {}, landed: 0 };
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** When each lead last moved, to give up on a run the server lost (e.g. the function was stopped). */
+const lastMove = new Map<string, number>();
+const STALL_MS = 4 * 60_000;
 
 function set(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const l of listeners) l();
+}
+
+function finish(ids: string[], error?: string | null) {
+  if (!ids.length) return;
+  const running = new Set(state.running);
+  const errors = { ...state.errors };
+  const steps = { ...state.steps };
+  for (const id of ids) {
+    running.delete(id);
+    lastMove.delete(id);
+    steps[id] = "done";
+    if (error) errors[id] = error;
+  }
+  set({ running, errors, steps, landed: state.landed + 1 });
 }
 
 async function poll() {
@@ -30,39 +52,64 @@ async function poll() {
   try {
     const res = await fetch(`/api/enrich/progress?ids=${encodeURIComponent(ids.join(","))}`, { cache: "no-store" });
     if (res.ok) {
-      const got = (await res.json()) as Record<string, Step>;
+      const got = (await res.json()) as Record<string, string>;
       const steps = { ...state.steps };
-      // A "done" left over from an earlier run is ignored until the server has moved this run along.
-      for (const id of ids) if (got[id] && !(got[id] === "done" && steps[id] === "queued")) steps[id] = got[id];
+      const done: string[] = [];
+      const failed: [string, string][] = [];
+      const now = Date.now();
+      for (const id of ids) {
+        const s = got[id];
+        if (s && s !== steps[id]) lastMove.set(id, now);
+        if (s === "done") done.push(id);
+        else if (s?.startsWith("error:")) failed.push([id, s.slice(6)]);
+        else if (s) steps[id] = s as Step;
+        if (now - (lastMove.get(id) ?? now) > STALL_MS) failed.push([id, "The run stopped before it finished. Nothing more was charged; try again."]);
+      }
       set({ steps });
+      finish(done);
+      for (const [id, err] of failed) finish([id], err);
     }
   } catch {
-    // Progress is cosmetic; the run itself reports success or failure.
+    // Progress is a best effort; the next poll tries again.
   }
-  if (state.running.size) timer = setTimeout(poll, 1000);
+  if (state.running.size) timer = setTimeout(poll, 1500);
 }
 
 export const enrichRuns = {
-  start(ids: string[]) {
+  /** Queues the leads on the server and tracks them. Resolves with an error message, or null once queued. */
+  async start(ids: string[]): Promise<string | null> {
     const running = new Set(state.running);
     const steps = { ...state.steps };
     const errors = { ...state.errors };
+    const now = Date.now();
     for (const id of ids) {
       running.add(id);
       steps[id] = "queued";
+      lastMove.set(id, now);
       delete errors[id];
     }
     set({ running, steps, errors });
-    if (!timer) timer = setTimeout(poll, 600);
-  },
-  finish(ids: string[], error?: string | null) {
-    const running = new Set(state.running);
-    const errors = { ...state.errors };
-    for (const id of ids) {
-      running.delete(id);
-      if (error) errors[id] = error;
+    try {
+      const res = await fetch("/api/enrich/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; ids?: string[] };
+      if (!res.ok || !body.ok) {
+        const msg = body.error ?? "Couldn't start enrichment.";
+        finish(ids, msg);
+        return msg;
+      }
+      // Leads the server skipped (not in your list) stop here instead of spinning.
+      const queued = new Set(body.ids ?? ids);
+      finish(ids.filter((id) => !queued.has(id)));
+    } catch {
+      finish(ids, "Couldn't reach the server. Try again.");
+      return "Couldn't reach the server.";
     }
-    set({ running, errors });
+    if (!timer) timer = setTimeout(poll, 1000);
+    return null;
   },
   dismiss(id: string) {
     const errors = { ...state.errors };
@@ -80,4 +127,14 @@ export function useEnrichRuns(): State {
     () => state,
     () => state,
   );
+}
+
+/** Refreshes the page's data whenever an enrichment lands, so its result replaces the progress row. Mount once per list. */
+export function useRefreshOnEnrich() {
+  const router = useRouter();
+  const { landed } = useEnrichRuns();
+  const first = useRef(landed);
+  useEffect(() => {
+    if (landed !== first.current) router.refresh();
+  }, [landed, router]);
 }

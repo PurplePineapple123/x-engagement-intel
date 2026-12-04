@@ -2,19 +2,23 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, CircleDashed, Copy, Loader2, Sparkles, TriangleAlert } from "lucide-react";
+import { findEmailAction } from "@/app/actions";
+import { Building2, Check, ChevronRight, CircleDashed, Copy, Loader2, Mail, MailX, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { enrichRuns, useEnrichRuns, type Step } from "./enrich-runs";
 import { Button } from "@/components/ui/button";
 import { control } from "@/components/ui/control";
 import { cn } from "@/lib/utils";
 import { ICON_BUTTON, Tip } from "./verdict";
-import { enrichAction } from "@/app/actions";
 
 export interface EnrichConfig {
   /** Why enrichment can't run (gate off, synthetic data), or null when it can. */
   blocked: string | null;
   estimate: { lines: { label: string; cost: number }[]; total: number };
   remaining: number;
+  /** Hunter is wired up, so "Find email" can run. */
+  emailLookup?: boolean;
+  /** Price of one Hunter lookup that finds something. */
+  emailCost?: number;
 }
 
 interface RuleHit {
@@ -36,6 +40,8 @@ export interface EnrichmentView {
   threshold: number;
   email: string | null;
   email_score: number | null;
+  email_kind?: "person" | "inbox" | null;
+  email_outcome?: "found" | "inbox" | "not_found" | "not_passed" | "off" | "no_domain" | "no_name";
   steps: string[];
   cost_usd: number;
   error: string | null;
@@ -52,7 +58,7 @@ export function friendlyError(raw: string) {
   return "Something went wrong.";
 }
 
-/** Enrich one or more leads: first click shows the worst-case cost, second click runs it. */
+/** Enrich one or more leads: first click shows the worst-case cost, second click runs it in the background. */
 export function EnrichButton({
   ids,
   config,
@@ -65,29 +71,21 @@ export function EnrichButton({
   /** "icon": a quiet icon-only button with a tooltip, for lead cards and the quick view. */
   size?: "sm" | "xs" | "icon";
 }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const [batch, setBatch] = useState<string[]>([]);
   const runs = useEnrichRuns();
   const n = Math.min(ids.length, 25);
   const total = config.estimate.total * n;
   const over = total > config.remaining;
-  const done = batch.filter((id) => runs.steps[id] === "done").length;
-  const busy = pending && batch.length > 0;
+  const left = batch.filter((id) => runs.running.has(id)).length;
+  const busy = left > 0;
   const run = () => {
     const todo = ids.slice(0, 25);
     setBatch(todo);
     setMsg(null);
-    enrichRuns.start(todo);
     setOpen(false); // carries on in the background; progress shows on each card
-    start(async () => {
-      const r = await enrichAction(todo);
-      enrichRuns.finish(todo, r.ok ? null : r.error);
-      if (!r.ok && todo.length > 1) setMsg(r.error);
-      router.refresh();
-    });
+    void enrichRuns.start(todo).then((err) => err && todo.length > 1 && setMsg(err));
   };
   const confirm = (
         <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
@@ -122,8 +120,7 @@ export function EnrichButton({
         </div>
   );
   if (size === "icon") {
-    const step = runs.steps[ids[0]];
-    const running = busy || (step != null && step !== "done");
+    const running = runs.running.has(ids[0]);
     return (
       <div className="relative inline-flex">
         <Tip label={running ? "Enriching…" : label} hint="E" hide={open}>
@@ -156,10 +153,10 @@ export function EnrichButton({
         )}
       >
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-        {busy ? (batch.length > 1 ? `Enriching ${done} of ${batch.length}` : "Enriching…") : label}
+        {busy ? (batch.length > 1 ? `Enriching ${batch.length - left} of ${batch.length}` : "Enriching…") : label}
         {busy && batch.length > 1 && (
           <span className="absolute inset-x-0 bottom-0 h-0.5 bg-muted">
-            <span className="block h-full bg-emerald-500 transition-all" style={{ width: `${Math.max(4, (done / batch.length) * 100)}%` }} />
+            <span className="block h-full bg-emerald-500 transition-all" style={{ width: `${Math.max(4, ((batch.length - left) / batch.length) * 100)}%` }} />
           </span>
         )}
       </button>
@@ -177,87 +174,180 @@ export function EnrichButton({
   );
 }
 
-const STATUS: Record<EnrichmentView["status"], { label: string; cls: string }> = {
-  passed: { label: "Passed", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  below_threshold: { label: "Below pass score", cls: "bg-muted text-muted-foreground border-border" },
-  discarded: { label: "Discarded", cls: "bg-rose-50 text-rose-700 border-rose-200" },
-  no_website: { label: "No website", cls: "bg-muted text-muted-foreground border-border" },
-  error: { label: "Error", cls: "bg-amber-50 text-amber-800 border-amber-200" },
-};
+export type EmailState =
+  | { kind: "found" | "inbox"; email: string; score: number | null }
+  | { kind: "not_found" | "no_name" | "no_domain" | "off" | "not_passed" | "error"; email: null };
 
-/** The enrichment result on a lead card. */
-export function EnrichmentResult({ e }: { e: EnrichmentView }) {
-  const [copied, setCopied] = useState(false);
-  const s = STATUS[e.status];
-  // A failed run is a quiet note, not a card: nothing was charged and the button beside it retries.
-  if (e.status === "error")
-    return <p className="mt-2 text-xs text-muted-foreground">Not enriched yet. {friendlyError(e.error ?? "")} Nothing was charged; use Retry enrich to try again.</p>;
+/** What happened to the email, also for runs saved before email_outcome existed. */
+export function emailState(e: EnrichmentView): EmailState {
+  if (e.email) return { kind: e.email_kind === "inbox" ? "inbox" : "found", email: e.email, score: e.email_score };
+  if (e.status === "error") return { kind: "error", email: null };
+  if (e.email_outcome && e.email_outcome !== "found" && e.email_outcome !== "inbox") return { kind: e.email_outcome, email: null };
+  if (e.status === "no_website") return { kind: "no_domain", email: null };
+  if (e.status !== "passed") return { kind: "not_passed", email: null };
+  const steps = e.steps.join(" ");
+  if (/lookup is off/i.test(steps)) return { kind: "off", email: null };
+  if (/No company domain/i.test(steps)) return { kind: "no_domain", email: null };
+  if (/No clear first and last name/i.test(steps)) return { kind: "no_name", email: null };
+  return { kind: "not_found", email: null };
+}
+
+/** One plain sentence for a missing email. */
+export function noEmailText(s: EmailState, domain: string | null) {
+  switch (s.kind) {
+    case "not_found":
+      return `No email found at ${domain ?? "their company"}`;
+    case "no_name":
+      return "Couldn't tell their full name to look it up";
+    case "no_domain":
+      return "No company website to search";
+    case "off":
+      return "Email lookup is off";
+    case "not_passed":
+      return "Not looked up: they didn't pass your rules";
+    default:
+      return "Not looked up";
+  }
+}
+
+/** Whether "Find email" makes sense for this result. */
+export function canFindEmail(s: EmailState, domain: string | null) {
+  return s.kind === "not_found" || s.kind === "no_name" || (s.kind === "not_passed" && Boolean(domain));
+}
+
+/** "Find email" for one lead whose lookup missed or was skipped. */
+export function FindEmailButton({ id, config, label = "Find email" }: { id: string; config?: EnrichConfig; label?: string }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!config?.emailLookup) return null;
   return (
-    <div className="mt-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className={cn("rounded border px-1.5 py-0.5 text-xs font-medium", s.cls)}>{s.label}</span>
-        {e.status !== "no_website" && (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            Score {round(e.total_score)} / {round(e.threshold)}
-          </span>
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            setMsg(null);
+            const r = await findEmailAction(id);
+            setMsg(r.ok ? (r.email ? null : "Still nothing. Nothing was charged.") : friendlyError(r.error));
+            router.refresh();
+          })
+        }
+        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-60"
+        title={`Hunter: their name at the company, then anyone it knows there (them or a shared inbox). About $${(config.emailCost ?? 0.05).toFixed(2)} per lookup, only charged when it finds one.`}
+      >
+        {pending ? <Loader2 className="size-3 animate-spin" /> : <Search className="size-3" />}
+        {pending ? "Looking…" : label}
+      </button>
+      {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
+    </span>
+  );
+}
+
+/** The email with Copy and Email buttons. */
+export function EmailChip({ s, className }: { s: Extract<EmailState, { email: string }>; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className={cn("inline-flex max-w-full items-center overflow-hidden rounded-full border border-border bg-card text-xs", className)}>
+      <button
+        type="button"
+        onClick={() => {
+          navigator.clipboard?.writeText(s.email);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+        className="inline-flex h-7 min-w-0 items-center gap-1.5 px-2.5 font-medium hover:bg-muted"
+        title={copied ? "Copied" : `Copy${s.score != null ? ` · Hunter confidence ${s.score}` : ""}`}
+      >
+        {copied ? <Check className="size-3 shrink-0 text-emerald-600" /> : <Copy className="size-3 shrink-0 text-muted-foreground" />}
+        <span className="truncate">{s.email}</span>
+        {s.kind === "inbox" && <span className="shrink-0 font-normal text-muted-foreground">company inbox</span>}
+      </button>
+      <a href={`mailto:${s.email}`} className="inline-flex h-7 shrink-0 items-center border-l border-border px-2 text-muted-foreground hover:bg-muted hover:text-foreground" title="Email them">
+        <Mail className="size-3.5" />
+      </a>
+    </span>
+  );
+}
+
+/** The scoring detail (rules matched, steps, cost), for anyone who wants to see why. Collapsed by default. */
+export function EnrichmentDetails({ e }: { e: EnrichmentView }) {
+  return (
+    <details className="group text-xs text-muted-foreground">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
+        Why
+      </summary>
+      <div className="mt-1.5 space-y-1.5 pl-4">
+        {e.company_summary && <p>{e.company_summary}</p>}
+        <p className="tabular-nums">
+          Score {round(e.total_score)}, passes at {round(e.threshold)} · cost ${e.cost_usd.toFixed(3)}
+        </p>
+        {e.site_error && <p className="text-amber-800">Their site couldn&apos;t be read, so this was scored from the bio.</p>}
+        {(e.rule_hits.length > 0 || e.keyword_hits.length > 0) && (
+          <ul className="space-y-0.5">
+            {e.rule_hits.map((h) => (
+              <li key={h.when} title={h.evidence ?? undefined}>
+                <span className={cn("tabular-nums", h.discard ? "text-rose-700" : h.points < 0 ? "" : "text-emerald-700")}>
+                  {h.discard ? "Discard" : `${h.points > 0 ? "+" : ""}${round(h.points)}`}
+                </span>{" "}
+                {h.when}
+              </li>
+            ))}
+            {e.keyword_hits.length > 0 && (
+              <li>
+                <span className="text-sky-700">+{round(e.post_points)}</span> posts mention {e.keyword_hits.join(", ")}
+              </li>
+            )}
+          </ul>
         )}
-        {e.company_name && (
-          <span className="font-medium">
-            {e.company_name}
-            {e.domain && <span className="ml-1 font-normal text-muted-foreground">· {e.domain}</span>}
-          </span>
-        )}
-        {e.email && (
-          <button
-            onClick={() => {
-              navigator.clipboard?.writeText(e.email!);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-            className="ml-auto inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-xs hover:bg-muted"
-            title={e.email_score != null ? `Hunter confidence ${e.email_score}` : undefined}
-          >
-            {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-            {e.email}
-          </button>
-        )}
-      </div>
-      {e.company_summary && <p className="mt-1 text-xs text-muted-foreground">{e.company_summary}</p>}
-      {e.site_error && (
-        <details className="mt-1 text-xs text-amber-800">
-          <summary className="cursor-pointer select-none">Their site couldn&apos;t be read, so this was scored from the bio (not charged).</summary>
-          <p className="mt-1 break-words text-muted-foreground">{e.site_error}</p>
-        </details>
-      )}
-      {(e.rule_hits.length > 0 || e.keyword_hits.length > 0) && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {e.rule_hits.map((h) => (
-            <span
-              key={h.when}
-              title={h.evidence ?? undefined}
-              className={cn(
-                "rounded-full border px-2 py-0.5 text-xs",
-                h.discard ? "border-rose-200 bg-rose-50 text-rose-700" : h.points < 0 ? "border-border bg-card text-muted-foreground" : "border-emerald-200 bg-emerald-50 text-emerald-800",
-              )}
-            >
-              {h.discard ? "Discard" : `${h.points > 0 ? "+" : ""}${round(h.points)}`} · {h.when}
-            </span>
-          ))}
-          {e.keyword_hits.length > 0 && (
-            <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs text-sky-800">
-              +{round(e.post_points)} · posts mention {e.keyword_hits.join(", ")}
-            </span>
-          )}
-        </div>
-      )}
-      <details className="mt-1.5 text-xs text-muted-foreground">
-        <summary className="cursor-pointer select-none">How we got here · ${e.cost_usd.toFixed(3)}</summary>
-        <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+        <ol className="list-decimal space-y-0.5 pl-4">
           {e.steps.map((st, i) => (
             <li key={i}>{st}</li>
           ))}
         </ol>
-      </details>
+      </div>
+    </details>
+  );
+}
+
+/**
+ * The enrichment result on a lead card, kept to what you act on: their company and the email.
+ * The scoring detail sits behind "Why".
+ */
+export function EnrichmentResult({ id, e, config }: { id: string; e: EnrichmentView; config?: EnrichConfig }) {
+  // A failed run is a quiet note, not a card: nothing was charged and the button beside it retries.
+  if (e.status === "error")
+    return <p className="mt-2 text-xs text-muted-foreground">Not enriched yet. {friendlyError(e.error ?? "")} Nothing was charged; use Retry enrich to try again.</p>;
+  const s = emailState(e);
+  const fit = e.status === "passed";
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
+      <span className={cn("inline-flex min-w-0 items-center gap-1.5", !fit && "text-muted-foreground")}>
+        <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
+        {e.company_name && <span className="font-medium">{e.company_name}</span>}
+        {e.domain && (
+          <span className="text-muted-foreground">
+            {e.company_name ? "· " : ""}
+            {e.domain}
+          </span>
+        )}
+        {!e.company_name && !e.domain && <span>No website</span>}
+        {!fit && e.status !== "no_website" && <span className="text-muted-foreground">· {e.status === "discarded" ? "ruled out by your rules" : "below your pass score"}</span>}
+      </span>
+      {s.email ? (
+        <EmailChip s={s} />
+      ) : (
+        <span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <MailX className="size-3.5" />
+            {noEmailText(s, e.domain)}
+          </span>
+          {canFindEmail(s, e.domain) && <FindEmailButton id={id} config={config} label={s.kind === "not_found" ? "Try company inbox" : "Find email"} />}
+        </span>
+      )}
+      <EnrichmentDetails e={e} />
     </div>
   );
 }

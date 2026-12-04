@@ -23,7 +23,10 @@ import type { Business } from "./data";
  *   4. Recent posts (X API, 20 posts): keyword hits add points. Skipped when the website alone
  *      already passes or can't reach the threshold even with the bonus.
  *   5. Email lookup with Hunter (first + last name + company domain), only for leads that pass,
- *      and only with EMAIL_LOOKUP=on.
+ *      and only with EMAIL_LOOKUP=on. When Hunter can't guess the person's address, its domain search
+ *      looks for anyone it knows at the domain: the person (by name), else the company inbox.
+ *
+ * Every run ends with an `email_outcome`, so the lead card can say plainly what happened to the email.
  */
 
 // ---------- rules ----------
@@ -67,7 +70,7 @@ export const DEFAULT_KEYWORDS = "subscription, subscribers, billing, stripe, chu
 // ---------- pricing ----------
 
 const firecrawlUsd = () => Number(process.env.FIRECRAWL_USD_PER_PAGE ?? "0.005");
-const hunterUsd = () => Number(process.env.HUNTER_USD_PER_EMAIL ?? "0.05");
+export const hunterUsd = () => Number(process.env.HUNTER_USD_PER_EMAIL ?? "0.05");
 const POSTS = 20;
 const enrichModel = () => process.env.ENRICH_MODEL || "claude-haiku-5-5";
 const CLAUDE_PRICES: Record<string, [number, number]> = {
@@ -84,6 +87,7 @@ export function estimateEnrichment() {
     { label: "Rule check (Claude)", cost: 6000 * (inp / 1e6) + 600 * (out / 1e6) },
     { label: `Recent posts (X API, up to ${POSTS})`, cost: POSTS * X_PRICING.postRead },
     ...(emailLookupOn() ? [{ label: "Email lookup (Hunter, only if found)", cost: hunterUsd() }] : []),
+    ...(emailLookupOn() ? [{ label: "Company inbox fallback (Hunter, only if found)", cost: hunterUsd() }] : []),
   ];
   return { lines, total: lines.reduce((s, l) => s + l.cost, 0) };
 }
@@ -99,6 +103,17 @@ export interface Providers {
   /** Free fallback when Firecrawl can't read a site: a plain GET of the page, HTML stripped to text. */
   fetchPage?(url: string): Promise<{ markdown: string; finalUrl: string; title: string | null }>;
   email(args: { domain: string; first: string; last: string }): Promise<{ email: string | null; score: number | null; status: string | null; charged: boolean }>;
+  /** Everyone Hunter knows at a domain (up to 10). Billed only when it returns someone. */
+  domainEmails?(domain: string): Promise<{ emails: DomainEmail[]; charged: boolean }>;
+}
+
+export interface DomainEmail {
+  email: string;
+  type: "personal" | "generic" | string;
+  confidence: number | null;
+  first_name: string | null;
+  last_name: string | null;
+  position: string | null;
 }
 
 interface LeadProfile {
@@ -212,6 +227,29 @@ Also give the company name, a one-sentence summary of what the company sells and
     if (!res.ok && res.status !== 404) throw new Error(`Hunter ${res.status}`);
     return { email, score: body.data?.score ?? null, status: body.data?.verification?.status ?? null, charged };
   },
+
+  async domainEmails(domain) {
+    const u = new URL("https://api.hunter.io/v2/domain-search");
+    u.searchParams.set("domain", domain);
+    u.searchParams.set("limit", "10");
+    const res = await fetch(u, { headers: { "X-API-KEY": process.env.HUNTER_API_KEY ?? "" }, cache: "no-store" });
+    const body = (await res.json().catch(() => ({}))) as {
+      data?: { emails?: { value: string; type?: string; confidence?: number | null; first_name?: string | null; last_name?: string | null; position?: string | null }[] };
+    };
+    const emails = (body.data?.emails ?? []).map((x) => ({
+      email: x.value,
+      type: x.type ?? "personal",
+      confidence: x.confidence ?? null,
+      first_name: x.first_name ?? null,
+      last_name: x.last_name ?? null,
+      position: x.position ?? null,
+    }));
+    // A domain search costs one credit per 10 emails returned, nothing when empty.
+    const charged = emails.length > 0;
+    await recordCall({ platform: "hunter", mode: "live", endpoint: "GET /v2/domain-search", status: res.status, usage: {}, costUsd: charged ? hunterUsd() : 0, note: domain });
+    if (!res.ok && res.status !== 404) throw new Error(`Hunter ${res.status}`);
+    return { emails, charged };
+  },
 };
 
 let providers: Providers = live;
@@ -251,6 +289,10 @@ export interface Enrichment {
   email: string | null;
   email_score: number | null;
   email_status: string | null;
+  /** What happened to the email, in one word the UI turns into a sentence. Missing on runs before it existed. */
+  email_outcome?: EmailOutcome;
+  /** "person" when the address is theirs, "inbox" for a company address like hello@. */
+  email_kind?: "person" | "inbox" | null;
   steps: string[];
   cost_usd: number;
   error: string | null;
@@ -258,6 +300,15 @@ export interface Enrichment {
   site_error?: string | null;
   updated_at?: string;
 }
+
+export type EmailOutcome =
+  | "found" // their own address
+  | "inbox" // only the company's shared inbox
+  | "not_found" // Hunter looked and had nothing
+  | "not_passed" // the lead didn't pass, so no lookup ran
+  | "off" // EMAIL_LOOKUP is off
+  | "no_domain" // no company domain (no site, or a link-in-bio / social site)
+  | "no_name"; // no clear first and last name, and the domain search had nothing either
 
 export function enrichmentReady(): string | null {
   if (!gates.enrichment()) return "Enrichment is off. Set ENRICHMENT=on, FIRECRAWL_API_KEY and ANTHROPIC_API_KEY.";
@@ -308,6 +359,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
   };
   try {
     if (!e.website) {
+      e.email_outcome = "no_domain";
       e.steps.push("No website on the profile: stopped.");
       return await save(e);
     }
@@ -341,6 +393,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     const discard = e.rule_hits.find((r) => r.discard);
     if (discard) {
       e.status = "discarded";
+      e.email_outcome = "not_passed";
       e.steps.push(`Discarded: ${discard.when}.`);
       return await save(e);
     }
@@ -368,6 +421,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
 
     if (e.total_score < threshold) {
       e.status = "below_threshold";
+      e.email_outcome = "not_passed";
       e.steps.push(`Stopped below the threshold (${fmt(e.total_score)} < ${fmt(threshold)}).`);
       return await save(e);
     }
@@ -375,19 +429,11 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
 
     // 5. email
     if (!emailLookupOn() && !opts.testing) {
+      e.email_outcome = "off";
       e.steps.push("Email lookup is off (EMAIL_LOOKUP).");
-    } else if (!e.domain || NOT_COMPANY.test(e.domain)) {
-      e.steps.push("No company domain for the email lookup.");
-    } else if (!e.first_name || !e.last_name) {
-      e.steps.push("No clear first and last name: skipped the email lookup.");
     } else {
       await setStep(accountId, business.id, "email");
-      const r = await providers.email({ domain: e.domain, first: e.first_name, last: e.last_name });
-      if (r.charged) e.cost_usd += hunterUsd();
-      e.email = r.email;
-      e.email_score = r.score;
-      e.email_status = r.status;
-      e.steps.push(r.email ? `Found ${r.email}${r.score != null ? ` (confidence ${r.score})` : ""}.` : "Hunter found no email (not charged).");
+      await lookupEmail(e);
     }
     return await save(e);
   } catch (err) {
@@ -396,6 +442,87 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     e.steps.push(`Error: ${e.error}`);
     return await save(e);
   }
+}
+
+const GENERIC_ORDER = ["founders", "founder", "hello", "hi", "team", "contact", "sales", "info", "support"];
+
+/**
+ * Finds an email for an enriched lead: Hunter's email finder (name + domain), then its domain search,
+ * which picks the person by name, else the company inbox. Sets email, email_kind, email_outcome and a step.
+ */
+async function lookupEmail(e: Enrichment) {
+  if (!e.domain || NOT_COMPANY.test(e.domain)) {
+    e.email_outcome = "no_domain";
+    e.steps.push(e.domain ? `${e.domain} isn't a company domain: no email lookup.` : "No company domain for the email lookup.");
+    return;
+  }
+  const first = e.first_name?.trim();
+  const last = e.last_name?.trim();
+  if (first && last) {
+    const r = await providers.email({ domain: e.domain, first, last });
+    if (r.charged) e.cost_usd += hunterUsd();
+    if (r.email) {
+      Object.assign(e, { email: r.email, email_score: r.score, email_status: r.status, email_kind: "person", email_outcome: "found" });
+      e.steps.push(`Found ${r.email}${r.score != null ? ` (confidence ${r.score})` : ""}.`);
+      return;
+    }
+    e.steps.push(`Hunter couldn't guess ${first} ${last}'s address at ${e.domain} (not charged).`);
+  } else {
+    e.steps.push("No clear first and last name: skipped the name lookup.");
+  }
+  if (!providers.domainEmails) {
+    e.email_outcome = first && last ? "not_found" : "no_name";
+    return;
+  }
+  const d = await providers.domainEmails(e.domain);
+  if (d.charged) e.cost_usd += hunterUsd();
+  const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().normalize("NFD").replace(/[^a-z]/g, "");
+  const mine = d.emails.find((x) => last && norm(x.last_name) === norm(last) && (!first || !x.first_name || norm(x.first_name)[0] === norm(first)[0]));
+  const inbox = d.emails
+    .filter((x) => x.type === "generic")
+    .sort((a, b) => rank(a.email) - rank(b.email) || (b.confidence ?? 0) - (a.confidence ?? 0))[0];
+  const pick = mine ?? inbox;
+  if (!pick) {
+    e.email_outcome = first && last ? "not_found" : "no_name";
+    e.steps.push(
+      d.emails.length
+        ? `Hunter knows ${d.emails.length} other ${d.emails.length === 1 ? "person" : "people"} at ${e.domain}, but not them and no shared inbox.`
+        : `Hunter has no emails at ${e.domain} (not charged).`,
+    );
+    return;
+  }
+  Object.assign(e, { email: pick.email, email_score: pick.confidence, email_status: null, email_kind: mine ? "person" : "inbox", email_outcome: mine ? "found" : "inbox" });
+  e.steps.push(mine ? `Found ${pick.email} in Hunter's list for ${e.domain}.` : `Only a company inbox at ${e.domain}: ${pick.email}.`);
+}
+
+function rank(email: string) {
+  const i = GENERIC_ORDER.indexOf(email.split("@")[0].toLowerCase());
+  return i < 0 ? GENERIC_ORDER.length : i;
+}
+
+/**
+ * "Find email" on one lead, outside the waterfall: for passed leads whose lookup missed or was skipped,
+ * or leads below the pass score you still want to reach. Needs a finished enrichment (for the domain).
+ */
+export async function findEmailFor(accountId: string, business: Business, opts: { testing?: boolean } = {}): Promise<Enrichment> {
+  if (!opts.testing && !emailLookupOn()) throw new Error("Email lookup is off. Set EMAIL_LOOKUP=on and HUNTER_API_KEY.");
+  const row = await one<{ data: string }>("SELECT data FROM enrichments WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
+  if (!row) throw new Error("Enrich this lead first.");
+  const e = JSON.parse(row.data) as Enrichment;
+  if (e.email) return e;
+  await assertWithinBudget(hunterUsd() * 2);
+  if (!e.domain && e.website) e.domain = domainOf(e.website);
+  if (!e.first_name || !e.last_name) {
+    const acc = await one<{ name: string | null }>("SELECT name FROM accounts WHERE id = $1", [accountId]);
+    const parts = (acc?.name ?? "").replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) [e.first_name, e.last_name] = [parts[0], parts[parts.length - 1]];
+  }
+  e.steps.push("You asked for an email:");
+  const before = e.cost_usd;
+  await lookupEmail(e);
+  if (e.cost_usd === before && !e.email) e.steps.push("Nothing charged.");
+  await save(e);
+  return e;
 }
 
 const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
@@ -448,13 +575,18 @@ export async function readCompanySite(url: string) {
 }
 
 /** Where each lead's run is right now, for the live progress on the lead card. */
-export type EnrichStep = "queued" | "crawl" | "rules" | "posts" | "email" | "done";
+export type EnrichStep = "queued" | "crawl" | "rules" | "posts" | "email" | "done" | `error:${string}`;
 async function setStep(accountId: string, businessId: number, step: EnrichStep) {
   await q(
     `INSERT INTO enrich_progress (account_id, business_id, step, updated_at) VALUES ($1,$2,$3,${SQL_NOW})
      ON CONFLICT (account_id, business_id) DO UPDATE SET step = excluded.step, updated_at = excluded.updated_at`,
     [accountId, businessId, step],
   );
+}
+
+/** A run that failed before it could save a result: the card shows the reason. */
+export async function setStepError(accountId: string, businessId: number, message: string) {
+  await setStep(accountId, businessId, `error:${message.slice(0, 500)}` as EnrichStep);
 }
 
 export async function markQueued(accountIds: string[], businessId: number) {

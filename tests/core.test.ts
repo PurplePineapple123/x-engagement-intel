@@ -701,10 +701,55 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
     assert.equal(p.email, "ada@acme.com");
     assert.deepEqual(calls, ["crawl https://acme.com", "judge", "email Ada@acme.com"]);
 
+    assert.equal(p.email_outcome, "found");
+
+    // Hunter can't guess the address: its domain search finds the person by name, else the company inbox.
+    let domainList: { email: string; type: string; confidence: number; first_name: string | null; last_name: string | null; position: null }[] = [];
+    en.setEnrichmentProvidersForTests({
+      crawl: async () => ({ markdown: page.app, finalUrl: "https://www.acme.com/", title: "Acme" }),
+      judge: async ({ rules }) => ({ company_name: "Acme", summary: "s", rules: rules.map((r, i) => ({ n: i + 1, matched: /mobile app/i.test(r.when), evidence: null })), first_name: "Ada", last_name: "Lovelace", costUsd: 0.001, model: "t" }),
+      posts: async () => [],
+      email: async () => ({ email: null, score: null, status: null, charged: false }),
+      domainEmails: async () => ({ emails: domainList, charged: domainList.length > 0 }),
+    });
+    domainList = [];
+    const miss = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    assert.equal(miss.status, "passed");
+    assert.equal(miss.email, null);
+    assert.equal(miss.email_outcome, "not_found");
+    assert.ok(miss.steps.some((st) => /no emails at acme\.com/i.test(st)), "says plainly that nothing was found at the domain");
+    domainList = [
+      { email: "info@acme.com", type: "generic", confidence: 80, first_name: null, last_name: null, position: null },
+      { email: "hello@acme.com", type: "generic", confidence: 70, first_name: null, last_name: null, position: null },
+      { email: "bob@acme.com", type: "personal", confidence: 90, first_name: "Bob", last_name: "Smith", position: null },
+    ];
+    const inbox = await en.findEmailFor(leads[0].account_id, biz, { testing: true });
+    assert.equal(inbox.email, "hello@acme.com", "prefers hello@ over info@");
+    assert.equal(inbox.email_kind, "inbox");
+    domainList = [...domainList, { email: "ada.l@acme.com", type: "personal", confidence: 60, first_name: "Ada", last_name: "Lovelace", position: null }];
+    const theirs = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    assert.equal(theirs.email, "ada.l@acme.com", "their own address beats the shared inbox");
+    assert.equal(theirs.email_outcome, "found");
+    en.setEnrichmentProvidersForTests({
+      crawl: async (url) => (calls.push(`crawl ${url}`), { markdown: page[kind], finalUrl: "https://www.acme.com/", title: "Acme" }),
+      judge: async ({ rules, page: text }) => (calls.push("judge"), {
+        company_name: "Acme",
+        summary: "Sells things.",
+        rules: rules.map((r, i) => ({ n: i + 1, matched: (r.discard && /failed payments/.test(text)) || (/mobile app/i.test(r.when) && /app/.test(text)), evidence: null })),
+        first_name: "Ada",
+        last_name: "Lovelace",
+        costUsd: 0.001,
+        model: "test",
+      }),
+      posts: async () => (calls.push("posts"), []),
+      email: async () => ({ email: null, score: null, status: null, charged: false }),
+    });
+
     calls.length = 0;
     kind = "nothing"; // 0 + 3 bonus can't reach 8: posts skipped, stops below threshold
     const b = await en.enrichLead(leads[0].account_id, biz, { testing: true });
     assert.equal(b.status, "below_threshold");
+    assert.equal(b.email_outcome, "not_passed");
     assert.ok(!calls.includes("posts") && !calls.some((c) => c.startsWith("email")));
 
     const row = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === leads[0].account_id)!;

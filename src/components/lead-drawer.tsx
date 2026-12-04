@@ -8,7 +8,8 @@ import { compact } from "@/lib/utils";
 import { decodeEntities, domainOf, websiteFor } from "@/lib/web";
 import type { AudienceItem } from "./audience-table";
 import { Avatar } from "./avatar";
-import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { EnrichButton, EnrichmentDetails, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { ContactRows, ReachBar } from "./reach";
 import { PersonTrail } from "./person-trail";
 import type { TweetAuthor } from "./tweet";
 import { Kbd, OpenOnX, VerdictMenu, type Verdict } from "./verdict";
@@ -152,7 +153,13 @@ export function LeadDrawer({
             </p>
           )}
           <EnrichProgress id={r.account_id} />
-          {enrichment && <EnrichmentResult e={enrichment} />}
+          <ContactRows r={r} e={enrichment?.status === "error" ? null : enrichment} config={enrich} />
+          {enrichment?.status === "error" && <EnrichmentResult id={r.account_id} e={enrichment} config={enrich} />}
+          {enrichment && enrichment.status !== "error" && (
+            <div className="mt-2">
+              <EnrichmentDetails e={enrichment} />
+            </div>
+          )}
         </section>
 
         <section className="border-t border-border bg-muted/20 px-5 pt-3 pb-5">
@@ -165,6 +172,8 @@ export function LeadDrawer({
           </Suspense>
         </section>
       </div>
+
+      <ReachBar r={r} e={enrichment} />
 
       <div className="hidden shrink-0 border-t border-border px-4 py-1.5 text-[11px] text-muted-foreground sm:block">
         <Kbd>J</Kbd> <Kbd>K</Kbd> next and previous · <Kbd>1</Kbd> <Kbd>2</Kbd> <Kbd>3</Kbd> verdict · <Kbd>E</Kbd> enrich · <Kbd>O</Kbd> open on X · <Kbd>Esc</Kbd> close
