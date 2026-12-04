@@ -436,6 +436,17 @@ async function readSite(url: string): Promise<{ page: { markdown: string; finalU
   return { page: null, charged: false, errors, via: "" };
 }
 
+/** Reads a company's own site for the ICP draft: Firecrawl when enrichment is on, else a plain fetch. */
+export async function readCompanySite(url: string) {
+  if (gates.enrichment()) {
+    const r = await readSite(url);
+    if (r.page) return { ...r.page, costUsd: r.charged ? firecrawlUsd() : 0 };
+    throw new Error(`Couldn't read ${url}: ${r.errors[0] ?? "no content"}`);
+  }
+  if (!providers.fetchPage) throw new Error("Website reading is not available.");
+  return { ...(await providers.fetchPage(url)), costUsd: 0 };
+}
+
 /** Where each lead's run is right now, for the live progress on the lead card. */
 export type EnrichStep = "queued" | "crawl" | "rules" | "posts" | "email" | "done";
 async function setStep(accountId: string, businessId: number, step: EnrichStep) {

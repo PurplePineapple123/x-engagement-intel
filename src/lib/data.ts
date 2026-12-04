@@ -262,6 +262,15 @@ export interface PostRow {
   monitor_note: string | null;
 }
 
+/** SQL: true when the account replied to or quoted one of the owner's posts after `since`. Likes and reposts carry no time on X, so they don't count. */
+export const REENGAGED_SQL = (account: string, owner: string, since: string) => `EXISTS (
+  SELECT 1 FROM engagements re JOIN posts rp ON rp.id = re.post_id AND rp.owner_id = ${owner}
+  WHERE re.account_id = ${account} AND re.type IN ('reply','quote') AND COALESCE(re.occurred_at, rp.created_at) > ${since})`;
+
+/** SQL: true when the owner removed this account. */
+export const REMOVED_SQL = (account: string, owner: string) =>
+  `EXISTS (SELECT 1 FROM removed_leads rl WHERE rl.account_id = ${account} AND rl.owner_id = ${owner})`;
+
 const REL_SQL = RELEVANT.map((r) => `'${r}'`).join(",");
 /** A person counts as reviewed once you or the AI gave a verdict; your own call wins over the AI's. */
 const VERDICT_JOIN = (biz: string) => `engagements e
@@ -274,11 +283,11 @@ const RELEVANT_SQL = `(CASE WHEN r.classification IS NOT NULL THEN r.classificat
 const POST_SELECT = `SELECT p.*,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e WHERE e.post_id = p.id) AS accessible,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM ${VERDICT_JOIN("$1")} WHERE e.post_id = p.id AND ${REVIEWED_SQL}) AS reviewed,
-   (SELECT COUNT(DISTINCT e.account_id)::int FROM ${VERDICT_JOIN("$1")} WHERE e.post_id = p.id AND ${RELEVANT_SQL}) AS relevant,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM ${VERDICT_JOIN("$1")} WHERE e.post_id = p.id AND ${RELEVANT_SQL} AND NOT ${REMOVED_SQL("e.account_id", "p.owner_id")}) AS relevant,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
-      WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified,
+      WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified' AND NOT ${REMOVED_SQL("e.account_id", "p.owner_id")}) AS qualified,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
-      WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'maybe') AS maybe,
+      WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'maybe' AND NOT ${REMOVED_SQL("e.account_id", "p.owner_id")}) AS maybe,
    (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost,
    (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source AND c.platform = 'x') AS x_cost
  FROM posts p`;
@@ -420,6 +429,8 @@ export interface Person {
   trail_quotes: number;
   first_seen: string | null;
   last_seen: string | null;
+  /** Set when the signed-in user removed this lead. */
+  removed_at: string | null;
   /** Every engagement on the signed-in user's posts, newest first. */
   events: TrailEvent[];
 }
@@ -441,7 +452,8 @@ export async function getPerson(accountId: string, businessId: number): Promise<
     `WITH trail AS (${TRAIL_SQL("$3")})
      SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.source,
        s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict, s.scored_at,
-       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen
+       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen,
+       (SELECT rl.removed_at FROM removed_leads rl WHERE rl.account_id = a.id AND rl.owner_id = $3) AS removed_at
      FROM accounts a JOIN trail t ON t.account_id = a.id
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      WHERE a.id = $1`,
@@ -491,6 +503,10 @@ export interface AudienceRow {
   trail_quotes: number;
   first_seen: string | null;
   last_seen: string | null;
+  /** Set when the person removed this lead. */
+  removed_at: string | null;
+  /** A removed lead who replied or quoted again after being removed. */
+  reengaged: number;
 }
 
 export interface Write {
@@ -502,10 +518,17 @@ export interface Write {
   post: string;
 }
 
-export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode }): Promise<AudienceRow[]> {
+/**
+ * Leads who engaged with the signed-in user's posts. Removed leads are hidden unless `removed: "only"`
+ * (the Removed view) or `removed: "include"`.
+ */
+export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode; removed?: "hide" | "only" | "include" }): Promise<AudienceRow[]> {
   const mode = opts.mode ?? (await dataMode());
   const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode, await me()];
   let where = "a.source = $3";
+  const removed = opts.removed ?? "hide";
+  if (removed === "hide") where += " AND rl.account_id IS NULL";
+  if (removed === "only") where += " AND rl.account_id IS NOT NULL";
   if (opts.postId) {
     params.push(opts.postId);
     where += " AND e.post_id = $5";
@@ -524,7 +547,8 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
        COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
-       (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
+       (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
+       rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged
      FROM accounts a
      JOIN engagements e ON e.account_id = a.id
      JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4
@@ -532,12 +556,62 @@ export async function audience(opts: { businessId: number; postId?: string; mode
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      LEFT JOIN enrichments en ON en.account_id = a.id AND en.business_id = $2
      LEFT JOIN trail t ON t.account_id = a.id
+     LEFT JOIN removed_leads rl ON rl.account_id = a.id AND rl.owner_id = $4
      WHERE ${where}
      GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data,
-       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen
+       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen, rl.account_id, rl.removed_at
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );
+}
+
+// ---------- removed leads ----------
+
+/**
+ * Removes leads for the signed-in user: they leave every list, stay out of rescans and auto-monitor,
+ * and aren't sent to AI scoring again. Nothing is deleted, so Restore brings them back as they were.
+ * Only people who engaged with this user's posts can be removed. Returns how many were newly removed.
+ */
+export async function removeLeads(accountIds: string[]) {
+  const ids = [...new Set(accountIds)];
+  if (!ids.length) return 0;
+  const rows = await q<{ account_id: string }>(
+    `INSERT INTO removed_leads (owner_id, account_id)
+       SELECT DISTINCT $1, e.account_id FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $1
+       WHERE e.account_id = ANY($2::text[])
+     ON CONFLICT (owner_id, account_id) DO NOTHING RETURNING account_id`,
+    [await me(), ids],
+  );
+  return rows.length;
+}
+
+export async function restoreLeads(accountIds: string[]) {
+  if (!accountIds.length) return 0;
+  const rows = await q<{ account_id: string }>("DELETE FROM removed_leads WHERE owner_id = $1 AND account_id = ANY($2::text[]) RETURNING account_id", [
+    await me(),
+    accountIds,
+  ]);
+  return rows.length;
+}
+
+/** How many leads are removed, and how many of those replied or quoted again since (0 when the setting is off). */
+export async function removedSummary(mode?: DataMode) {
+  const owner = await me();
+  const m = mode ?? (await dataMode());
+  const r = await one<{ removed: number; reengaged: number; resurface: number }>(
+    `SELECT COUNT(*)::int AS removed,
+       COUNT(*) FILTER (WHERE ${REENGAGED_SQL("rl.account_id", "$1", "rl.removed_at")})::int AS reengaged,
+       COALESCE((SELECT resurface_removed FROM users WHERE id = $1), 1)::int AS resurface
+     FROM removed_leads rl JOIN accounts a ON a.id = rl.account_id AND a.source = $2
+     WHERE rl.owner_id = $1`,
+    [owner, m],
+  );
+  const resurface = Boolean(r?.resurface ?? 1);
+  return { removed: r?.removed ?? 0, reengaged: resurface ? (r?.reengaged ?? 0) : 0, resurface };
+}
+
+export async function setResurfaceRemoved(on: boolean) {
+  await q("UPDATE users SET resurface_removed = $1 WHERE id = $2", [on ? 1 : 0, await me()]);
 }
 
 export async function setReview(accountId: string, businessId: number, patch: { classification?: string | null; status?: string; notes?: string }) {

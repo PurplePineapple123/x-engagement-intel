@@ -6,6 +6,7 @@ import { activeBusiness, getPerson, type TrailEvent } from "@/lib/data";
 import { cn, compact, fmtDate } from "@/lib/utils";
 import { currentUser } from "@/lib/session";
 import { groupByPost, PersonTrail } from "@/components/person-trail";
+import { RemoveLeadButton } from "@/components/remove-lead";
 
 const VERDICT: Record<string, { label: string; cls: string }> = {
   qualified: { label: "Qualified", cls: "bg-emerald-600 text-white" },
@@ -73,8 +74,14 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
                 Open on X <ExternalLink className="size-3" />
               </a>
             )}
+            <RemoveLeadButton id={p.account_id} removed={Boolean(p.removed_at)} />
           </div>
         </div>
+        {p.removed_at && (
+          <p className="mt-4 rounded-lg bg-muted px-4 py-2.5 text-sm text-muted-foreground">
+            You removed this lead on {fmtDate(p.removed_at)}. They&apos;re hidden from your lists and skipped on rescans.
+          </p>
+        )}
         {p.ai_reason && (
           <p className="mt-4 rounded-lg bg-muted px-4 py-3 text-sm">
             <span className="font-medium">Why: </span>
