@@ -55,7 +55,7 @@ function Stat({ icon: Icon, n, title, hover }: { icon: typeof Heart; n: number |
 
 function LeadStrip({ p, remaining }: { p: FeedPost; remaining: number }) {
   return (
-    <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 py-1.5 pr-1.5 pl-3">
+    <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 py-1.5 pr-1.5 pl-3">
       {p.scanned ? (
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px]">
           <span className={p.qualified ? "inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-200" : "inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-muted-foreground"}>
@@ -104,7 +104,7 @@ function FeedItem({ p, author, remaining, query }: { p: FeedPost; author: { name
         if (e.metaKey || e.ctrlKey) window.open(href, "_blank");
         else router.push(href);
       }}
-      className="flex cursor-pointer gap-3 border-b border-border px-4 pt-3 pb-3 transition-colors hover:bg-muted/40"
+      className="flex cursor-pointer gap-3 border-b border-border px-4 pt-3 pb-4 transition-colors hover:bg-muted/40"
     >
       <Avatar src={author.avatarUrl} name={author.username} size={40} />
       <div className="min-w-0 flex-1">
