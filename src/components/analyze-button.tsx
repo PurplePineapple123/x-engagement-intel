@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { importEngagementAction } from "@/app/actions";
@@ -32,7 +33,29 @@ export function AnalyzeButton(props: {
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
   const href = `/posts/${encodeURIComponent(props.postId)}`;
-  const done = () => (props.hideReview ? router.refresh() : router.push(href));
+  // Closing the popover mid-scan lets the scan keep going in the background; it then only refreshes the list.
+  const dismissed = useRef(false);
+  const done = () => (props.hideReview || dismissed.current ? router.refresh() : router.push(href));
+  const close = () => {
+    if (pending) dismissed.current = true;
+    setOpen(false);
+  };
+
+  if (pending && !open) {
+    return (
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)} title="Scanning in the background. Click to see the estimate.">
+        <Loader2 className="size-3.5 animate-spin" />
+        Scanning…
+      </Button>
+    );
+  }
+  if (err && !open) {
+    return (
+      <Button size="sm" variant="outline" className="border-rose-300 text-rose-700" onClick={() => setOpen(true)} title={err}>
+        Scan failed. Details
+      </Button>
+    );
+  }
 
   if (props.analysed && !open) {
     return (
@@ -58,8 +81,10 @@ export function AnalyzeButton(props: {
   const over = props.mode === "live" && props.estimate.total > props.remaining;
   return (
     <div className="relative inline-block">
+    <div className="fixed inset-0 z-10" onClick={close} aria-hidden />
     <Button size="sm" variant="outline" disabled>
-      {props.analysed ? "Refresh" : "Find leads"}
+      {pending && <Loader2 className="size-3.5 animate-spin" />}
+      {pending ? "Scanning…" : props.analysed ? "Refresh" : "Find leads"}
     </Button>
     <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
       <div className="mb-2 font-medium">{props.mode === "live" ? "Estimated cost (worst case)" : "Simulated cost (sample data, not billed)"}</div>
@@ -85,15 +110,18 @@ export function AnalyzeButton(props: {
       {props.blockedReason && <div className="mb-2 text-amber-700 dark:text-amber-400">{props.blockedReason}</div>}
       {over && <div className="mb-2 text-rose-600">Exceeds the remaining budget.</div>}
       {err && <div className="mb-2 text-rose-600">{err}</div>}
+      {pending && <div className="mb-2 text-muted-foreground">You can close this. The scan keeps running and this row updates when it&apos;s done.</div>}
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
-          Cancel
+        <Button size="sm" variant="ghost" onClick={close}>
+          {pending ? "Close" : "Cancel"}
         </Button>
         <Button
           size="sm"
           disabled={pending || over || Boolean(props.blockedReason)}
           onClick={() =>
             start(async () => {
+              dismissed.current = false;
+              setErr(null);
               const r = await importEngagementAction(props.postId);
               if (r.ok) {
                 setOpen(false);
@@ -103,7 +131,13 @@ export function AnalyzeButton(props: {
             })
           }
         >
-          {pending ? "Running…" : "Confirm and run"}
+          {pending ? (
+            <>
+              <Loader2 className="size-3.5 animate-spin" /> Running…
+            </>
+          ) : (
+            "Confirm and run"
+          )}
         </Button>
       </div>
     </div>
