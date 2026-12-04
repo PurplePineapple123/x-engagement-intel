@@ -66,7 +66,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               title: coverage?.[s.key] ? `${coverage[s.key].accessible} of ${s.total} readable. ${coverage[s.key].note}` : undefined,
             }))}
           />
-          <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-wrap items-start justify-end gap-1">
             <AnalyzeButton
               postId={post.id}
               analysed={analysed}

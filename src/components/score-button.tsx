@@ -34,8 +34,8 @@ export function ScoreButton({
     <div className="flex flex-col items-end gap-1">
       <div className="flex gap-1">
         {unscored > 0 && (
-          <Button size="sm" disabled={pending} onClick={() => go(false)} title={`About $${estimate.toFixed(3)} in AI cost${returning ? `. Includes ${returning} returning ${returning === 1 ? "person" : "people"} whose score will now weigh their repeat engagement.` : ""}`}>
-            {pending ? "Scoring…" : `Score ${unscored} with AI (~$${estimate.toFixed(2)})`}
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => go(false)} title={`People on this post the AI has not scored yet. About $${estimate.toFixed(3)} in AI cost${returning ? `. Includes ${returning} returning ${returning === 1 ? "person" : "people"} whose score will now weigh their repeat engagement.` : ""}`}>
+            {pending ? "Scoring…" : `Score ${unscored} new ${unscored === 1 ? "person" : "people"} · $${estimate.toFixed(2)}`}
           </Button>
         )}
         {scoredAny && (
