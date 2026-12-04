@@ -1,6 +1,6 @@
 import { LeadList } from "@/components/lead-list";
 import { decodeEntities } from "@/lib/web";
-import { activeBusiness, audience, dataMode, listPosts } from "@/lib/data";
+import { activeBusiness, audience, dataMode, freshConfig, listPosts } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
 
@@ -25,6 +25,7 @@ export default async function AudiencePage() {
       <LeadList
         items={rows}
         postLabels={postLabels}
+        fresh={await freshConfig()}
         enrich={mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), remaining: (await budget()).remaining } : undefined}
       />
     </div>

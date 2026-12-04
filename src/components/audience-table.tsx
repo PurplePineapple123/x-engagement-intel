@@ -18,6 +18,9 @@ export interface AudienceItem {
   trail_quotes?: number;
   first_seen?: string | null;
   last_seen?: string | null;
+  /** When the app first / last found an engagement from them (drives the New view). */
+  found_at?: string | null;
+  last_found_at?: string | null;
   writes?: { type: string; text: string; id: string | null; post: string }[] | null;
   account_id: string;
   username: string;

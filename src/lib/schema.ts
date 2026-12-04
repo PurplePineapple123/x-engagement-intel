@@ -243,6 +243,15 @@ CREATE TABLE IF NOT EXISTS enrich_progress (
   PRIMARY KEY (account_id, business_id)
 );
 
+-- New leads: when the app first found each engagement (not when it happened on X), so a rescan,
+-- auto-monitor run or new scan can show "new since you last checked". Rows from before this column
+-- existed take their post's scan time. users.leads_seen_at is the person's "Mark all seen" time.
+ALTER TABLE engagements ADD COLUMN IF NOT EXISTS found_at TEXT;
+ALTER TABLE engagements ALTER COLUMN found_at SET DEFAULT ${NOW};
+UPDATE engagements e SET found_at = COALESCE(p.engagement_fetched_at, p.fetched_at)
+  FROM posts p WHERE e.found_at IS NULL AND p.id = e.post_id;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS leads_seen_at TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

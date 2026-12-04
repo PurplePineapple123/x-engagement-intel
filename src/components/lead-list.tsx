@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, ChevronDown, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search, Sparkles } from "lucide-react";
+import { ArrowDownUp, Check, CheckCheck, ChevronDown, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search, Sparkles } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
-import { userVerdictAction } from "@/app/actions";
+import { markLeadsSeenAction, userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
 import { RichText } from "./x-post-card";
-import { LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
+import { activeFilterCount, LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
 
 type Verdict = "qualified" | "maybe" | "not";
@@ -84,9 +84,23 @@ const SORTS = {
   signals: { label: "Most engaged", cmp: byNum(signalsOf, -1) },
   wrote: { label: "Wrote something first", cmp: byNum((r) => (/reply|quote/.test(r.types) ? 1 : 0), -1) },
   enrichment: { label: "Enrichment score", cmp: byNum((r) => enrichmentOf(r)?.total_score, -1) },
+  newest: { label: "Newest first", cmp: byNum((r) => (r.last_found_at ? Date.parse(r.last_found_at) : null), -1) },
   name: { label: "Name A–Z", cmp: (a: AudienceItem, b: AudienceItem) => (a.name ?? a.username).localeCompare(b.name ?? b.username) },
 } as const;
 type SortKey = keyof typeof SORTS;
+
+/** The New view: people the app found since your last check, or in the last day / week. */
+type FreshMode = "seen" | "24h" | "7d";
+const FRESH_LABEL: Record<FreshMode, string> = { seen: "Since last check", "24h": "Last 24h", "7d": "Last 7 days" };
+/** since: your last "Mark all seen"; now: when the page was rendered (server time, so counts match on hydration). */
+export interface FreshConfig {
+  since: string;
+  now: string;
+}
+const freshCutoff = (mode: FreshMode, f: FreshConfig) =>
+  mode === "seen" ? f.since : new Date(Date.parse(f.now) - (mode === "24h" ? 1 : 7) * 86_400_000).toISOString().replace(/\.\d+Z$/, "Z");
+/** Found anything from them after the cutoff (a new person, or a known person on another post). */
+const isFresh = (r: AudienceItem, cutoff: string) => (r.last_found_at ?? "") > cutoff;
 
 /** The extra filters from the Filters panel. */
 function passes(r: AudienceItem, f: LeadFilterState) {
@@ -107,7 +121,17 @@ function passes(r: AudienceItem, f: LeadFilterState) {
   return true;
 }
 
-export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[]; postLabels?: Record<string, string>; enrich?: EnrichConfig }) {
+export function LeadList({
+  items,
+  postLabels,
+  enrich,
+  fresh,
+}: {
+  items: AudienceItem[];
+  postLabels?: Record<string, string>;
+  enrich?: EnrichConfig;
+  fresh?: FreshConfig;
+}) {
   const [, start] = useTransition();
   const [rows, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
     state.map((r) => (r.account_id === p.id ? { ...r, user_verdict: p.verdict } : r)),
@@ -148,15 +172,26 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
     setFiltersRaw(v);
   };
   const [sort, setSort] = useState<SortKey>("fit");
+  // null = everyone; otherwise only people found in that window.
+  const [freshMode, setFreshModeRaw] = useState<FreshMode | null>(null);
+  const setFreshMode = (m: FreshMode | null) => {
+    hold();
+    setFreshModeRaw(m);
+  };
+  const cutoff = fresh && freshMode ? freshCutoff(freshMode, fresh) : null;
+  // "New" badges on cards always mean "since your last check".
+  const badgeCutoff = fresh?.since ?? null;
+  const [marking, startMarking] = useTransition();
+  const markSeen = () => startMarking(async () => void (await markLeadsSeenAction(fresh?.now)));
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
 
   // Come back to the same spot: opening a person and pressing Back restores the ticked verdicts,
   // filters, search, sort and the lead you were on (kept per page for this browser tab).
   const memKey = `leads:${usePathname()}`;
-  const ui = useRef({ shown, q, filters, sort });
+  const ui = useRef({ shown, q, filters, sort, freshMode });
   useEffect(() => {
-    ui.current = { shown, q, filters, sort };
+    ui.current = { shown, q, filters, sort, freshMode };
   });
   const last = useRef<string | null>(null);
   const restored = useRef(false);
@@ -165,18 +200,18 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   const remember = useCallback(
     (withSpot = false) => {
       if (!restored.current) return;
-      const { shown, q, filters, sort } = ui.current;
+      const { shown, q, filters, sort, freshMode } = ui.current;
       try {
         const prev = JSON.parse(sessionStorage.getItem(memKey) ?? "{}");
         const el = last.current ? document.getElementById(`lead-${last.current}`) : null;
         const spot = withSpot ? { y: window.scrollY, last: last.current, top: el?.getBoundingClientRect().top } : { y: prev.y, last: prev.last, top: prev.top };
-        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, ...spot }));
+        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, freshMode, ...spot }));
       } catch {}
     },
     [memKey],
   );
   useEffect(() => {
-    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; y?: number; last?: string | null; top?: number } | null = null;
+    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; freshMode?: FreshMode | null; y?: number; last?: string | null; top?: number } | null = null;
     try {
       saved = JSON.parse(sessionStorage.getItem(memKey) ?? "null");
     } catch {}
@@ -189,6 +224,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       setQ(saved.q ?? "");
       setFiltersRaw({ ...NO_FILTERS, ...saved.filters });
       if (saved.sort in SORTS) setSort(saved.sort);
+      if (saved.freshMode && saved.freshMode in FRESH_LABEL) setFreshModeRaw(saved.freshMode);
       /* eslint-enable react-hooks/set-state-in-effect */
       const { y = 0, last: id = null, top = 120 } = saved;
       last.current = id;
@@ -211,17 +247,29 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       window.removeEventListener("touchmove", stop);
     };
   }, [memKey]);
-  useEffect(() => remember(), [shown, q, filters, sort, remember]);
+  useEffect(() => remember(), [shown, q, filters, sort, freshMode, remember]);
 
   // How many people (in the ticked verdicts) gave each signal, for the quick chips.
   const signalCounts = useMemo(() => {
     const c: Record<string, number> = { reply: 0, quote: 0, repost: 0, like: 0 };
     for (const r of rows) {
       if (!shown.has(verdictOf(r) ?? "unscored")) continue;
+      if (cutoff && !isFresh(r, cutoff)) continue;
       for (const t of r.types ? r.types.split(",") : []) if (t in c) c[t]++;
     }
     return c;
-  }, [rows, shown]);
+  }, [rows, shown, cutoff]);
+  // New people in the ticked verdicts, per window (the chip shows the selected window, or "since last check").
+  const freshCounts = useMemo(() => {
+    const c: Record<FreshMode, number> = { seen: 0, "24h": 0, "7d": 0 };
+    if (!fresh) return c;
+    const cuts = (Object.keys(c) as FreshMode[]).map((m) => [m, freshCutoff(m, fresh)] as const);
+    for (const r of rows) {
+      if (!shown.has(verdictOf(r) ?? "unscored")) continue;
+      for (const [m, cut] of cuts) if (isFresh(r, cut)) c[m]++;
+    }
+    return c;
+  }, [rows, shown, fresh]);
   const toggleSignal = (t: string) =>
     setFilters((f) => ({ ...f, signals: f.signals.includes(t) ? f.signals.filter((x) => x !== t) : [...f.signals, t] }));
 
@@ -231,12 +279,13 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
     return rows
       .filter((r) => {
         if (!shown.has(verdictOf(r) ?? "unscored")) return false;
+        if (cutoff && !isFresh(r, cutoff)) return false;
         if (!passes(r, filters)) return false;
         if (!needle) return true;
         return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
       })
       .sort((a, b) => cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b));
-  }, [rows, shown, q, sort, filters]);
+  }, [rows, shown, q, sort, filters, cutoff]);
 
   const correct = (r: AudienceItem, value: Verdict) =>
     start(async () => {
@@ -248,6 +297,22 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
+        {fresh && (
+          <button
+            type="button"
+            onClick={() => setFreshMode(freshMode ? null : "seen")}
+            aria-pressed={Boolean(freshMode)}
+            title="People found since you last marked your leads as seen (new scans, rescans and auto-monitor runs)"
+            className={cn(
+              "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm select-none transition-colors",
+              freshMode ? "border-sky-600 bg-sky-600 text-white shadow-sm" : "border-sky-200 bg-sky-50 text-sky-800 hover:border-sky-300",
+            )}
+          >
+            <span className={cn("size-2 rounded-full", freshMode ? "bg-white" : "bg-sky-500")} />
+            New
+            <span className={cn("tabular-nums", freshMode ? "text-white/80" : "text-sky-700/70")}>{freshCounts[freshMode ?? "seen"]}</span>
+          </button>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
             const on = shown.has(f.value);
@@ -323,7 +388,42 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
         </label>
       </div>
 
-      <ul ref={listRef} style={minH ? { minHeight: minH } : undefined} className="divide-y divide-border self-start overflow-hidden rounded-xl border border-border bg-card">
+      {fresh && freshMode && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-1.5 text-sm text-sky-950/80">
+          <span>
+            <span className="font-medium tabular-nums">{visible.length}</span> new {visible.length === 1 ? "lead" : "leads"}{" "}
+            {freshMode === "seen" ? <>since your last check, {fmtWhen(fresh.since)}</> : <>in the {FRESH_LABEL[freshMode].toLowerCase()}</>}
+          </span>
+          <div className="inline-flex overflow-hidden rounded-md border border-sky-200 bg-card text-xs" role="group" aria-label="New since">
+            {(Object.keys(FRESH_LABEL) as FreshMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setFreshMode(m)}
+                aria-pressed={freshMode === m}
+                className={cn(
+                  "border-l border-sky-200 px-2 py-1 first:border-l-0",
+                  freshMode === m ? "bg-sky-600 text-white" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {FRESH_LABEL[m]}
+                <span className="ml-1 tabular-nums opacity-70">{freshCounts[m]}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={markSeen}
+            disabled={marking || freshCounts.seen === 0}
+            title="Clear the New badges. Anything found after this page loaded stays new."
+            className="ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100 disabled:opacity-50 disabled:hover:bg-transparent"
+          >
+            <CheckCheck className="size-3.5" />
+            {marking ? "Marking…" : "Mark all seen"}
+          </button>
+        </div>
+      )}
+      <ul ref={listRef} style={minH && visible.length ? { minHeight: minH } : undefined} className="divide-y divide-border self-start overflow-hidden rounded-xl border border-border bg-card">
         {visible.map((r) => {
           const v = verdictOf(r);
           const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
@@ -351,6 +451,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                     <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="text-sm text-muted-foreground hover:text-sky-600 hover:underline" title="Open their X profile">
                       @{r.username}
                     </a>
+                    {badgeCutoff && isFresh(r, badgeCutoff) && <NewBadge r={r} cutoff={badgeCutoff} />}
                     {r.followers != null && <span className="text-xs text-muted-foreground">· {compact(r.followers)} followers</span>}
                     {(() => {
                       const site = websiteFor(r);
@@ -466,7 +567,17 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             </li>
           );
         })}
-        {visible.length === 0 && <li className="px-5 py-12 text-center text-sm text-muted-foreground">{shown.size === 0 ? "Tick a verdict above to see people." : "Nobody matches."}</li>}
+        {visible.length === 0 && (
+          <li className="px-5 py-12 text-center text-sm text-muted-foreground">
+            {shown.size === 0
+              ? "Tick a verdict above to see people."
+              : freshMode && !q && activeFilterCount(filters) === 0
+                ? freshMode === "seen"
+                  ? "You're all caught up. New people show up here after a scan or an auto-monitor run."
+                  : `Nobody new in the ${FRESH_LABEL[freshMode].toLowerCase()}.`
+                : "Nobody matches."}
+          </li>
+        )}
       </ul>
     </div>
   );
@@ -488,16 +599,34 @@ function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
   );
 }
 
+/** "New" for someone found since your last check; "New activity" for someone you'd already seen who engaged again. */
+function NewBadge({ r, cutoff }: { r: AudienceItem; cutoff: string }) {
+  const first = (r.found_at ?? "") > cutoff;
+  return (
+    <span
+      suppressHydrationWarning
+      className="self-center rounded-full bg-sky-600 px-1.5 py-px text-[11px] leading-4 font-medium text-white"
+      title={first ? `First found ${fmtWhen(r.found_at!)}` : `Engaged again; found ${fmtWhen(r.last_found_at!)}`}
+    >
+      {first ? "New" : "New activity"}
+    </span>
+  );
+}
+
+const fmtWhen = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 const SORT_GROUPS: { label: string; keys: SortKey[] }[] = [
   { label: "Fit", keys: ["fit", "enrichment"] },
   { label: "Followers", keys: ["followers", "followers_asc"] },
   { label: "Engagement", keys: ["signals", "wrote"] },
-  { label: "Other", keys: ["name"] },
+  { label: "Other", keys: ["newest", "name"] },
 ];
 const SORT_HINT: Partial<Record<SortKey, string>> = {
   fit: "Your corrections first, then the AI score",
   signals: "Most signals across your posts",
   wrote: "Replies and quotes before likes and reposts",
+  newest: "Most recently found by a scan",
 };
 
 /** Sort picker in the same popover style as Filters. */

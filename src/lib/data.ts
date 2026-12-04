@@ -375,7 +375,9 @@ export const TRAIL_SQL = (ownerParam: string, modeParam?: string) => `
     COUNT(*) FILTER (WHERE e.type = 'repost')::int AS trail_reposts,
     COUNT(*) FILTER (WHERE e.type = 'quote')::int AS trail_quotes,
     MIN(COALESCE(e.occurred_at, tp.created_at)) AS first_seen,
-    MAX(COALESCE(e.occurred_at, tp.created_at)) AS last_seen
+    MAX(COALESCE(e.occurred_at, tp.created_at)) AS last_seen,
+    MIN(e.found_at) AS found_at,
+    MAX(e.found_at) AS last_found_at
   FROM engagements e JOIN posts tp ON tp.id = e.post_id AND tp.owner_id = ${ownerParam}${modeParam ? ` AND tp.source = ${modeParam}` : ""}
   GROUP BY e.account_id`;
 
@@ -488,6 +490,10 @@ export interface AudienceRow {
   trail_quotes: number;
   first_seen: string | null;
   last_seen: string | null;
+  /** When the app first found this person on any of your posts. */
+  found_at: string | null;
+  /** When the app last found a new engagement from them (a later post, or a reply after a like). */
+  last_found_at: string | null;
 }
 
 export interface Write {
@@ -520,6 +526,7 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        en.data AS enrichment,
        COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
        COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
+       t.found_at, t.last_found_at,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
      FROM accounts a
@@ -531,7 +538,7 @@ export async function audience(opts: { businessId: number; postId?: string; mode
      LEFT JOIN trail t ON t.account_id = a.id
      WHERE ${where}
      GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data,
-       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen
+       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen, t.found_at, t.last_found_at
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );
@@ -559,6 +566,48 @@ export async function addOutcome(accountId: string, businessId: number, kind: "c
 
 export async function removeOutcome(accountId: string, businessId: number, kind: "conversation" | "opportunity") {
   await q("DELETE FROM outcomes WHERE id = (SELECT id FROM outcomes WHERE account_id=$1 AND business_id=$2 AND kind=$3 ORDER BY id DESC LIMIT 1)", [accountId, businessId, kind]);
+}
+
+// ---------- new leads ----------
+
+/** Before the first "Mark all seen", "since last check" means the last day. */
+const FIRST_CHECK_MS = 24 * 3600 * 1000;
+
+/** When the signed-in user last marked their leads as seen (or a day ago, if never). */
+export async function leadsSeenAt(): Promise<string> {
+  const row = await one<{ leads_seen_at: string | null }>("SELECT leads_seen_at FROM users WHERE id = $1", [await me()]);
+  return row?.leads_seen_at ?? isoSeconds(Date.now() - FIRST_CHECK_MS);
+}
+
+/** What the lead list needs for its New view: your last check, and "now" as the server saw it. */
+export async function freshConfig(): Promise<{ since: string; now: string }> {
+  return { since: await leadsSeenAt(), now: isoSeconds(Date.now()) };
+}
+
+/** Same text format as SQL_NOW ("2026-12-04T09:00:00Z"), so timestamps compare as plain strings. */
+export const isoSeconds = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+
+/** Marks everything found up to `at` (default now) as seen. Never moves the mark backwards or into the future. */
+export async function markLeadsSeen(at?: string) {
+  const now = Date.now();
+  const t = at && Number.isFinite(Date.parse(at)) ? Math.min(Date.parse(at), now) : now;
+  await q("UPDATE users SET leads_seen_at = GREATEST(COALESCE(leads_seen_at, ''), $2) WHERE id = $1", [await me(), isoSeconds(t)]);
+}
+
+/**
+ * People with any engagement the app found after `since` (new people, or known people on a new post).
+ * Pass businessId to leave out anyone marked Not a fit for that business, matching the list's default view.
+ */
+export async function newLeadCount(since: string, mode?: DataMode, businessId?: number): Promise<number> {
+  const m = mode ?? (await dataMode());
+  const row = await one<{ n: number }>(
+    `SELECT COUNT(DISTINCT e.account_id)::int AS n FROM engagements e
+     JOIN posts p ON p.id = e.post_id AND p.owner_id = $1 AND p.source = $2
+     LEFT JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $4
+     WHERE e.found_at > $3 AND ($4::int IS NULL OR COALESCE(s.user_verdict, s.verdict, '') <> 'not')`,
+    [await me(), m, since, businessId ?? null],
+  );
+  return row?.n ?? 0;
 }
 
 // ---------- economics ----------

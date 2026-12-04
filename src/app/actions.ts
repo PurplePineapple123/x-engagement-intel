@@ -18,6 +18,7 @@ import {
   syncRecentPosts,
   syncOlderPosts,
   backfillPostMedia,
+  markLeadsSeen,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
 import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
@@ -257,5 +258,12 @@ export async function setMonitorAction(postId: string, on: boolean): Promise<Act
     await assertOwnPost(postId);
     await setMonitor(postId, (await requireUser()).id, on);
     return on ? "Monitoring on. First check within the hour." : "Monitoring off.";
+  });
+}
+
+/** "Mark all seen" on the New view: everything found up to `at` (when the page loaded) stops being new. */
+export async function markLeadsSeenAction(at?: string): Promise<ActionResult> {
+  return run(async () => {
+    await markLeadsSeen(at);
   });
 }

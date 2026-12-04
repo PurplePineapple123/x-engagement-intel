@@ -18,6 +18,8 @@ export function Sidebar(props: {
   mode: "live" | "synthetic";
   businessName: string;
   budget: { limit: number; spent: number; remaining: number };
+  /** People found since the last "Mark all seen", minus Not a fit (shown on All leads). */
+  newLeads?: number;
   user: { username: string; avatar: string | null; admin: boolean; connected: boolean };
 }) {
   const nav = props.user.admin ? [...NAV, { href: "/team", label: "Team", icon: UserPlus }] : NAV;
@@ -43,6 +45,14 @@ export function Sidebar(props: {
             >
               <Icon className="size-4" />
               {label}
+              {href === "/audience" && props.newLeads ? (
+                <span
+                  className="ml-auto rounded-full bg-sky-600 px-1.5 text-[11px] leading-[18px] font-medium text-white tabular-nums"
+                  title={`${props.newLeads} new leads (not counting Not a fit) since you last marked them seen`}
+                >
+                  {props.newLeads > 99 ? "99+" : props.newLeads}
+                </span>
+              ) : null}
             </Link>
           );
         })}

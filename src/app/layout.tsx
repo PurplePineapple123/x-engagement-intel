@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Sidebar } from "@/components/sidebar";
-import { activeBusiness, dataMode } from "@/lib/data";
+import { activeBusiness, dataMode, leadsSeenAt, newLeadCount } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { currentUser } from "@/lib/session";
 
@@ -22,7 +22,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       </html>
     );
   }
-  const [mode, b, biz] = await Promise.all([dataMode(), budget(), activeBusiness()]);
+  const [mode, b, biz, seen] = await Promise.all([dataMode(), budget(), activeBusiness(), leadsSeenAt()]);
+  const newLeads = await newLeadCount(seen, mode, biz.id);
   return (
     <html lang="en" className="h-full antialiased">
       <body className="flex min-h-full">
@@ -30,6 +31,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           mode={mode}
           businessName={biz.name}
           budget={b}
+          newLeads={newLeads}
           user={{ username: user.username, avatar: user.avatar_url, admin: Boolean(user.is_admin), connected: user.connected }}
         />
         <main className="min-w-0 flex-1">{children}</main>
