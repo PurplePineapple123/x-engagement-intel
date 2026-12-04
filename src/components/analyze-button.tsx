@@ -29,6 +29,8 @@ export function AnalyzeButton(props: {
   hideReview?: boolean;
   /** Post page bar: a solid "Refresh now" button instead of the quiet one. */
   prominent?: boolean;
+  /** Posts list row: fixed-width primary action plus an icon-only refresh. */
+  compact?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -59,6 +61,27 @@ export function AnalyzeButton(props: {
     );
   }
 
+  if (props.compact && !open) {
+    return props.analysed ? (
+      <div className="flex items-center gap-1">
+        <Button size="sm" variant="outline" className="w-[104px]" onClick={() => router.push(href)}>
+          View leads
+        </Button>
+        <Button size="icon" variant="ghost" className="h-8 w-10 text-muted-foreground" onClick={() => setOpen(true)} title="Refresh: re-fetch new engagement" aria-label="Refresh">
+          <RefreshCw className="size-3.5" />
+        </Button>
+      </div>
+    ) : (
+      <div className="flex items-center gap-1">
+        <Button size="sm" className="w-[104px]" onClick={() => setOpen(true)} title="See the cost estimate before anything runs">
+          Find leads
+        </Button>
+        <span className="w-10 text-center text-[11px] tabular-nums text-muted-foreground" title="Worst-case cost">
+          ${(props.estimate.total + (props.aiEstimate ?? 0)).toFixed(2)}
+        </span>
+      </div>
+    );
+  }
   if (props.analysed && !open) {
     return (
       <div className="flex gap-1">

@@ -253,6 +253,7 @@ export interface PostRow {
   reviewed: number;
   relevant: number;
   qualified: number;
+  maybe: number;
   cost: number;
   x_cost: number;
   monitor: number;
@@ -276,6 +277,8 @@ const POST_SELECT = `SELECT p.*,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM ${VERDICT_JOIN("$1")} WHERE e.post_id = p.id AND ${RELEVANT_SQL}) AS relevant,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
       WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
+      WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'maybe') AS maybe,
    (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost,
    (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source AND c.platform = 'x') AS x_cost
  FROM posts p`;
