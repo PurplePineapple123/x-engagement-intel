@@ -9,6 +9,7 @@ import { Avatar } from "./avatar";
 import { CheckPostButton } from "./check-post";
 import { runLabel, useFollowerRun } from "./follower-run";
 import { Popover } from "./ui/popover";
+import { FastTooltips } from "./ui/tooltips";
 import type { FollowerRun } from "@/lib/followers";
 
 type ShellProps = {
@@ -152,6 +153,7 @@ export function AppShell(props: ShellProps) {
         )}
         {here === "settings" && <SettingsTabs items={settings} path={path} />}
         <main className="min-w-0 flex-1">{props.children}</main>
+        <FastTooltips />
       </div>
     </div>
   );

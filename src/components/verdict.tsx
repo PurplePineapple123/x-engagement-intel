@@ -96,7 +96,7 @@ export function Tip({ label, hint, children, hide }: { label: string; hint?: str
       {!hide && (
         <span
           role="tooltip"
-          className="pointer-events-none absolute top-full right-0 z-30 mt-1.5 flex items-center gap-1.5 rounded-md bg-zinc-900 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity delay-0 group-hover/tip:opacity-100 group-hover/tip:delay-300"
+          className="pointer-events-none absolute top-full right-0 z-30 mt-1.5 flex items-center gap-1.5 rounded-md bg-zinc-900 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity delay-0 group-hover/tip:opacity-100 group-hover/tip:delay-100"
         >
           {label}
           {hint && <kbd className="rounded bg-white/15 px-1 font-sans text-[10px] text-white/80">{hint}</kbd>}
