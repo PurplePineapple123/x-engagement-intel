@@ -7,7 +7,7 @@ import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { ScoreMenu } from "@/components/score-button";
 import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
-import { activeBusiness, audience, competitorLikesReadable, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
+import { activeBusiness, audience, competitorLikesReadable, freshConfig, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
@@ -168,6 +168,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           )}
           <LeadList
             items={rows}
+            fresh={await freshConfig()}
             removedCount={(await removedSummary(post.source)).removed}
             enrich={post.source === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), remaining } : undefined}
           />

@@ -26,6 +26,9 @@ export interface AudienceItem {
   trail_reposts?: number;
   first_seen?: string | null;
   last_seen?: string | null;
+  /** When the app first / last found an engagement from them (drives the New view). */
+  found_at?: string | null;
+  last_found_at?: string | null;
   /** Set when you removed this lead; reengaged when they replied or quoted again since. */
   removed_at?: string | null;
   reengaged?: number;

@@ -483,6 +483,48 @@ test("removed leads: hidden everywhere, skipped by AI scoring, flagged when they
   }
 });
 
+test("new leads: found after the last check are new, a rescan of the same people isn't, Mark all seen clears them", async () => {
+  const biz = await m.data.activeBusiness();
+  const post = "x:2000000000000000001";
+  const db = m.db;
+  // Pretend everything so far was found two days ago and checked yesterday.
+  await db.q("UPDATE engagements SET found_at = '2026-01-01T00:00:00Z'");
+  await m.data.markLeadsSeen("2026-01-02T00:00:00Z");
+  assert.equal(await m.data.leadsSeenAt(), "2026-01-02T00:00:00Z");
+  assert.equal(await m.data.newLeadCount("2026-01-02T00:00:00Z", "synthetic"), 0);
+
+  const fresh = { platformUserId: "3777", username: "demo_newcomer", name: null, bio: null, website: null, avatarUrl: null, followers: 5, verified: false, protected: false };
+  const known = { platformUserId: "3999", username: "demo_replier", name: null, bio: null, website: null, avatarUrl: null, followers: 1, verified: false, protected: false };
+  await m.data.storeEngagement(post, [{ type: "like", profile: fresh, occurredAt: null }], "synthetic", "synthetic");
+  // Rescan re-stores an existing engagement: it must keep its original found_at.
+  await m.data.storeEngagement(post, [{ type: "reply", profile: known, occurredAt: null, text: "Great point", refPostId: "4242" }], "synthetic", "synthetic");
+  const seen = await m.data.leadsSeenAt();
+  assert.equal(await m.data.newLeadCount(seen, "synthetic"), 1);
+  const rows = await m.data.audience({ businessId: biz.id, mode: "synthetic" });
+  const n = rows.find((r) => r.username === "demo_newcomer")!;
+  const k = rows.find((r) => r.username === "demo_replier")!;
+  assert.ok(n.found_at! > seen && n.last_found_at! > seen);
+  assert.equal(k.last_found_at, "2026-01-01T00:00:00Z", "a rescan doesn't make a known engagement new");
+
+  // Marking seen at an earlier page-load time keeps anything found after it new; future times are clamped.
+  await m.data.markLeadsSeen("2026-01-03T00:00:00Z");
+  assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 1);
+  await m.data.markLeadsSeen("2001-01-01T00:00:00Z");
+  assert.equal(await m.data.leadsSeenAt(), "2026-01-03T00:00:00Z", "never moves backwards");
+  await m.data.markLeadsSeen("2999-01-01T00:00:00Z");
+  assert.ok((await m.data.leadsSeenAt()) < "2999");
+  assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 0);
+
+  // A new follower counts too; people from the first follower check (baseline) don't.
+  await db.q("INSERT INTO follows (owner_id, account_id, first_seen_at, baseline) VALUES ('42', $1, '2998-01-01T00:00:00Z', 1)", [k.account_id]);
+  assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 0);
+  await db.q("UPDATE follows SET baseline = 0 WHERE owner_id = '42' AND account_id = $1", [k.account_id]);
+  assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 1);
+  const followed = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === k.account_id)!;
+  assert.equal(followed.last_found_at, "2998-01-01T00:00:00Z");
+  await db.q("DELETE FROM follows WHERE owner_id = '42' AND account_id = $1", [k.account_id]);
+});
+
 test("competitors: track an account, scan its post into labelled leads, keep own posts and trails separate", async () => {
   const scoring = await import("../src/lib/scoring");
   const biz = await m.data.activeBusiness();

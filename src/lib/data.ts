@@ -547,6 +547,10 @@ export interface AudienceRow {
   trail_quotes: number;
   first_seen: string | null;
   last_seen: string | null;
+  /** When the app first found this person on any of your posts. */
+  found_at: string | null;
+  /** When the app last found a new engagement from them (a later post, or a reply after a like). */
+  last_found_at: string | null;
   /** Set when the person removed this lead. */
   removed_at: string | null;
   /** A removed lead who replied or quoted again after being removed. */
@@ -607,6 +611,10 @@ export async function audience(opts: {
        string_agg(DISTINCT comp.username, ',') AS via,
        COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
        COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
+       -- A new follower (not one from the first follower check) counts as found when the check saw them.
+       -- found_at: when a scan (own post or competitor post) first found them, per engagement.
+       LEAST(MIN(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS found_at,
+       GREATEST(MAX(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS last_found_at,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
        rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged
@@ -698,6 +706,56 @@ export async function addOutcome(accountId: string, businessId: number, kind: "c
 
 export async function removeOutcome(accountId: string, businessId: number, kind: "conversation" | "opportunity") {
   await q("DELETE FROM outcomes WHERE id = (SELECT id FROM outcomes WHERE account_id=$1 AND business_id=$2 AND kind=$3 ORDER BY id DESC LIMIT 1)", [accountId, businessId, kind]);
+}
+
+// ---------- new leads ----------
+
+/** Before the first "Mark all seen", "since last check" means the last day. */
+const FIRST_CHECK_MS = 24 * 3600 * 1000;
+
+/** When the signed-in user last marked their leads as seen (or a day ago, if never). */
+export async function leadsSeenAt(): Promise<string> {
+  const row = await one<{ leads_seen_at: string | null }>("SELECT leads_seen_at FROM users WHERE id = $1", [await me()]);
+  return row?.leads_seen_at ?? isoSeconds(Date.now() - FIRST_CHECK_MS);
+}
+
+/** What the lead list needs for its New view: your last check, and "now" as the server saw it. */
+export async function freshConfig(): Promise<{ since: string; now: string }> {
+  return { since: await leadsSeenAt(), now: isoSeconds(Date.now()) };
+}
+
+/** Same text format as SQL_NOW ("2026-12-04T09:00:00Z"), so timestamps compare as plain strings. */
+export const isoSeconds = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+
+/** Marks everything found up to `at` (default now) as seen. Never moves the mark backwards or into the future. */
+export async function markLeadsSeen(at?: string) {
+  const now = Date.now();
+  const t = at && Number.isFinite(Date.parse(at)) ? Math.min(Date.parse(at), now) : now;
+  await q("UPDATE users SET leads_seen_at = GREATEST(COALESCE(leads_seen_at, ''), $2) WHERE id = $1", [await me(), isoSeconds(t)]);
+}
+
+/**
+ * People the app found after `since`: new engagers, known people on a new post, and new followers.
+ * Pass businessId to leave out anyone marked Not a fit for that business, matching the list's default view.
+ */
+export async function newLeadCount(since: string, mode?: DataMode, businessId?: number): Promise<number> {
+  const m = mode ?? (await dataMode());
+  const row = await one<{ n: number }>(
+    `WITH found AS (
+       SELECT e.account_id FROM engagements e
+       JOIN posts p ON p.id = e.post_id AND p.owner_id = $1 AND p.source = $2
+       WHERE e.found_at > $3
+       UNION
+       SELECT f.account_id FROM follows f JOIN accounts a ON a.id = f.account_id AND a.source = $2
+       WHERE f.owner_id = $1 AND f.baseline = 0 AND f.first_seen_at > $3
+     )
+     SELECT COUNT(*)::int AS n FROM found x
+     LEFT JOIN ai_scores s ON s.account_id = x.account_id AND s.business_id = $4
+     LEFT JOIN removed_leads rl ON rl.account_id = x.account_id AND rl.owner_id = $1
+     WHERE rl.account_id IS NULL AND ($4::int IS NULL OR COALESCE(s.user_verdict, s.verdict, '') <> 'not')`,
+    [await me(), m, since, businessId ?? null],
+  );
+  return row?.n ?? 0;
 }
 
 // ---------- economics ----------

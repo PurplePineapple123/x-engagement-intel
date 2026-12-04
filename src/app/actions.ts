@@ -19,6 +19,7 @@ import {
   syncRecentPosts,
   syncOlderPosts,
   backfillPostMedia,
+  markLeadsSeen,
   removeLeads,
   restoreLeads,
   setResurfaceRemoved,
@@ -404,5 +405,12 @@ export async function removeCompetitorAction(competitorId: number): Promise<Acti
   return run(async () => {
     await removeCompetitor(competitorId);
     return "Stopped tracking. Its posts and their engagement were removed.";
+  });
+}
+
+/** "Mark all seen" on the New view: everything found up to `at` (when the page loaded) stops being new. */
+export async function markLeadsSeenAction(at?: string): Promise<ActionResult> {
+  return run(async () => {
+    await markLeadsSeen(at);
   });
 }

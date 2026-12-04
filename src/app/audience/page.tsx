@@ -1,7 +1,7 @@
 import { LeadList } from "@/components/lead-list";
 import { decodeEntities } from "@/lib/web";
 import Link from "next/link";
-import { activeBusiness, audience, dataMode, listCompetitorPosts, listPosts, removedSummary } from "@/lib/data";
+import { activeBusiness, audience, dataMode, freshConfig, listCompetitorPosts, listPosts, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
 
@@ -37,6 +37,7 @@ export default async function AudiencePage() {
       <LeadList
         items={rows}
         postLabels={postLabels}
+        fresh={await freshConfig()}
         removedCount={removed.removed}
         enrich={mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), remaining: (await budget()).remaining } : undefined}
       />
