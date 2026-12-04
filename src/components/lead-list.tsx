@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useOptimistic, useState, useTransition } from "react";
-import { ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search } from "lucide-react";
+import { ArrowDownUp, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { userVerdictAction } from "@/app/actions";
@@ -23,11 +23,12 @@ const VERDICT_STYLE: Record<Verdict, { label: string; on: string; bar: string }>
   not: { label: "Not a fit", on: "bg-zinc-700 text-white border-zinc-700", bar: "bg-zinc-300" },
 };
 
-const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string }> = {
-  reply: { icon: MessageCircle, label: "Replied" },
-  quote: { icon: Quote, label: "Quoted" },
-  repost: { icon: Repeat2, label: "Reposted" },
-  like: { icon: Heart, label: "Liked" },
+// Soft tinted pills so signals stand out without shouting; colours follow X's own (reply blue, repost green, like pink).
+const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string; pill: string }> = {
+  reply: { icon: MessageCircle, label: "Replied", pill: "bg-sky-50 text-sky-700 ring-sky-200" },
+  quote: { icon: Quote, label: "Quoted", pill: "bg-violet-50 text-violet-700 ring-violet-200" },
+  repost: { icon: Repeat2, label: "Reposted", pill: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
+  like: { icon: Heart, label: "Liked", pill: "bg-rose-50 text-rose-700 ring-rose-200" },
 };
 const ENGAGEMENT_ORDER = ["reply", "quote", "repost", "like"];
 
@@ -49,6 +50,38 @@ const enrichmentOf = (r: AudienceItem): EnrichmentView | null => {
     return null;
   }
 };
+
+/** How many distinct signals a person gave: each engagement type plus each extra post they engaged with. */
+const signalsOf = (r: AudienceItem) => {
+  const types = r.types ? r.types.split(",").length : 0;
+  const posts = r.post_ids ? r.post_ids.split(",").length : 0;
+  return types + Math.max(0, posts - 1);
+};
+const FIT_RANK: Record<string, number> = { qualified: 3, maybe: 2, not: 1 };
+const fitKey = (r: AudienceItem) => {
+  const v = verdictOf(r);
+  // A manual correction outranks the AI score; within a verdict, the higher AI score first.
+  return (v ? FIT_RANK[v] : 0) * 1000 + (r.ai_score ?? -1);
+};
+const byNum = (f: (r: AudienceItem) => number | null | undefined, dir: 1 | -1) => (a: AudienceItem, b: AudienceItem) => {
+  const x = f(a);
+  const y = f(b);
+  if (x == null && y == null) return 0;
+  if (x == null) return 1;
+  if (y == null) return -1;
+  return dir * (x - y);
+};
+
+const SORTS = {
+  fit: { label: "Best fit", cmp: byNum(fitKey, -1) },
+  followers: { label: "Most followers", cmp: byNum((r) => r.followers, -1) },
+  followers_asc: { label: "Fewest followers", cmp: byNum((r) => r.followers, 1) },
+  signals: { label: "Most engaged", cmp: byNum(signalsOf, -1) },
+  wrote: { label: "Replied or quoted first", cmp: byNum((r) => (/reply|quote/.test(r.types) ? 1 : 0), -1) },
+  enrichment: { label: "Enrichment score", cmp: byNum((r) => enrichmentOf(r)?.total_score, -1) },
+  name: { label: "Name A–Z", cmp: (a: AudienceItem, b: AudienceItem) => (a.name ?? a.username).localeCompare(b.name ?? b.username) },
+} as const;
+type SortKey = keyof typeof SORTS;
 
 export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[]; postLabels?: Record<string, string>; enrich?: EnrichConfig }) {
   const [, start] = useTransition();
@@ -72,15 +105,21 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       return next;
     });
   const [q, setQ] = useState("");
+  const [sort, setSort] = useState<SortKey>("fit");
+  const chooseSort = (k: SortKey) => setSort(k);
+  const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
 
   const visible = useMemo(() => {
     const needle = q.toLowerCase();
-    return rows.filter((r) => {
-      if (!shown.has(verdictOf(r) ?? "unscored")) return false;
-      if (!needle) return true;
-      return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
-    });
-  }, [rows, shown, q]);
+    const cmp = SORTS[sort].cmp;
+    return rows
+      .filter((r) => {
+        if (!shown.has(verdictOf(r) ?? "unscored")) return false;
+        if (!needle) return true;
+        return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
+      })
+      .sort((a, b) => cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b));
+  }, [rows, shown, q, sort]);
 
   const correct = (r: AudienceItem, value: Verdict) =>
     start(async () => {
@@ -120,7 +159,24 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             />
           </div>
         )}
-        <label className={cn("relative", !enrich && "ml-auto")}>
+        <label className={cn("relative inline-flex items-center", !enrich && "ml-auto")}>
+          <ArrowDownUp className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
+          <select
+            value={sort}
+            onChange={(e) => chooseSort(e.target.value as SortKey)}
+            aria-label="Sort people"
+            className="h-9 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
+          >
+            {(Object.keys(SORTS) as SortKey[])
+              .filter((k) => k !== "enrichment" || hasEnrichment)
+              .map((k) => (
+                <option key={k} value={k}>
+                  {SORTS[k].label}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
@@ -176,18 +232,18 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                     ),
                   )}
                   {writes.length > 2 && <div className="mt-1 text-xs text-muted-foreground">+{writes.length - 2} more</div>}
-                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                     {types.map((t) => {
                       const E = ENGAGEMENT[t];
                       return (
-                        <span key={t} className="inline-flex items-center gap-1">
+                        <span key={t} className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset", E.pill)}>
                           <E.icon className="size-3.5" />
                           {E.label}
                         </span>
                       );
                     })}
                     {postLabels && r.post_ids && (
-                      <span className="truncate" title={r.post_ids.split(",").map((p) => postLabels[p] ?? p).join("\n")}>
+                      <span className="ml-1 truncate" title={r.post_ids.split(",").map((p) => postLabels[p] ?? p).join("\n")}>
                         on {r.post_ids.split(",").length === 1 ? (postLabels[r.post_ids] ?? "1 post") : `${r.post_ids.split(",").length} posts`}
                       </span>
                     )}
