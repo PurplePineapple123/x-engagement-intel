@@ -20,7 +20,7 @@ export default async function AudiencePage() {
     <div className="mx-auto max-w-6xl px-8 py-6">
       <div className="mb-6">
         <h1 className="text-xl font-semibold">All leads</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Everyone who engaged with a scanned post, across all posts, scored for {biz.name}.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Everyone who engaged with a scanned post or follows you, scored for {biz.name}.</p>
       </div>
       <LeadList
         items={rows}

@@ -5,13 +5,17 @@ import { MEDIA_PARAMS, POST_FIELDS, USER_FIELDS } from "./fields";
 import { len, xGet, type XResponse } from "./client";
 import { mapPost, mapUser, type XMedia, type XPost, type XUser } from "./map";
 import { getConnection } from "./oauth";
-import type { EngagedProfile, EngagementFetchResult, EngagementSource, PlatformPost, PlatformProfile } from "../types";
+import type { EngagedProfile, EngagementFetchResult, EngagementSource, FollowerPage, PlatformPost, PlatformProfile } from "../types";
 
 export class GateError extends Error {}
 
 function requireGate(ok: boolean, name: string) {
   if (!ok) throw new GateError(`${name} is disabled. See docs/FEASIBILITY.md before enabling it.`);
 }
+
+export const FOLLOWS_SCOPE_MESSAGE = "Sign in with X again to let the app read your followers (it needs X's follows.read permission).";
+/** Tokens granted before follows.read was requested can't list followers until the person signs in again. */
+export const hasFollowsScope = (scopes: string | null | undefined) => (scopes ?? "").split(/\s+/).includes("follows.read");
 
 const PAGE_LIMIT = 10; // hard stop on pagination per endpoint per import (1,000 accounts)
 
@@ -82,6 +86,29 @@ export class LiveXSource implements EngagementSource {
       throw new GateError("That post belongs to another account. This tool only analyses your own posts.");
     }
     return mapPost(r.data, c.username, (r.includes?.media ?? []) as XMedia[]);
+  }
+
+  /**
+   * One page of your followers. Uses /users/{id}/followers (not /users/me/followers): with your own id it
+   * qualifies for the owned-read rate when you own the X app. Needs the follows.read scope.
+   */
+  async followers(maxResults: number, paginationToken?: string): Promise<FollowerPage> {
+    requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
+    requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
+    const c = await this.conn();
+    if (!hasFollowsScope(c.scopes)) throw new GateError(FOLLOWS_SCOPE_MESSAGE);
+    const owned = env.appOwner() && Boolean(c.is_admin);
+    const max = Math.max(1, Math.min(1000, Math.round(maxResults)));
+    const r = await xGet<XUser[]>(
+      `/users/${c.platform_user_id}/followers`,
+      { max_results: String(max), pagination_token: paginationToken, "user.fields": USER_FIELDS },
+      {
+        maxCostUsd: max * (owned ? X_PRICING.ownedRead : X_PRICING.followerRead),
+        bill: owned ? "owned" : "user",
+        note: owned ? "followers (owned read)" : "followers",
+      },
+    );
+    return { profiles: (r.data ?? []).map(mapUser), nextToken: r.meta?.next_token };
   }
 
   async engagement(post: PlatformPost): Promise<EngagementFetchResult> {

@@ -243,6 +243,29 @@ CREATE TABLE IF NOT EXISTS enrich_progress (
   PRIMARY KEY (account_id, business_id)
 );
 
+-- Followers: one row per person who follows the owner, first seen by a follower check.
+-- baseline = 1 for people already following when tracking started (their follow date is unknown).
+CREATE TABLE IF NOT EXISTS follows (
+  owner_id TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  first_seen_at TEXT NOT NULL DEFAULT ${NOW},
+  baseline INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (owner_id, account_id)
+);
+CREATE INDEX IF NOT EXISTS idx_follows_account ON follows(account_id);
+-- Per-user follower check: daily schedule plus the last run's result.
+CREATE TABLE IF NOT EXISTS follower_sync (
+  owner_id TEXT PRIMARY KEY,
+  daily INTEGER NOT NULL DEFAULT 0,
+  next_at TEXT,
+  last_at TEXT,
+  last_new INTEGER,
+  last_note TEXT,
+  started_at TEXT
+);
+-- 1 when the score already knew the person follows the owner; a new follow re-scores them.
+ALTER TABLE ai_scores ADD COLUMN IF NOT EXISTS followed INTEGER;
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

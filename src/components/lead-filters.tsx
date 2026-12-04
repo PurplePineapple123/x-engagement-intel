@@ -14,6 +14,8 @@ export interface LeadFilterState {
   enrichment: "any" | "enriched" | "not" | "passed";
   email: boolean;
   minScore: number;
+  /** Follows you: any time, or newly followed within the last 7 / 30 days. */
+  followed: "any" | "yes" | "7" | "30";
 }
 
 export const NO_FILTERS: LeadFilterState = {
@@ -26,6 +28,7 @@ export const NO_FILTERS: LeadFilterState = {
   enrichment: "any",
   email: false,
   minScore: 0,
+  followed: "any",
 };
 
 export function activeFilterCount(f: LeadFilterState) {
@@ -37,7 +40,8 @@ export function activeFilterCount(f: LeadFilterState) {
     Number(f.website) +
     Number(f.enrichment !== "any") +
     Number(f.email) +
-    Number(f.minScore > 0)
+    Number(f.minScore > 0) +
+    Number((f.followed ?? "any") !== "any")
   );
 }
 
@@ -138,6 +142,20 @@ export function LeadFilters({
                 {SCORES.map((s) => (
                   <Chip key={s} on={value.minScore === s} onClick={() => set({ minScore: s })}>
                     {s ? `${s}+` : "Any"}
+                  </Chip>
+                ))}
+              </Row>
+              <Row label="Follows you">
+                {(
+                  [
+                    ["any", "Any"],
+                    ["yes", "Follows you"],
+                    ["7", "New this week"],
+                    ["30", "New this month"],
+                  ] as const
+                ).map(([v, l]) => (
+                  <Chip key={v} on={(value.followed ?? "any") === v} onClick={() => set({ followed: v })}>
+                    {l}
                   </Chip>
                 ))}
               </Row>
