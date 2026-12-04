@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, Loader2, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
+import { ArrowRight, ChevronDown, Copy, Loader2, AtSign, BarChart3, Building2, Check, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
 import Image from "next/image";
 import type { CSSProperties as _C, ReactNode } from "react";
 import { Mark, XLogo } from "@/components/brand";
@@ -22,7 +22,7 @@ const NAV = [
   { href: "#discovery", label: "Lead discovery" },
   { href: "#signals", label: "Signals" },
   { href: "#competitors", label: "Competitors" },
-  { href: "#outreach", label: "Enrich & send" },
+  { href: "#outreach", label: "Enrichment" },
   { href: "#faq", label: "FAQ" },
 ];
 
@@ -430,35 +430,42 @@ function CompetitorsCard() {
   );
 }
 
-/** Enrich and send: its own full-width section so it stands out. */
+/** LinkedIn has no icon in lucide, so a plain "in" mark stands in for it. */
+function InMark({ className = "" }: { className?: string }) {
+  return <span className={`inline-flex items-center justify-center rounded-[3px] bg-[#0a66c2] text-[8px] leading-none font-bold text-white ${className}`}>in</span>;
+}
+
+/** Enrichment: its own full-width section so it stands out. We find the details; you reach out. */
 function EnrichAndSend() {
-  const steps = [
+  const steps: { k: string; v: string; tone?: string }[] = [
     { k: "Website", v: "loopwise.io, from their bio" },
     { k: "Company", v: "Loopwise · B2B SaaS · ~40 people" },
     { k: "Fit", v: "Matches 3 of your rules · 8.5 / 10" },
-    { k: "Email", v: "jordan@loopwise.io" },
+    { k: "LinkedIn", v: "linkedin.com/in/jordanreyes", tone: "text-[#0a66c2]" },
+    { k: "Email", v: "jordan@loopwise.io", tone: "text-emerald-700" },
+  ];
+  const contacts = [
+    { icon: <InMark className="size-4" />, k: "LinkedIn", v: "linkedin.com/in/jordanreyes" },
+    { icon: <Mail className="size-4 text-emerald-600" />, k: "Work email", v: "jordan@loopwise.io" },
+    { icon: <MessageCircle className="size-4 text-sky-600" />, k: "On X", v: "@jordanreyes · replied to your post" },
   ];
   return (
     <section id="outreach" className="mx-auto max-w-[1120px] scroll-mt-20 px-3 py-6 sm:px-8 sm:py-10">
       <div className="relative overflow-hidden rounded-[28px] bg-[#15163a] px-5 py-12 text-white sm:px-12 sm:py-16">
         <div className="pointer-events-none absolute -top-40 -right-32 size-[480px] rounded-full bg-[#e48d7c]/25 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-48 -left-24 size-[420px] rounded-full bg-[#6d4a88]/40 blur-3xl" />
-        <div className="relative max-w-[620px]">
-          <div className="text-xs font-semibold tracking-wide text-white/60 uppercase">Enrich and send</div>
-          <h2 className="mt-3 text-[30px] leading-[1.1] font-semibold tracking-[-0.02em] text-balance sm:text-[42px]">Enrich a lead. Then start the conversation.</h2>
+        <div className="relative max-w-[640px]">
+          <div className="text-xs font-semibold tracking-wide text-white/60 uppercase">Enrichment</div>
+          <h2 className="mt-3 text-[30px] leading-[1.1] font-semibold tracking-[-0.02em] text-balance sm:text-[42px]">Enrich a lead. Get the details to reach them.</h2>
           <p className="mt-4 text-[15px] leading-relaxed text-white/70 sm:text-base">
-            One click finds their company, sizes them up against your rules and looks up a work email. Then reply on X, send a DM or email them, opening with the post they engaged with.
+            One click finds their company, sizes them up against your rules, and looks up their LinkedIn and work email. You reach out however you like.
           </p>
         </div>
 
-        <Reveal className="relative mt-10 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.1fr)] lg:items-center">
-          {/* 1. Enrich */}
+        <Reveal className="relative mt-10 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_auto_minmax(0,1fr)] lg:items-center">
+          {/* Enriching */}
           <div data-rv style={seq(0)} className="min-w-0 rounded-2xl bg-card p-4 text-foreground shadow-[0_30px_60px_-30px_rgba(0,0,0,0.7)] sm:p-5">
-            <div className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-              <span className="flex size-5 items-center justify-center rounded-full bg-foreground text-[11px] text-background">1</span>
-              Enrich
-            </div>
-            <div className="mt-3 flex items-center gap-3">
+            <div className="flex items-center gap-3">
               <Photo src="/landing/jordan.jpg" size={44} />
               <div className="min-w-0 flex-1 text-[14px] leading-tight">
                 <div className="truncate font-semibold">Jordan Reyes</div>
@@ -468,78 +475,68 @@ function EnrichAndSend() {
             </div>
             <ul className="mt-4 space-y-2">
               {steps.map((st, i) => (
-                <li key={st.k} data-rv style={seq(i * 2 + 1)} className="flex items-start gap-3 rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] sm:items-center">
+                <li key={st.k} data-rv style={seq(i * 1.6 + 1)} className="flex items-start gap-3 rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] sm:items-center">
                   <span className="relative mt-px inline-flex size-4 shrink-0 sm:mt-0">
-                    <Loader2 data-pending data-spin style={seq(i * 2 + 2)} className="absolute inset-0 size-4 text-muted-foreground" />
-                    <Check data-done style={seq(i * 2 + 2)} className="absolute inset-0 size-4 text-emerald-600" />
+                    <Loader2 data-pending data-spin style={seq(i * 1.6 + 2)} className="absolute inset-0 size-4 text-muted-foreground" />
+                    <Check data-done style={seq(i * 1.6 + 2)} className="absolute inset-0 size-4 text-emerald-600" />
                   </span>
-                  <span className="w-16 shrink-0 text-muted-foreground">{st.k}</span>
-                  <span className={`min-w-0 leading-snug font-medium sm:truncate ${st.k === "Email" ? "text-emerald-700" : ""}`}>{st.v}</span>
+                  <span className="w-[68px] shrink-0 text-muted-foreground">{st.k}</span>
+                  <span className={`min-w-0 leading-snug font-medium sm:truncate ${st.tone ?? ""}`}>{st.v}</span>
                 </li>
               ))}
+              <li data-rv style={seq(9.5)} className="flex items-center gap-3 rounded-xl border border-dashed border-border px-3 py-2.5 text-[13px] text-muted-foreground">
+                <span className="size-4 shrink-0" />
+                <span className="w-[68px] shrink-0">Phone</span>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium">Coming soon</span>
+              </li>
             </ul>
           </div>
 
-          <div data-rv style={seq(9)} className="hidden justify-center lg:flex">
+          <div data-rv style={seq(10)} className="hidden justify-center lg:flex">
             <span className="flex size-10 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/20">
               <ArrowRight className="size-4" />
             </span>
           </div>
 
-          {/* 2. Send */}
-          <div data-rv style={seq(10)} className="min-w-0 rounded-2xl bg-card p-4 text-foreground shadow-[0_30px_60px_-30px_rgba(0,0,0,0.7)] sm:p-5">
-            <div className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-              <span className="flex size-5 items-center justify-center rounded-full bg-foreground text-[11px] text-background">2</span>
-              Send
-            </div>
-            <div className="mt-3 inline-flex rounded-full bg-muted p-0.5 text-[12.5px] font-medium">
-              <span data-off="tab" style={seq(11)} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-muted-foreground">
-                <XLogo className="size-3" />
-                Reply
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-muted-foreground">
-                <MessageCircle className="size-3.5" />
-                DM
-              </span>
-              <span data-on="tab" style={seq(11)} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1">
-                <Mail className="size-3.5" />
-                Email
+          {/* The result */}
+          <div data-rv style={seq(10.5)} className="min-w-0 rounded-2xl bg-card p-4 text-foreground shadow-[0_30px_60px_-30px_rgba(0,0,0,0.7)] sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">Ways to reach Jordan</div>
+              <span data-pop style={seq(11)} className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200 ring-inset">
+                <Check className="size-3" />
+                Enriched
               </span>
             </div>
-            <div className="mt-3 overflow-hidden rounded-xl ring-1 ring-border">
-              <div className="flex gap-2 border-b border-border px-3 py-2 text-[12.5px]">
-                <span className="text-muted-foreground">To</span>
-                <span className="font-medium">jordan@loopwise.io</span>
-              </div>
-              <div className="flex gap-2 border-b border-border px-3 py-2 text-[12.5px]">
-                <span className="text-muted-foreground">Subject</span>
-                <span className="font-medium">Your question about pricing</span>
-              </div>
-              <div className="px-3 py-3 text-[13px] leading-relaxed">
-                <div data-rv style={seq(12)} className="mb-2.5 flex items-start gap-1.5 rounded-lg bg-sky-50 px-2.5 py-1.5 text-[12px] text-sky-800 ring-1 ring-sky-200 ring-inset">
-                  <MessageCircle className="mt-0.5 size-3.5 shrink-0" />
-                  <span className="sm:truncate">They replied: “How are you pricing this? We&apos;re looking at options for Q1.”</span>
-                </div>
-                <p data-rv style={seq(13)}>
-                  Hi Jordan, saw your question on my onboarding post. Happy to walk you through pricing. Got 15 minutes this week?
-                </p>
-              </div>
-            </div>
-            <div data-rv style={seq(14)} className="mt-3 flex items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                <Download className="size-3.5" />
-                Or export your list to CSV
-              </span>
-              <span data-ping style={seq(15)} className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-foreground px-4 py-2 text-[13px] font-semibold whitespace-nowrap text-background">
-                Open in mail
-                <ArrowRight className="size-3.5" />
-              </span>
+            <ul className="mt-3 divide-y divide-border overflow-hidden rounded-xl ring-1 ring-border">
+              {contacts.map((c, i) => (
+                <li key={c.k} data-rv style={seq(11.5 + i * 0.7)} className="flex items-center gap-3 px-3 py-2.5">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">{c.icon}</span>
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="text-[11.5px] text-muted-foreground">{c.k}</div>
+                    <div className="truncate text-[13px] font-medium">{c.v}</div>
+                  </div>
+                  <Copy className="size-3.5 shrink-0 text-muted-foreground" />
+                </li>
+              ))}
+            </ul>
+            <div data-rv style={seq(14)} className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="mr-1 text-muted-foreground">Reach out:</span>
+              {[
+                { icon: <XLogo className="size-3" />, t: "Reply on X" },
+                { icon: <MessageCircle className="size-3.5" />, t: "DM on X" },
+                { icon: <Mail className="size-3.5" />, t: "Email" },
+              ].map((a) => (
+                <span key={a.t} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium ring-1 ring-border">
+                  {a.icon}
+                  {a.t}
+                </span>
+              ))}
             </div>
           </div>
         </Reveal>
 
         <div className="relative mt-8 flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-white/70">
-          {["Company and work email lookup", "Reply, DM or email in one click", "CSV export for your CRM", "Ask for leads in Claude, ChatGPT and Cursor"].map((t) => (
+          {["Company, LinkedIn and work email lookup", "CSV export for your CRM", "Ask for leads in Claude, ChatGPT and Cursor"].map((t) => (
             <span key={t} className="inline-flex items-center gap-1.5">
               <Check className="size-3.5 text-emerald-400" />
               {t}
@@ -573,8 +570,8 @@ const FAQS: { q: string; a: string }[] = [
     a: "Add your website and AI drafts your ideal customer, which you can edit. Each person's profile is then scored against it and sorted into Qualified, Maybe or Not a fit, with a short reason you can check. You can correct any verdict.",
   },
   {
-    q: "Can I get their email?",
-    a: "Yes. Enrich a lead and we find their company and look up a work email when one is available. Then reply on X, send a DM or email them, or export the list to CSV.",
+    q: "Can I get their email or LinkedIn?",
+    a: "Yes. Enrich a lead and we find their company and look up their LinkedIn and a work email when one is available. Phone numbers are coming soon. From there you reach out yourself, on X, LinkedIn or email, or export the list to CSV.",
   },
   {
     q: "Can I find leads on my competitors' posts?",
