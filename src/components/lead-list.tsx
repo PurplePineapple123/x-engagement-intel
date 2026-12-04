@@ -13,7 +13,7 @@ import { RichText } from "./x-post-card";
 import { LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LeadDrawer, loadTrail } from "./lead-drawer";
-import { ScoreBar, VerdictToggle, type Verdict } from "./verdict";
+import { OpenOnX, VerdictMenu, verdictForKey, type Verdict } from "./verdict";
 
 const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
   { value: "qualified", label: "Qualified", dot: "bg-emerald-500" },
@@ -241,6 +241,10 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       apply({ id: r.account_id, verdict: v });
       await userVerdictAction(r.account_id, v);
     });
+  const correctRef = useRef(correct);
+  useEffect(() => {
+    correctRef.current = correct;
+  });
 
   // ---- quick view ----
   const openRow = openId ? rows.find((r) => r.account_id === openId) : undefined;
@@ -293,11 +297,30 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       } else if (e.key === "k" || (openId && e.key === "ArrowUp")) {
         e.preventDefault();
         step(-1);
+      } else if (openId && verdictForKey(e.key)) {
+        // 1 / 2 / 3: Qualified / Maybe / Not a fit for the lead in the quick view.
+        const row = rows.find((r) => r.account_id === openId);
+        if (row?.ai_verdict) {
+          e.preventDefault();
+          correctRef.current(row, verdictForKey(e.key)!);
+        }
+      } else if (openId && e.key === "e") {
+        const t = document.querySelector<HTMLButtonElement>("[data-lead-drawer] [data-enrich-trigger]");
+        if (t && !t.disabled) {
+          e.preventDefault();
+          t.click();
+        }
+      } else if (openId && e.key === "o") {
+        const row = rows.find((r) => r.account_id === openId);
+        if (row) {
+          e.preventDefault();
+          window.open(`https://x.com/${row.username}`, "_blank", "noopener,noreferrer");
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openId, step]);
+  }, [openId, step, rows]);
   // Clicking anywhere that isn't the panel or a lead card closes it.
   useEffect(() => {
     if (!openId) return;
@@ -394,7 +417,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
         </label>
       </div>
 
-      <ul ref={listRef} style={minH ? { minHeight: minH } : undefined} className="divide-y divide-border self-start overflow-hidden rounded-xl border border-border bg-card">
+      <ul ref={listRef} style={minH ? { minHeight: minH } : undefined} className="divide-y divide-border self-start rounded-xl border border-border bg-card [&>li:first-child]:rounded-t-xl [&>li:last-child]:rounded-b-xl">
         {visible.map((r) => {
           const v = verdictOf(r);
           const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
@@ -418,7 +441,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
               }}
               aria-current={openId === r.account_id || undefined}
               className={cn(
-                "grid cursor-pointer grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 transition-colors",
+                "group/lead grid cursor-pointer grid-cols-[1fr_auto] gap-x-4 px-5 py-4 transition-colors",
                 openId === r.account_id ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]" : "hover:bg-muted/30",
               )}>
               <div className="flex min-w-0 gap-3">
@@ -497,7 +520,6 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                         on {r.post_ids.split(",").length === 1 ? (postLabels[r.post_ids] ?? "1 post") : `${r.post_ids.split(",").length} posts`}
                       </span>
                     )}
-                    {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
                     <TrailBadge r={r} showCount={!postLabels} />
                   </div>
                   <EnrichProgress id={r.account_id} />
@@ -505,21 +527,21 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                 </div>
               </div>
 
-              <div className="flex flex-col items-end gap-2">
-                {r.ai_score != null && v && <ScoreBar score={r.ai_score} verdict={v} />}
-                {r.ai_verdict && <VerdictToggle value={v} ai={r.ai_verdict as Verdict} onChange={(k) => correct(r, k)} />}
-                {enrich && r.source === "live" && !r.protected && (
-                  <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
-                )}
-                {r.source === "live" && (
-                  <a
-                    href={`https://x.com/${r.username}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    Open on X <ExternalLink className="size-3" />
-                  </a>
+              {/* One quiet row: icon actions that surface on hover (always on the open lead), then the verdict pill. */}
+              <div className="flex items-center gap-0.5 self-start">
+                <div
+                  className={cn(
+                    "flex items-center gap-0.5 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/lead:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:has-[[aria-expanded=true]]:opacity-100",
+                    openId === r.account_id && "[@media(hover:hover)]:opacity-100",
+                  )}
+                >
+                  {enrich && r.source === "live" && !r.protected && (
+                    <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="icon" />
+                  )}
+                  {r.source === "live" && <OpenOnX username={r.username} />}
+                </div>
+                {r.ai_verdict && (
+                  <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} className="ml-1" />
                 )}
               </div>
             </li>

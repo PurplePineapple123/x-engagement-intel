@@ -6,6 +6,7 @@ import { Check, CircleDashed, Copy, Loader2, Sparkles, TriangleAlert } from "luc
 import { enrichRuns, useEnrichRuns, type Step } from "./enrich-runs";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ICON_BUTTON, Tip } from "./verdict";
 import { enrichAction } from "@/app/actions";
 
 export interface EnrichConfig {
@@ -51,7 +52,18 @@ export function friendlyError(raw: string) {
 }
 
 /** Enrich one or more leads: first click shows the worst-case cost, second click runs it. */
-export function EnrichButton({ ids, config, label = "Enrich", size = "sm" }: { ids: string[]; config: EnrichConfig; label?: string; size?: "sm" | "xs" }) {
+export function EnrichButton({
+  ids,
+  config,
+  label = "Enrich",
+  size = "sm",
+}: {
+  ids: string[];
+  config: EnrichConfig;
+  label?: string;
+  /** "icon": a quiet icon-only button with a tooltip, for lead cards and the quick view. */
+  size?: "sm" | "xs" | "icon";
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
@@ -76,34 +88,7 @@ export function EnrichButton({ ids, config, label = "Enrich", size = "sm" }: { i
       router.refresh();
     });
   };
-  return (
-    <div className="relative inline-block">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        disabled={!n && !busy}
-        className={cn(
-          "relative inline-flex items-center gap-1 overflow-hidden rounded-md border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40",
-          size === "xs" ? "px-2 py-1 text-xs" : "px-3 py-1.5 text-sm",
-        )}
-      >
-        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-        {busy ? (batch.length > 1 ? `Enriching ${done} of ${batch.length}` : "Enriching…") : label}
-        {busy && batch.length > 1 && (
-          <span className="absolute inset-x-0 bottom-0 h-0.5 bg-muted">
-            <span className="block h-full bg-emerald-500 transition-all" style={{ width: `${Math.max(4, (done / batch.length) * 100)}%` }} />
-          </span>
-        )}
-      </button>
-      {msg && !open && batch.length > 1 && (
-        <div className="absolute right-0 top-full z-10 mt-1 w-64 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800">
-          {friendlyError(msg)}{" "}
-          <button className="underline" onClick={() => setMsg(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
-      {open && (
+  const confirm = (
         <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
           <div className="mb-2 font-medium">
             Worst-case cost{n > 1 ? ` for ${n} leads` : ""} (later steps only run if a lead passes)
@@ -134,7 +119,58 @@ export function EnrichButton({ ids, config, label = "Enrich", size = "sm" }: { i
             </Button>
           </div>
         </div>
+  );
+  if (size === "icon") {
+    const step = runs.steps[ids[0]];
+    const running = busy || (step != null && step !== "done");
+    return (
+      <div className="relative inline-flex">
+        <Tip label={running ? "Enriching…" : label} hint="E" hide={open}>
+          <button
+            type="button"
+            data-enrich-trigger
+            onClick={() => setOpen((o) => !o)}
+            disabled={!n}
+            aria-label={label}
+            aria-expanded={open}
+            className={cn(ICON_BUTTON, open && "bg-muted text-foreground", running && "text-violet-600")}
+          >
+            {running ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+          </button>
+        </Tip>
+        {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
+        {open && confirm}
+      </div>
+    );
+  }
+  return (
+    <div className="relative inline-block">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        disabled={!n && !busy}
+        className={cn(
+          "relative inline-flex items-center gap-1 overflow-hidden rounded-md border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40",
+          size === "xs" ? "px-2 py-1 text-xs" : "px-3 py-1.5 text-sm",
+        )}
+      >
+        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+        {busy ? (batch.length > 1 ? `Enriching ${done} of ${batch.length}` : "Enriching…") : label}
+        {busy && batch.length > 1 && (
+          <span className="absolute inset-x-0 bottom-0 h-0.5 bg-muted">
+            <span className="block h-full bg-emerald-500 transition-all" style={{ width: `${Math.max(4, (done / batch.length) * 100)}%` }} />
+          </span>
+        )}
+      </button>
+      {msg && !open && batch.length > 1 && (
+        <div className="absolute right-0 top-full z-10 mt-1 w-64 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+          {friendlyError(msg)}{" "}
+          <button className="underline" onClick={() => setMsg(null)}>
+            Dismiss
+          </button>
+        </div>
       )}
+      {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
+      {open && confirm}
     </div>
   );
 }
