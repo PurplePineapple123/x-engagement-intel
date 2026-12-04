@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { ArrowDownUp, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
@@ -125,15 +125,32 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   const [shown, setShown] = useState<Set<string>>(
     () => new Set(counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
   );
-  const toggle = (k: string) =>
+  const toggle = (k: string) => {
+    hold();
     setShown((prev) => {
       const next = new Set(prev);
       if (next.has(k)) next.delete(k);
       else next.add(k);
       return next;
     });
+  };
   const [q, setQ] = useState("");
-  const [filters, setFilters] = useState<LeadFilterState>(NO_FILTERS);
+  const [filters, setFiltersRaw] = useState<LeadFilterState>(NO_FILTERS);
+  // Keep the list at least as tall as it was before a filter change, so a shorter result
+  // doesn't shrink the page under the cursor and make the browser jump the scroll position.
+  const listRef = useRef<HTMLUListElement>(null);
+  const [minH, setMinH] = useState(0);
+  const hold = () => {
+    const el = listRef.current;
+    if (!el) return;
+    // Only as tall as needed to keep the current viewport filled; no long blank card below.
+    const needed = window.scrollY + window.innerHeight - (el.getBoundingClientRect().top + window.scrollY);
+    setMinH(Math.max(0, Math.min(el.offsetHeight, needed)));
+  };
+  const setFilters: typeof setFiltersRaw = (v) => {
+    hold();
+    setFiltersRaw(v);
+  };
   const [sort, setSort] = useState<SortKey>("fit");
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
@@ -254,14 +271,17 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              hold();
+              setQ(e.target.value);
+            }}
             placeholder="Search name, role, company, bio"
             className="h-9 w-72 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
           />
         </label>
       </div>
 
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+      <ul ref={listRef} style={minH ? { minHeight: minH } : undefined} className="divide-y divide-border self-start overflow-hidden rounded-xl border border-border bg-card">
         {visible.map((r) => {
           const v = verdictOf(r);
           const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
