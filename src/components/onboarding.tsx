@@ -388,6 +388,7 @@ export function Onboarding(props: {
                 ) : null}
                 {comp.status !== "loading" && (
                   <CompetitorPicker
+                    live={props.live}
                     suggestions={comp.suggestions}
                     onChange={(next) => setComp((c) => ({ ...c, status: "done", suggestions: next }))}
                     selected={chosen2}

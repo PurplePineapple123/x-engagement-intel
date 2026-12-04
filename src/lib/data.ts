@@ -991,6 +991,91 @@ export async function listCompetitorPosts(businessId: number, opts: { competitor
 const cleanHandle = (v: string) =>
   v.trim().replace(/^@/, "").replace(/^(https?:\/\/)?(www\.)?(x|twitter)\.com\//i, "").split(/[/?#]/)[0];
 
+export interface AccountHit {
+  username: string;
+  name: string | null;
+  avatar_url: string | null;
+  followers: number | null;
+  verified: boolean;
+  /** Where the app already knows it from; "x" when it came from X's user search. */
+  from: "suggested" | "lead" | "follower" | "x";
+  tracked: boolean;
+  protected: boolean;
+}
+
+/** What X's user search accepts: letters, digits, underscores, apostrophes and spaces, 1-50 chars. */
+export function accountQuery(input: string) {
+  const v = input.trim();
+  const handle = /^(@|https?:\/\/|(www\.)?(x|twitter)\.com\/)/i.test(v) ? cleanHandle(v) : v;
+  return handle.replace(/[^A-Za-z0-9_' ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 50);
+}
+
+export const ACCOUNT_SEARCH_MAX = 5;
+
+/**
+ * Typeahead for adding a competitor. Accounts the app already holds (AI suggestions, your leads, your followers)
+ * match for free; with `x`, X's user search adds up to ACCOUNT_SEARCH_MAX more ($0.01 each, repeats today free).
+ */
+export async function searchAccounts(input: string, opts: { x: boolean }): Promise<{ known: AccountHit[]; x: AccountHit[] | null; xError?: string }> {
+  const query = accountQuery(input);
+  if (query.length < 2) return { known: [], x: null };
+  const owner = await requireUser();
+  const mode = await dataMode();
+  const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const rows = await q<Omit<AccountHit, "tracked" | "verified" | "protected"> & { verified: number; protected: number; rank: number }>(
+    `SELECT DISTINCT ON (LOWER(username)) username, name, avatar_url, followers, verified, protected, "from", rank FROM (
+       SELECT s.username, s.name, s.avatar_url, s.followers, s.verified, 0 AS protected, 'suggested' AS "from", 0 AS rank
+         FROM competitor_suggestions s WHERE s.owner_id = $1 AND s.source = $2 AND s.dismissed = 0 AND (s.username ILIKE $3 OR s.name ILIKE $3 OR s.company ILIKE $3)
+       UNION ALL
+       SELECT a.username, a.name, a.avatar_url, a.followers, a.verified, a.protected, 'lead', 1
+         FROM accounts a WHERE a.source = $2 AND (a.username ILIKE $3 OR a.name ILIKE $3)
+          AND EXISTS (SELECT 1 FROM engagements e JOIN posts p ON p.id = e.post_id WHERE e.account_id = a.id AND p.owner_id = $1)
+       UNION ALL
+       SELECT a.username, a.name, a.avatar_url, a.followers, a.verified, a.protected, 'follower', 2
+         FROM follows f JOIN accounts a ON a.id = f.account_id WHERE f.owner_id = $1 AND a.source = $2 AND (a.username ILIKE $3 OR a.name ILIKE $3)
+     ) k ORDER BY LOWER(username), rank`,
+    [owner.id, mode, like],
+  );
+  const tracked = new Set(
+    (await q<{ u: string }>("SELECT LOWER(username) AS u FROM competitors WHERE owner_id = $1 AND source = $2", [owner.id, mode])).map((r) => r.u),
+  );
+  const mine = owner.username.toLowerCase();
+  const stem = query.toLowerCase().replace(/ /g, "");
+  const pre = { test: (u: string) => u.toLowerCase().startsWith(stem) };
+  const known = rows
+    .filter((r) => r.username.toLowerCase() !== mine)
+    .map((r) => ({ ...r, verified: Boolean(r.verified), protected: Boolean(r.protected), tracked: tracked.has(r.username.toLowerCase()) }))
+    // Handle-prefix matches first, then the bigger account.
+    .sort((a, b) => Number(pre.test(b.username)) - Number(pre.test(a.username)) || (b.followers ?? 0) - (a.followers ?? 0))
+    .slice(0, 6)
+    .map(({ username, name, avatar_url, followers, verified, from, tracked, protected: p }) => ({ username, name, avatar_url, followers, verified, from, tracked, protected: p }));
+
+  if (!opts.x) return { known, x: null };
+  try {
+    const s = await source();
+    const found = await s.searchUsers(query, ACCOUNT_SEARCH_MAX);
+    const seen = new Set(known.map((k) => k.username.toLowerCase()));
+    const x = found
+      .filter((u) => u.username.toLowerCase() !== mine && !seen.has(u.username.toLowerCase()))
+      .map((u) => ({
+        username: u.username,
+        name: u.name,
+        avatar_url: u.avatarUrl,
+        followers: u.followers,
+        verified: u.verified,
+        from: "x" as const,
+        tracked: tracked.has(u.username.toLowerCase()),
+        protected: u.protected,
+      }));
+    return { known, x };
+  } catch (e) {
+    console.error("account search", e);
+    const msg = e instanceof Error ? e.message : "";
+    const xError = /limit|credit|budget/i.test(msg) && !/rate/i.test(msg) ? "X search is paused: your spend limit is reached." : /429|Rate limited/i.test(msg) ? "X search is busy. Try again in a minute." : /disabled|Connect your X/i.test(msg) ? "X search is off in this mode." : "X search didn't answer. Press Enter to look up the handle.";
+    return { known, x: [], xError };
+  }
+}
+
 /** Looks the account up on X (one user read), saves it, then loads its newest posts. */
 export async function addCompetitor(input: string, company: string | null) {
   const handle = cleanHandle(input);

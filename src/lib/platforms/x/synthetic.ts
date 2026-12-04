@@ -324,6 +324,29 @@ export class SyntheticXSource implements EngagementSource {
     };
   }
 
+  async searchUsers(query: string, maxResults: number): Promise<PlatformProfile[]> {
+    const base = query.toLowerCase().replace(/[^a-z0-9_]+/g, "").slice(0, 10) || "acct";
+    const handles = [base, `${base}hq`, `${base}_app`, `get${base}`, `${base}labs`, `the${base}`].slice(0, maxResults);
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/search", status: 200, usage: { userReads: handles.length } });
+    return Promise.all(handles.map(async (h) => (await this.userByUsernameQuiet(h))!));
+  }
+
+  /** userByUsername without its own ledger row (search already recorded the reads). */
+  private async userByUsernameQuiet(h: string): Promise<PlatformProfile | null> {
+    const n = [...h].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 100000;
+    return {
+      platformUserId: String(4000000000000000000n + BigInt(n)),
+      username: h,
+      name: h.replace(/[_\d]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim() || h,
+      bio: "Demo account (synthetic data).",
+      website: null,
+      avatarUrl: null,
+      followers: 5000 + (n % 90000),
+      verified: n % 3 === 0,
+      protected: false,
+    };
+  }
+
   async userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]> {
     const r = rng(Number(user.platformUserId.slice(-6)));
     const texts = [

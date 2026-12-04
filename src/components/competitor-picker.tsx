@@ -10,6 +10,7 @@ import { addSuggestionAction, dismissSuggestionAction, findCompetitorsAction, tr
 import type { CompetitorSuggestion } from "@/lib/competitor-ai";
 import { cn, compact } from "@/lib/utils";
 import { Avatar } from "./avatar";
+import { AccountSearch } from "./account-search";
 
 /** Groups suggestions by company, in the order Claude gave them. */
 function byCompany(list: CompetitorSuggestion[]) {
@@ -33,6 +34,8 @@ export function CompetitorPicker(props: {
   hideAdd?: boolean;
   /** Show the × that hides a suggestion for good (Competitors page). */
   dismissable?: boolean;
+  /** Live mode: the add box's search shows X costs. */
+  live?: boolean;
 }) {
   const [handle, setHandle] = useState("");
   const [company, setCompany] = useState("");
@@ -143,7 +146,13 @@ export function CompetitorPicker(props: {
               if (handle.trim()) add();
             }}
           >
-            <Input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder={open.length ? "Missing one? @handle" : "@handle or profile URL"} className="h-8 min-w-0 flex-1 text-[13px]" />
+            <AccountSearch
+              value={handle}
+              onChange={setHandle}
+              placeholder={open.length ? "Missing one? Search or @handle" : "Search accounts or @handle"}
+              live={Boolean(props.live)}
+              className="h-8 min-w-0 flex-1 [&_input]:text-[13px]"
+            />
             <Input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company (optional)" className="h-8 w-36 text-[13px]" />
             <button type="submit" className={control} disabled={pending || !handle.trim()}>
               {pending ? <Loader2 className="animate-spin" /> : <Plus />} Add
