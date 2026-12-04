@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
@@ -8,6 +8,9 @@ const GAP = 8;
 const EDGE = 8;
 /** Measured and placed before paint; hidden until then so it never flashes at the corner. */
 const HIDDEN = { top: 0, left: 0, visibility: "hidden" } as const;
+const noop = () => () => {};
+/** False during server render and hydration, true after: a panel that starts open (e.g. ?scan=1) mounts without a mismatch. */
+const useHydrated = () => useSyncExternalStore(noop, () => true, () => false);
 
 /**
  * A panel anchored to a trigger, rendered in document.body so no card, sticky bar,
@@ -27,9 +30,10 @@ export function Popover(props: {
 }) {
   const { anchor, open, onClose, align = "end" } = props;
   const panel = useRef<HTMLDivElement>(null);
+  const hydrated = useHydrated();
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || !hydrated) return;
     const place = () => {
       const a = anchor.current?.getBoundingClientRect();
       const p = panel.current;
@@ -68,9 +72,9 @@ export function Popover(props: {
       window.removeEventListener("resize", place);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open, anchor, align, onClose]);
+  }, [open, hydrated, anchor, align, onClose]);
 
-  if (!open || typeof document === "undefined") return null;
+  if (!open || !hydrated) return null;
   return createPortal(
     <>
       <div className="fixed inset-0 z-[60]" onClick={onClose} aria-hidden />
