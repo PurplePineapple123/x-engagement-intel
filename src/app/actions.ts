@@ -35,7 +35,7 @@ import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type
 import { proposeEdit, proposeFromWebsite, proposeRecalibration } from "@/lib/icp-ai";
 import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
 import type { Business } from "@/lib/data";
-import { findEmailFor } from "@/lib/enrichment";
+import { findEmailFor, findLinkedInFor } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
 import { setFollowerDaily } from "@/lib/followers";
 import { addSuggestion, dismissSuggestion, findCompetitors, trackSuggestions, type CompetitorSuggestion } from "@/lib/competitor-ai";
@@ -155,6 +155,19 @@ export async function findEmailAction(accountId: string): Promise<ActionResult &
     return e.email ? `Found ${e.email}.` : "No email found.";
   });
   return { ...r, email };
+}
+
+export async function findLinkedInAction(accountId: string): Promise<ActionResult & { url?: string | null }> {
+  let url: string | null = null;
+  const r = await run(async () => {
+    const biz = await activeBusiness();
+    const mine = await audience({ businessId: biz.id });
+    if (!mine.some((m) => m.account_id === accountId)) throw new Error("Unknown lead.");
+    const e = await findLinkedInFor(accountId, biz);
+    url = e.linkedin_url ?? null;
+    return url ? "Found their LinkedIn." : "No LinkedIn found.";
+  });
+  return { ...r, url };
 }
 
 export async function saveBusinessAction(form: FormData): Promise<ActionResult> {

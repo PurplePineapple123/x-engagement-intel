@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
  * /api/enrich/progress; each lead leaves the running set the moment the server says it's done (or failed),
  * so a spinner can never outlive its result.
  */
-export type Step = "queued" | "crawl" | "rules" | "posts" | "email" | "done";
+export type Step = "queued" | "crawl" | "rules" | "posts" | "email" | "linkedin" | "done";
 
 interface State {
   running: ReadonlySet<string>;

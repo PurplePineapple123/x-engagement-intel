@@ -840,6 +840,82 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
   }
 });
 
+test("LinkedIn lookup: free sources first, People Data Labs only for passes and only when needed", async () => {
+  const en = await import("../src/lib/enrichment");
+  assert.equal(en.normalizeLinkedIn("linkedin.com/in/ada-l"), "https://www.linkedin.com/in/ada-l");
+  assert.equal(en.normalizeLinkedIn("https://uk.linkedin.com/in/ada-l/"), "https://www.linkedin.com/in/ada-l");
+  assert.equal(en.normalizeLinkedIn("ada-l"), "https://www.linkedin.com/in/ada-l", "Hunter can give a bare handle");
+  assert.equal(en.normalizeLinkedIn("https://www.linkedin.com/company/acme"), null);
+  assert.equal(en.linkedInIn("Founder. linkedin.com/in/ada-l and x"), "https://www.linkedin.com/in/ada-l");
+  assert.equal(en.soleLinkedIn("team: linkedin.com/in/a linkedin.com/in/b"), null, "a team page could be anyone's");
+
+  const biz = await m.data.activeBusiness();
+  const leads = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).filter((r) => !r.protected);
+  const id = leads[1].account_id;
+  const pdl: string[] = [];
+  let pdlUrl: string | null = "https://www.linkedin.com/in/ada-pdl";
+  let hunterLi: string | null = null;
+  let pageText = "Our iOS app";
+  const base = {
+    crawl: async () => ({ markdown: pageText, finalUrl: "https://www.acme.com/", title: "Acme" }),
+    judge: async ({ rules, page }: { rules: { when: string }[]; page: string }) => ({ company_name: "Acme", summary: "s", rules: rules.map((r, i) => ({ n: i + 1, matched: /mobile app/i.test(r.when) && /app/.test(page), evidence: null })), first_name: "Ada", last_name: "Lovelace", costUsd: 0.001, model: "t" }),
+    posts: async () => [],
+    email: async () => ({ email: "ada@acme.com", score: 90, status: "valid", charged: true, linkedin: hunterLi }),
+    linkedin: async (a: { username: string; name: string | null; domain: string | null }) => (pdl.push(`${a.username}|${a.name}|${a.domain}`), { url: pdlUrl, likelihood: 8, charged: Boolean(pdlUrl) }),
+  };
+  en.setEnrichmentProvidersForTests(base);
+  await m.db.q("UPDATE accounts SET website = 'acme.com', bio = 'Building Acme' WHERE id = $1", [id]);
+  try {
+    const a = await en.enrichLead(id, biz, { testing: true });
+    assert.equal(a.status, "passed");
+    assert.equal(a.linkedin_url, "https://www.linkedin.com/in/ada-pdl");
+    assert.equal(a.linkedin_source, "pdl");
+    assert.equal(a.linkedin_outcome, "found");
+    assert.equal(pdl.length, 1);
+    assert.match(pdl[0], /\|Ada Lovelace\|acme\.com$/, "PDL gets their X handle, name and company domain");
+
+    // Hunter already returned it: no PDL call.
+    pdl.length = 0;
+    hunterLi = "ada-hunter";
+    const h = await en.enrichLead(id, biz, { testing: true });
+    assert.equal(h.linkedin_url, "https://www.linkedin.com/in/ada-hunter");
+    assert.equal(h.linkedin_source, "hunter");
+    assert.equal(pdl.length, 0);
+
+    // Their own site links exactly one profile: free, no PDL.
+    hunterLi = null;
+    pageText = "Our iOS app. Founder: https://www.linkedin.com/in/ada-site";
+    const s2 = await en.enrichLead(id, biz, { testing: true });
+    assert.equal(s2.linkedin_url, "https://www.linkedin.com/in/ada-site");
+    assert.equal(s2.linkedin_source, "profile");
+    assert.equal(pdl.length, 0);
+
+    // PDL has no match: nothing charged, says so.
+    pageText = "Our iOS app";
+    pdlUrl = null;
+    const cost0 = (await en.enrichLead(id, biz, { testing: true }));
+    assert.equal(cost0.linkedin_url ?? null, null);
+    assert.equal(cost0.linkedin_outcome, "not_found");
+    assert.ok(cost0.steps.some((st) => /no LinkedIn match/i.test(st)));
+
+    // Below the pass score: no lookup, but "Find LinkedIn" can still run on demand.
+    pageText = "A blog";
+    pdl.length = 0;
+    pdlUrl = "https://www.linkedin.com/in/ada-pdl";
+    const below = await en.enrichLead(id, biz, { testing: true });
+    assert.equal(below.status, "below_threshold");
+    assert.equal(below.linkedin_outcome, "not_passed");
+    assert.equal(pdl.length, 0);
+    const found = await en.findLinkedInFor(id, biz, { testing: true });
+    assert.equal(found.linkedin_url, "https://www.linkedin.com/in/ada-pdl");
+    assert.equal(pdl.length, 1);
+    const row = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === id)!;
+    assert.equal(JSON.parse(row.enrichment!).linkedin_url, "https://www.linkedin.com/in/ada-pdl", "saved");
+  } finally {
+    en.setEnrichmentProvidersForTests(null);
+  }
+});
+
 test("bio handles and websites: company @s are found, own handle and emails ignored", async () => {
   const web = await import("../src/lib/web");
   assert.deepEqual(web.bioHandles({ username: "me", bio: "Founder @Acme (prev @stripe). Ping @me or me@mail.com" }), ["Acme", "stripe"]);

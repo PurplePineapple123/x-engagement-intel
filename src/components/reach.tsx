@@ -2,8 +2,8 @@
 
 import { Download, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import type { AudienceItem } from "./audience-table";
-import { canFindEmail, EmailChip, emailState, EnrichButton, FindEmailButton, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
-import { XLogo } from "./verdict";
+import { canFindEmail, canFindLinkedIn, EmailChip, emailState, EnrichButton, FindEmailButton, FindLinkedInButton, LinkedInChip, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { LinkedInLogo, XLogo } from "./verdict";
 import { cn } from "@/lib/utils";
 import { control } from "@/components/ui/control";
 import { domainOf, websiteFor } from "@/lib/web";
@@ -63,6 +63,20 @@ export function ContactRows({ r, e, config }: { r: AudienceItem; e: EnrichmentVi
         )}
       </dd>
 
+      <dt className="text-xs text-muted-foreground">LinkedIn</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-2">
+        {e?.linkedin_url ? (
+          <LinkedInChip url={e.linkedin_url} />
+        ) : e ? (
+          <>
+            <span className="text-xs text-muted-foreground">{noLinkedInText(e)}</span>
+            {canFindLinkedIn(e) && <FindLinkedInButton id={r.account_id} config={config} />}
+          </>
+        ) : (
+          <span className="text-xs text-muted-foreground">Not looked up</span>
+        )}
+      </dd>
+
       <dt className="text-xs text-muted-foreground">Phone</dt>
       <dd>
         <span
@@ -74,6 +88,19 @@ export function ContactRows({ r, e, config }: { r: AudienceItem; e: EnrichmentVi
       </dd>
     </dl>
   );
+}
+
+function noLinkedInText(e: EnrichmentView) {
+  switch (e.linkedin_outcome) {
+    case "not_found":
+      return "No LinkedIn match found";
+    case "not_passed":
+      return "Not looked up: they didn't pass your rules";
+    case "off":
+      return "LinkedIn lookup is off";
+    default:
+      return "Not looked up";
+  }
 }
 
 /** The quick view's footer: ways to reach them. You write and send everything yourself. */
@@ -96,8 +123,13 @@ export function ReachBar({ r, e }: { r: AudienceItem; e: EnrichmentView | null }
             <Mail /> Email
           </a>
         )}
+        {e?.linkedin_url && (
+          <a href={e.linkedin_url} target="_blank" rel="noreferrer" className={outline} title="Opens their LinkedIn profile">
+            <LinkedInLogo className="text-[#0A66C2]" /> LinkedIn
+          </a>
+        )}
       </div>
-      <p className="mt-1.5 text-[11px] text-muted-foreground">Nothing is sent for you. These open X or your mail app.</p>
+      <p className="mt-1.5 text-[11px] text-muted-foreground">Nothing is sent for you. These open X, LinkedIn or your mail app.</p>
     </div>
   );
 }
@@ -134,6 +166,7 @@ export function leadsCsv(rows: AudienceItem[], parse: (r: AudienceItem) => Enric
     "Website",
     "Email",
     "Email type",
+    "LinkedIn",
     "Verdict",
     "AI score",
     "Fit (enrichment)",
@@ -160,6 +193,7 @@ export function leadsCsv(rows: AudienceItem[], parse: (r: AudienceItem) => Enric
       site,
       e?.email,
       e?.email ? (e.email_kind === "inbox" ? "company inbox" : "person") : "",
+      e?.linkedin_url,
       verdict === "not" ? "not a fit" : verdict,
       r.ai_score,
       e ? { passed: "passed", below_threshold: "below pass score", discarded: "ruled out", no_website: "no website", error: "" }[e.status] : "",
@@ -169,7 +203,7 @@ export function leadsCsv(rows: AudienceItem[], parse: (r: AudienceItem) => Enric
         .filter(Boolean)
         .map((t) => SIGNAL_LABEL[t] ?? t)
         .join(", "),
-      e?.email ? "Email, DM on X" : "DM on X",
+      [e?.email && "Email", "DM on X", e?.linkedin_url && "LinkedIn"].filter(Boolean).join(", "),
       r.source === "live" ? dmHref(r.account_id) : "",
       r.ai_reason,
       r.bio?.replace(/\s+/g, " "),

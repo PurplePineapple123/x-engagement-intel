@@ -55,6 +55,7 @@ export default function PrivacyPage() {
           <li>Anthropic (Claude), to score leads and draft your ideal customer profile. It receives public profile fields, reply and quote text, and your business description.</li>
           <li>Firecrawl, to read a company&apos;s public website when you enrich a lead or set up your profile.</li>
           <li>Hunter, to look up a work email, only when you enrich a lead that fits your profile.</li>
+          <li>People Data Labs, to find a lead<li>Hunter, to look up a work email, only when you enrich a lead that fits your profile.</li>apos;s public LinkedIn profile from their X handle, name and company, only when you enrich a lead that fits your profile.</li>
           <li>Vercel (hosting) and Supabase (database), in the United States.</li>
         </ul>
       </section>
