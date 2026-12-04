@@ -14,6 +14,8 @@ import { RichText } from "./x-post-card";
 import { activeFilterCount, LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LeadDrawer, loadTrail } from "./lead-drawer";
+import { CsvButton, writeHref } from "./reach";
+import { useRefreshOnEnrich } from "./enrich-runs";
 import { ICON_BUTTON, OpenOnX, Tip, VerdictMenu, verdictForKey, type Verdict } from "./verdict";
 
 const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
@@ -37,14 +39,6 @@ const DAY = 86_400_000;
 /** A follow counts as new when a check saw it appear (not one of the followers there when tracking began). */
 const newFollowAt = (r: AudienceItem) => (r.followed_at && !r.follow_baseline ? new Date(r.followed_at).getTime() : null);
 const shortDate = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-
-/** Link to the reply or quote itself; falls back to an X search for rows imported before post ids were stored. */
-function writeHref(username: string, w: { type: string; id: string | null; post: string }) {
-  if (w.id) return `https://x.com/${username}/status/${w.id}`;
-  const postNum = w.post.split(":").pop() ?? w.post;
-  const q = w.type === "reply" ? `from:${username} conversation_id:${postNum}` : `from:${username} url:${postNum}`;
-  return `https://x.com/search?q=${encodeURIComponent(q)}&f=live`;
-}
 
 const verdictOf = (r: AudienceItem) => (r.user_verdict ?? r.ai_verdict) as Verdict | null;
 
@@ -156,6 +150,7 @@ export function LeadList({
   const [gone, setGone] = useState<Set<string>>(new Set());
   const rows = useMemo(() => (gone.size ? optimistic.filter((r) => !gone.has(r.account_id)) : optimistic), [optimistic, gone]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  useRefreshOnEnrich();
   const [toast, setToast] = useState<{ text: string; ids: string[]; error?: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = (t: { text: string; ids: string[]; error?: boolean }) => {
@@ -574,6 +569,7 @@ export function LeadList({
           showEnrichment={Boolean(enrich) || hasEnrichment}
         />
         <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
+        <CsvButton rows={visible} parse={enrichmentOf} />
         {enrich && !removedView && (
           <EnrichButton
             ids={visible.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id)}
@@ -636,6 +632,7 @@ export function LeadList({
             <button type="button" onClick={() => setSelected(new Set())} className="h-8 rounded-md px-3 text-muted-foreground hover:text-foreground">
               Clear
             </button>
+            <CsvButton rows={visible.filter((r) => selected.has(r.account_id))} parse={enrichmentOf} label={`Download ${selected.size}`} />
             <button
               type="button"
               onClick={() => act([...selected])}
@@ -801,7 +798,7 @@ export function LeadList({
                     <TrailBadge r={r} showCount={!postLabels} />
                   </div>
                   <EnrichProgress id={r.account_id} />
-                  {enrichmentOf(r) && <EnrichmentResult e={enrichmentOf(r)!} />}
+                  {enrichmentOf(r) && <EnrichmentResult id={r.account_id} e={enrichmentOf(r)!} config={enrich} />}
                 </div>
               </div>
 

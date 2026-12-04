@@ -37,7 +37,7 @@ import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type
 import { proposeEdit, proposeFromWebsite, proposeRecalibration } from "@/lib/icp-ai";
 import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
 import type { Business } from "@/lib/data";
-import { enrichLead, markQueued, type Enrichment } from "@/lib/enrichment";
+import { findEmailFor } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
 import { setFollowerDaily } from "@/lib/followers";
 import { demoAiOn } from "@/lib/demo-ai";
@@ -149,26 +149,18 @@ const num = (v: FormDataEntryValue | null) => {
   return s === "" || !Number.isFinite(Number(s)) ? null : Number(s);
 };
 
-/** Runs the enrichment waterfall for up to 25 leads (4 at a time). Each lead's cost is checked against the budget first. */
-export async function enrichAction(accountIds: string[]): Promise<ActionResult & { results?: Enrichment[] }> {
-  const ids = [...new Set(accountIds)].slice(0, 25);
-  let results: Enrichment[] = [];
+/** "Find email" on one enriched lead: Hunter's name lookup, then its domain search (person or company inbox). */
+export async function findEmailAction(accountId: string): Promise<ActionResult & { email?: string | null }> {
+  let email: string | null = null;
   const r = await run(async () => {
     const biz = await activeBusiness();
-    // Only leads that engaged with this user's own posts.
     const mine = await audience({ businessId: biz.id });
-    const allowed = new Set(mine.map((m) => m.account_id));
-    const todo = ids.filter((id) => allowed.has(id));
-    await markQueued(todo, biz.id);
-    for (let i = 0; i < todo.length; i += 4) results = results.concat(await Promise.all(todo.slice(i, i + 4).map((id) => enrichLead(id, biz))));
-    const passed = results.filter((x) => x.status === "passed").length;
-    const emails = results.filter((x) => x.email).length;
-    const cost = results.reduce((s, x) => s + x.cost_usd, 0);
-    const errors = results.filter((x) => x.status === "error");
-    if (errors.length === results.length && errors.length) throw new Error(errors[0].error ?? "Enrichment failed.");
-    return `Enriched ${results.length}: ${passed} passed, ${emails} emails found ($${cost.toFixed(3)}).`;
+    if (!mine.some((m) => m.account_id === accountId)) throw new Error("Unknown lead.");
+    const e = await findEmailFor(accountId, biz);
+    email = e.email;
+    return e.email ? `Found ${e.email}.` : "No email found.";
   });
-  return { ...r, results };
+  return { ...r, email };
 }
 
 export async function saveBusinessAction(form: FormData): Promise<ActionResult> {
