@@ -118,7 +118,7 @@ export function XPostCard(props: {
           </>
         )}
       </div>
-      <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-sm text-muted-foreground">
+      <div className="mt-3.5 flex items-center justify-between border-t border-border pt-3.5 text-sm text-muted-foreground">
         {stats.map((s) => {
           const Icon = icons[s.key];
           return (

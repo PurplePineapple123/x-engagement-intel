@@ -65,7 +65,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
 
       {/* The post as X shows it, with one summary line and the post's actions as its footer. */}
       <section className="overflow-hidden rounded-2xl border border-border bg-card">
-        <div className="px-5 pt-4 pb-1 [&_img]:max-h-[220px]!">
+        <div className="px-5 pt-4 pb-3.5 [&_img]:max-h-[220px]!">
           <XPostCard
             compact
             author={
@@ -92,7 +92,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
             {analysed && coverage?.like && post.likes > 0 && ` X returned ${coverage.like.accessible} of ${compact(post.likes)} likers.`}
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-4">
           {analysed ? (
             <div className="flex min-w-0 items-center gap-3 text-[13px] whitespace-nowrap">
               <VerdictBar qualified={summary.qualified} maybe={summary.maybe} not={summary.not} />
