@@ -168,10 +168,19 @@ async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId:
   );
 }
 
-export async function syncRecentPosts(limit = 20, since?: Date) {
+/** The next page back in time: posts older than the oldest one already synced. */
+export async function syncOlderPosts(limit = 20) {
+  const oldest = await one<{ created_at: string }>("SELECT MIN(created_at) AS created_at FROM posts WHERE owner_id = $1 AND source = $2", [
+    await me(),
+    await dataMode(),
+  ]);
+  return syncRecentPosts(limit, undefined, oldest?.created_at ? new Date(oldest.created_at) : undefined);
+}
+
+export async function syncRecentPosts(limit = 20, since?: Date, until?: Date) {
   const owner = await me();
   const s = await source();
-  const posts = await s.recentPosts(limit, since);
+  const posts = await s.recentPosts(limit, since, until);
   await tx(async (t) => {
     for (const p of posts) {
       const cat = s.mode === "synthetic" ? (SYNTHETIC_POSTS.find((x) => x.platformPostId === p.platformPostId)?.category ?? null) : null;
@@ -218,6 +227,10 @@ export interface PostRow {
   qualified: number;
   cost: number;
   x_cost: number;
+  monitor: number;
+  monitor_next_at: string | null;
+  monitor_last_at: string | null;
+  monitor_note: string | null;
 }
 
 const REL_SQL = RELEVANT.map((r) => `'${r}'`).join(",");

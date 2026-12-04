@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Heart, MessageCircle, Repeat2 } from "lucide-react";
-import { PostsToolbar } from "@/components/posts-toolbar";
+import { PostsToolbar, SyncOlderButton } from "@/components/posts-toolbar";
 import { CategorySelect } from "@/components/category-select";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { activeBusiness, dataMode, listPosts, previewEngagementImport, syncRecentPosts } from "@/lib/data";
@@ -13,7 +13,7 @@ import { currentUser } from "@/lib/session";
 import { decodeEntities } from "@/lib/web";
 import { PostsFilter } from "@/components/posts-filter";
 import { parseMedia, PostThumbs } from "@/components/post-media";
-import { SYNC_RANGES } from "@/lib/sync-ranges";
+import { OLDER_PAGE, SYNC_RANGES } from "@/lib/sync-ranges";
 import type { PostRow } from "@/lib/data";
 
 const SORTERS: Record<string, (a: PostRow, b: PostRow) => number> = {
@@ -132,6 +132,11 @@ export default async function PostsPage(props: PageProps<"/">) {
           </li>
         )}
       </ul>
+      {total > 0 && (
+        <div className="mt-4 flex justify-center">
+          <SyncOlderButton label={`Sync ${OLDER_PAGE} older posts · ≈ $${(OLDER_PAGE * (unit + X_PRICING.mediaRead)).toFixed(2)} max`} />
+        </div>
+      )}
     </div>
   );
 }

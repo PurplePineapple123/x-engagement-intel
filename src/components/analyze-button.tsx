@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { importEngagementAction } from "@/app/actions";
@@ -27,6 +27,8 @@ export function AnalyzeButton(props: {
   size?: "sm" | "default";
   /** On the post page itself there is nothing to navigate to. */
   hideReview?: boolean;
+  /** Post page bar: a solid "Refresh now" button instead of the quiet one. */
+  prominent?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -65,8 +67,9 @@ export function AnalyzeButton(props: {
             View leads
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={() => setOpen(true)} title="Re-fetch engagement">
-          Refresh
+        <Button size="sm" variant={props.prominent ? "default" : "ghost"} onClick={() => setOpen(true)} title="Re-fetch engagement">
+          {props.prominent && <RefreshCw className="size-3.5" />}
+          {props.prominent ? "Refresh now" : "Refresh"}
         </Button>
       </div>
     );

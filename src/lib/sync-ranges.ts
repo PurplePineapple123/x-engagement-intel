@@ -6,3 +6,6 @@ export const SYNC_RANGES = {
   "90d": { label: "Last 90 days", days: 90, limit: 200 },
 } as const;
 export type SyncRange = keyof typeof SYNC_RANGES;
+
+/** How many older posts "Sync older posts" pulls per click. */
+export const OLDER_PAGE = 20;

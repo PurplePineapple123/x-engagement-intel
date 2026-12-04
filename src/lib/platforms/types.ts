@@ -68,7 +68,7 @@ export interface EngagementSource {
   readonly mode: "live" | "synthetic";
   me(): Promise<PlatformProfile>;
   /** Your newest posts, up to `limit`; with `since`, only posts created after it. */
-  recentPosts(limit: number, since?: Date): Promise<PlatformPost[]>;
+  recentPosts(limit: number, since?: Date, until?: Date): Promise<PlatformPost[]>;
   post(id: string): Promise<PlatformPost | null>;
   engagement(post: PlatformPost): Promise<EngagementFetchResult>;
 }

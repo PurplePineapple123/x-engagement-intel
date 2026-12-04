@@ -16,14 +16,16 @@ import {
   setPostCategory,
   setReview,
   syncRecentPosts,
+  syncOlderPosts,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
-import { SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
+import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
 import { gates } from "@/lib/config";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { scorePost, setUserVerdict, type Verdict } from "@/lib/scoring";
-import { enrichLead, type Enrichment } from "@/lib/enrichment";
+import { enrichLead, markQueued, type Enrichment } from "@/lib/enrichment";
+import { setMonitor } from "@/lib/monitor";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -43,6 +45,13 @@ export async function syncPostsAction(range: SyncRange = "latest"): Promise<Acti
     const since = r.days ? new Date(Date.now() - r.days * 86_400_000) : undefined;
     const n = await syncRecentPosts(r.limit, since);
     return `Synced ${n} post${n === 1 ? "" : "s"}${r.days ? ` from the ${r.label.toLowerCase()}` : ""}.`;
+  });
+}
+
+export async function syncOlderPostsAction(): Promise<ActionResult> {
+  return run(async () => {
+    const n = await syncOlderPosts(OLDER_PAGE);
+    return n ? `Synced ${n} older post${n === 1 ? "" : "s"}.` : "No older posts found.";
   });
 }
 
@@ -113,6 +122,7 @@ export async function enrichAction(accountIds: string[]): Promise<ActionResult &
     const mine = await audience({ businessId: biz.id });
     const allowed = new Set(mine.map((m) => m.account_id));
     const todo = ids.filter((id) => allowed.has(id));
+    await markQueued(todo, biz.id);
     for (let i = 0; i < todo.length; i += 4) results = results.concat(await Promise.all(todo.slice(i, i + 4).map((id) => enrichLead(id, biz))));
     const passed = results.filter((x) => x.status === "passed").length;
     const emails = results.filter((x) => x.email).length;
@@ -230,5 +240,14 @@ export async function setUserBudgetAction(userId: string, usd: number | null): P
     await requireAdmin();
     if (usd != null && !(usd >= 0 && usd <= 1000)) throw new Error("Budget must be between $0 and $1,000.");
     await q("UPDATE users SET budget_usd = $1 WHERE id = $2", [usd, userId]);
+  });
+}
+
+/** Turns automatic re-scanning on or off for one of the user's posts. */
+export async function setMonitorAction(postId: string, on: boolean): Promise<ActionResult> {
+  return run(async () => {
+    await assertOwnPost(postId);
+    await setMonitor(postId, (await requireUser()).id, on);
+    return on ? "Monitoring on. First check within the hour." : "Monitoring off.";
   });
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import { cache } from "react";
 import { one } from "./db";
@@ -73,6 +74,12 @@ export function setUserForTests(id: string | null) {
   testUserId = id;
 }
 
+// Background jobs (the monitor cron) act for one user at a time without a cookie.
+const jobUser = new AsyncLocalStorage<string>();
+export function runAsUser<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  return jobUser.run(userId, fn);
+}
+
 async function sessionUserId(): Promise<string | null> {
   if (testUserId) return testUserId;
   try {
@@ -94,10 +101,14 @@ export async function loadUser(id: string): Promise<User | null> {
 }
 
 /** The signed-in user, or null. Memoised per request. */
-export const currentUser = cache(async (): Promise<User | null> => {
+const requestUser = cache(async (): Promise<User | null> => {
   const id = await sessionUserId();
   return id ? loadUser(id) : null;
 });
+export async function currentUser(): Promise<User | null> {
+  const job = jobUser.getStore();
+  return job ? loadUser(job) : requestUser();
+}
 
 /** The signed-in user; sends anyone else to the sign-in page. */
 export async function requireUser(): Promise<User> {
