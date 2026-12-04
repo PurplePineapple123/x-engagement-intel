@@ -4,14 +4,14 @@ import Link from "next/link";
 import { Suspense, use, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, Sparkles, X } from "lucide-react";
 import type { Person } from "@/lib/data";
-import { cn, compact } from "@/lib/utils";
+import { compact } from "@/lib/utils";
 import { decodeEntities, domainOf, websiteFor } from "@/lib/web";
 import type { AudienceItem } from "./audience-table";
 import { Avatar } from "./avatar";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { PersonTrail } from "./person-trail";
 import type { TweetAuthor } from "./tweet";
-import { ScoreBar, VerdictToggle, type Verdict } from "./verdict";
+import { Kbd, OpenOnX, VerdictMenu, type Verdict } from "./verdict";
 import { RichText } from "./x-post-card";
 
 type TrailData = { person: Person; owner: TweetAuthor } | { error: string };
@@ -132,36 +132,27 @@ export function LeadDrawer({
                 )}
               </div>
             </div>
+            <div className="flex shrink-0 items-center gap-0.5 self-start">
+              {r.ai_verdict && <VerdictMenu value={verdict} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={onCorrect} className="mr-1" />}
+              {enrich && r.source === "live" && !r.protected && (
+                <EnrichButton ids={[r.account_id]} config={enrich} label={enrichment?.status === "error" ? "Retry enrich" : enrichment ? "Re-enrich" : "Enrich"} size="icon" />
+              )}
+              {r.source === "live" && <OpenOnX username={r.username} hint="O" />}
+            </div>
           </div>
           {(r.ai_role || r.ai_company) && <div className="mt-2 text-sm font-medium text-foreground/85">{[r.ai_role, r.ai_company].filter(Boolean).join(" at ")}</div>}
           <p className="mt-1.5 text-[13.5px] leading-relaxed break-words whitespace-pre-line text-foreground/75">
             {r.bio ? <RichText text={decodeEntities(r.bio)} /> : <span className="text-muted-foreground">{r.protected ? "Protected account." : "No bio."}</span>}
           </p>
 
-          {(r.ai_verdict || (enrich && r.source === "live" && !r.protected)) && (
-            <div className="mt-3 rounded-lg border border-border px-3 py-2.5">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                {r.ai_score != null && verdict && <ScoreBar score={r.ai_score} verdict={verdict} />}
-                {r.ai_verdict && <VerdictToggle value={verdict} ai={r.ai_verdict as Verdict} onChange={onCorrect} />}
-                {enrich && r.source === "live" && !r.protected && (
-                  <div className="ml-auto">
-                    <EnrichButton ids={[r.account_id]} config={enrich} label={enrichment?.status === "error" ? "Retry enrich" : enrichment ? "Re-enrich" : "Enrich"} size="xs" />
-                  </div>
-                )}
-              </div>
-              {r.ai_reason && (
-                <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-violet-950/75">
-                  <Sparkles className="mt-0.5 size-3 shrink-0 text-violet-500" />
-                  <span>
-                    {r.ai_reason}
-                    {r.user_verdict && <span className="text-violet-600"> You corrected this.</span>}
-                  </span>
-                </p>
-              )}
-              <EnrichProgress id={r.account_id} />
-              {enrichment && <EnrichmentResult e={enrichment} />}
-            </div>
+          {r.ai_reason && (
+            <p className="mt-3 flex items-start gap-1.5 rounded-lg bg-violet-50/70 px-2.5 py-1.5 text-xs leading-relaxed text-violet-950/75" title="Why the AI scored them this way">
+              <Sparkles className="mt-0.5 size-3 shrink-0 text-violet-500" />
+              <span>{r.ai_reason}</span>
+            </p>
           )}
+          <EnrichProgress id={r.account_id} />
+          {enrichment && <EnrichmentResult e={enrichment} />}
         </section>
 
         <section className="border-t border-border bg-muted/20 px-5 pt-3 pb-5">
@@ -176,7 +167,7 @@ export function LeadDrawer({
       </div>
 
       <div className="hidden shrink-0 border-t border-border px-4 py-1.5 text-[11px] text-muted-foreground sm:block">
-        <Kbd>J</Kbd> <Kbd>K</Kbd> or <Kbd>↓</Kbd> <Kbd>↑</Kbd> next and previous · <Kbd>Esc</Kbd> close
+        <Kbd>J</Kbd> <Kbd>K</Kbd> next and previous · <Kbd>1</Kbd> <Kbd>2</Kbd> <Kbd>3</Kbd> verdict · <Kbd>E</Kbd> enrich · <Kbd>O</Kbd> open on X · <Kbd>Esc</Kbd> close
       </div>
     </aside>
   );
@@ -220,8 +211,4 @@ function TrailSkeleton() {
       ))}
     </div>
   );
-}
-
-function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className={cn("rounded border border-border bg-muted/50 px-1 font-sans text-[10px] text-foreground/70")}>{children}</kbd>;
 }
