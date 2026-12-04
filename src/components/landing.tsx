@@ -31,7 +31,7 @@ export function Landing() {
   return (
     <div className="min-h-screen overflow-x-hidden scroll-smooth bg-card">
       <noscript>
-        <style>{".rv [data-rv],.rv [data-done]{opacity:1;transform:none}.rv [data-bar]{transform:none}.rv [data-pending]{display:none}"}</style>
+        <style>{".rv [data-rv],.rv [data-pop],.rv [data-done]{opacity:1;transform:none}.rv [data-bar]{transform:none}.rv [data-pending]{display:none}"}</style>
       </noscript>
       <header className="sticky top-0 z-20 border-b border-transparent bg-card/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1120px] items-center justify-between gap-6 px-5 py-4 sm:px-8">
@@ -225,10 +225,10 @@ function Panel({ children, className = "", i }: { children: ReactNode; className
   return <div {...(i == null ? {} : { "data-rv": true, style: seq(i) })} className={`overflow-hidden rounded-2xl bg-card text-left shadow-[0_20px_50px_-24px_rgba(21,22,58,0.45)] ring-1 ring-black/5 ${className}`}>{children}</div>;
 }
 
-function Chip({ kind }: { kind: keyof typeof SIGNAL }) {
+function Chip({ kind, i }: { kind: keyof typeof SIGNAL; i?: number }) {
   const S = SIGNAL[kind];
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${S.pill}`}>
+    <span {...(i == null ? {} : { "data-pop": true, style: seq(i) })} className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${S.pill}`}>
       <S.icon className="size-3" />
       {S.label}
     </span>
@@ -249,8 +249,8 @@ function QualifyCard() {
           Your ideal customer
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5 text-[12px]">
-          {["B2B SaaS", "10–200 employees", "Head of Growth", "VP Marketing", "Founders"].map((t) => (
-            <span key={t} className="rounded-md bg-muted px-2 py-0.5">
+          {["B2B SaaS", "10–200 employees", "Head of Growth", "VP Marketing", "Founders"].map((t, j) => (
+            <span key={t} data-pop style={seq(0.6 + j * 0.45)} className="rounded-md bg-muted px-2 py-0.5">
               {t}
             </span>
           ))}
@@ -261,7 +261,13 @@ function QualifyCard() {
           <Loader2 data-pending data-spin className="absolute inset-0 size-3.5" />
           <Check data-done style={seq(3)} className="absolute inset-0 size-3.5 text-emerald-600" />
         </span>
-        Checked 460 people against your ideal customer
+        <span>
+          Checked{" "}
+          <span data-count style={seq(1)} className="tabular-nums">
+            460
+          </span>{" "}
+          people against your ideal customer
+        </span>
       </div>
       <Panel className="px-4 py-4" i={3}>
         <div className="flex items-start gap-3">
@@ -281,8 +287,8 @@ function QualifyCard() {
               </div>
             </div>
             <div className="mt-2 flex gap-1">
-              <Chip kind="like" />
-              <Chip kind="repost" />
+              <Chip kind="like" i={4} />
+              <Chip kind="repost" i={4.4} />
             </div>
           </div>
         </div>
@@ -292,8 +298,8 @@ function QualifyCard() {
             Why she&apos;s qualified
           </div>
           <ul className="mt-1.5 space-y-1 text-emerald-950/80">
-            {["Runs marketing at a B2B SaaS in your size range", "Bio says they're “scaling outbound in 2027”", "Liked and reposted your post about activation"].map((r) => (
-              <li key={r} className="flex gap-1.5">
+            {["Runs marketing at a B2B SaaS in your size range", "Bio says they're “scaling outbound in 2027”", "Liked and reposted your post about activation"].map((r, k) => (
+              <li key={r} data-rv style={seq(6 + k * 0.8)} className="flex gap-1.5">
                 <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
                 {r}
               </li>
@@ -315,10 +321,17 @@ function SignalsCard() {
   return (
     <Panel>
       <div className="flex items-center gap-1.5 border-b border-border px-4 py-2.5 text-[12px]">
-        <span className="rounded-full bg-foreground px-2.5 py-1 font-medium text-background">Most engaged</span>
-        <span className="rounded-full px-2.5 py-1 text-muted-foreground">Newest</span>
-        <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 font-medium text-sky-700 ring-1 ring-sky-200 ring-inset">
-          <Zap className="size-3" />2 new
+        <span data-on style={seq(5)} className="rounded-full bg-foreground px-2.5 py-1 font-medium text-background">
+          Most engaged
+        </span>
+        <span data-off style={seq(5)} className="rounded-full px-2.5 py-1 font-medium text-muted-foreground">
+          Newest
+        </span>
+        <span data-pop data-ping style={seq(4)} className="ml-auto inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 font-medium text-sky-700 ring-1 ring-sky-200 ring-inset">
+          <Zap className="size-3" />
+          <span data-count style={seq(4)} className="tabular-nums">
+            2 new
+          </span>
         </span>
       </div>
       <ul className="divide-y divide-border">
@@ -328,21 +341,27 @@ function SignalsCard() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-[13.5px] leading-tight">
                 <span className="truncate font-semibold">{r.name}</span>
-                {r.isNew && <span className="rounded-full bg-sky-500 px-1.5 py-px text-[10px] font-semibold text-white">New</span>}
+                {r.isNew && (
+                  <span data-pop data-ping style={seq(i + 1.8)} className="rounded-full bg-sky-500 px-1.5 py-px text-[10px] font-semibold text-sky-500">
+                    <span className="text-white">New</span>
+                  </span>
+                )}
               </div>
               <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{r.role}</div>
               <div className="mt-2 flex flex-wrap items-center gap-1">
-                {r.signals.map((s) =>
+                {r.signals.map((s, j) =>
                   s === "follow" ? (
-                    <span key={s} className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset">
+                    <span key={s} data-pop style={seq(i + 1.4 + j * 0.4)} className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset">
                       <UserPlus className="size-3" />
                       Followed you
                     </span>
                   ) : (
-                    <Chip key={s} kind={s} />
+                    <Chip key={s} kind={s} i={i + 1.4 + j * 0.4} />
                   ),
                 )}
-                <span className="ml-1 text-[12px] text-muted-foreground">{r.note}</span>
+                <span data-rv style={seq(i + 2.4)} className="ml-1 text-[12px] text-muted-foreground">
+                  {r.note}
+                </span>
               </div>
             </div>
           </li>
@@ -362,14 +381,14 @@ function CompetitorsCard() {
           {[
             { photo: "/landing/dev.jpg", handle: "@danielbrooks", label: "Founder" },
             { photo: "/landing/ruth.jpg", handle: "@ruthsanders", label: "CEO" },
-          ].map((c) => (
-            <span key={c.handle} className="inline-flex items-center gap-2 rounded-full bg-muted py-1 pr-3 pl-1 text-[12.5px]">
+          ].map((c, j) => (
+            <span key={c.handle} data-pop style={seq(0.6 + j * 0.45)} className="inline-flex items-center gap-2 rounded-full bg-muted py-1 pr-3 pl-1 text-[12.5px]">
               <Photo src={c.photo} size={22} />
               <span className="font-medium">{c.handle}</span>
               <span className="text-muted-foreground">{c.label}</span>
             </span>
           ))}
-          <span className="inline-flex items-center gap-2 rounded-full bg-muted py-1 pr-3 pl-1 text-[12.5px]">
+          <span data-pop style={seq(1.5)} className="inline-flex items-center gap-2 rounded-full bg-muted py-1 pr-3 pl-1 text-[12.5px]">
             <span className="flex size-[22px] items-center justify-center rounded-full bg-foreground text-background">
               <Building2 className="size-3" />
             </span>
@@ -397,8 +416,8 @@ function CompetitorsCard() {
                 </div>
               </div>
               <div className="mt-2 flex items-center gap-1.5">
-                <Chip kind={l.kind} />
-                <span className="inline-flex items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <Chip kind={l.kind} i={i + 2.6} />
+                <span data-pop style={seq(i + 3)} className="inline-flex items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                   <AtSign className="size-3" />
                   via {l.via}
                 </span>
@@ -474,7 +493,7 @@ function EnrichAndSend() {
               Send
             </div>
             <div className="mt-3 inline-flex rounded-full bg-muted p-0.5 text-[12.5px] font-medium">
-              <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-muted-foreground">
+              <span data-off="tab" style={seq(11)} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-muted-foreground">
                 <XLogo className="size-3" />
                 Reply
               </span>
@@ -482,7 +501,7 @@ function EnrichAndSend() {
                 <MessageCircle className="size-3.5" />
                 DM
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 shadow-sm ring-1 ring-border">
+              <span data-on="tab" style={seq(11)} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1">
                 <Mail className="size-3.5" />
                 Email
               </span>
@@ -497,21 +516,21 @@ function EnrichAndSend() {
                 <span className="font-medium">Your question about pricing</span>
               </div>
               <div className="px-3 py-3 text-[13px] leading-relaxed">
-                <div data-rv style={seq(11)} className="mb-2.5 flex items-start gap-1.5 rounded-lg bg-sky-50 px-2.5 py-1.5 text-[12px] text-sky-800 ring-1 ring-sky-200 ring-inset">
+                <div data-rv style={seq(12)} className="mb-2.5 flex items-start gap-1.5 rounded-lg bg-sky-50 px-2.5 py-1.5 text-[12px] text-sky-800 ring-1 ring-sky-200 ring-inset">
                   <MessageCircle className="mt-0.5 size-3.5 shrink-0" />
                   <span className="sm:truncate">They replied: “How are you pricing this? We&apos;re looking at options for Q1.”</span>
                 </div>
-                <p data-rv style={seq(12)}>
+                <p data-rv style={seq(13)}>
                   Hi Jordan, saw your question on my onboarding post. Happy to walk you through pricing. Got 15 minutes this week?
                 </p>
               </div>
             </div>
-            <div data-rv style={seq(13)} className="mt-3 flex items-center justify-between gap-3">
+            <div data-rv style={seq(14)} className="mt-3 flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
                 <Download className="size-3.5" />
                 Or export your list to CSV
               </span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-foreground px-4 py-2 text-[13px] font-semibold whitespace-nowrap text-background">
+              <span data-ping style={seq(15)} className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-foreground px-4 py-2 text-[13px] font-semibold whitespace-nowrap text-background">
                 Open in mail
                 <ArrowRight className="size-3.5" />
               </span>
@@ -687,7 +706,7 @@ function ProductPreview() {
             ].map(({ icon: Icon, n }) => (
               <span key={n} className="flex items-center gap-1.5">
                 <Icon className="size-4" />
-                {n}
+                <span data-count>{n}</span>
               </span>
             ))}
           </div>
@@ -709,10 +728,17 @@ function ProductPreview() {
           >
             <span className={`size-1.5 rounded-full ${VERDICT[v].dot}`} />
             {VERDICT[v].label}
-            <span className="font-normal text-muted-foreground tabular-nums">{n}</span>
+            <span data-count style={seq(i * 0.5)} className="font-normal text-muted-foreground tabular-nums">
+              {n}
+            </span>
           </span>
         ))}
-        <span className="ml-auto hidden shrink-0 text-muted-foreground sm:block">460 people engaged</span>
+        <span className="ml-auto hidden shrink-0 text-muted-foreground sm:block">
+          <span data-count className="tabular-nums">
+            460
+          </span>{" "}
+          people engaged
+        </span>
       </div>
 
       {/* Leads */}
@@ -738,18 +764,18 @@ function ProductPreview() {
                     <FitBar v={l.verdict} score={l.score} i={i + 1} />
                   </div>
                 </div>
-                {l.reply && <p className="mt-2 rounded-lg bg-muted/70 px-3 py-1.5 text-[13px] leading-snug">{l.reply}</p>}
+                {l.reply && <p data-rv style={seq(i + 1.6)} className="mt-2 rounded-lg bg-muted/70 px-3 py-1.5 text-[13px] leading-snug">{l.reply}</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                  {l.signals.map((s) => {
+                  {l.signals.map((s, j) => {
                     const S = SIGNAL[s];
                     return (
-                      <span key={s} className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${S.pill}`}>
+                      <span key={s} data-pop style={seq(i + 1.5 + j * 0.4)} className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${S.pill}`}>
                         <S.icon className="size-3" />
                         {S.label}
                       </span>
                     );
                   })}
-                  <span className="flex min-w-0 items-start gap-1 text-[12.5px] leading-snug text-foreground/75">
+                  <span data-rv style={seq(i + 2.2)} className="flex min-w-0 items-start gap-1 text-[12.5px] leading-snug text-foreground/75">
                     <Sparkles className="mt-[3px] size-3 shrink-0 text-muted-foreground" />
                     {l.reason}
                   </span>
