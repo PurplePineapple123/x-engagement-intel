@@ -7,6 +7,8 @@ import { activeBusiness, dataMode, leadsSeenAt, newLeadCount } from "@/lib/data"
 import { budget } from "@/lib/costs";
 import { currentUser } from "@/lib/session";
 import { followerRun } from "@/lib/followers";
+import { env } from "@/lib/config";
+import { X_PRICING } from "@/lib/platforms/x/pricing";
 
 export const metadata: Metadata = {
   title: "Engagement Intelligence",
@@ -28,6 +30,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   }
   const [mode, b, biz, run, seen] = await Promise.all([dataMode(), budget(), activeBusiness(), followerRun(user.id), leadsSeenAt()]);
   const newLeads = await newLeadCount(seen, mode, biz.id);
+  const checkCost = (env.appOwner() && user.is_admin ? X_PRICING.ownedRead : X_PRICING.postRead) + X_PRICING.mediaRead;
   return (
     <html lang="en" className="h-full antialiased">
       <body className="flex min-h-full">
@@ -37,6 +40,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           budget={b}
           newLeads={newLeads}
           followerRun={run}
+          checkCost={checkCost}
           user={{ username: user.username, avatar: user.avatar_url, admin: Boolean(user.is_admin), connected: user.connected }}
         />
         <NavTracker />

@@ -4,62 +4,44 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { History, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { addPostAction, backfillMediaAction, syncOlderPostsAction, syncPostsAction, type ActionResult } from "@/app/actions";
+import { control } from "@/components/ui/control";
+import { backfillMediaAction, syncOlderPostsAction, syncPostsAction, type ActionResult } from "@/app/actions";
 import type { SyncRange } from "@/lib/sync-ranges";
 
+/** Syncs your recent posts from X. Checking a single post by URL lives in the sidebar ("Check a post"). */
 export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"; syncOptions: { value: string; label: string; estimate: string }[] }) {
   const [pending, start] = useTransition();
   const [range, setRange] = useState(syncOptions[0]?.value ?? "latest");
   const syncEstimate = syncOptions.find((o) => o.value === range)?.estimate ?? "";
-  const [url, setUrl] = useState("");
   const [msg, setMsg] = useState<ActionResult | null>(null);
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex gap-2">
-        <form
-          className="flex min-w-0 flex-1 gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            start(async () => {
-              const r = await addPostAction(url);
-              setMsg(r);
-              if (r.ok) setUrl("");
-            });
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex">
+        <select
+          value={range}
+          onChange={(e) => {
+            setRange(e.target.value);
+            setMsg(null);
           }}
+          aria-label="Which posts to sync"
+          className="h-8 rounded-l-lg border border-r-0 border-border bg-card px-2 text-[13px]"
         >
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a post URL from your account" className="h-9 min-w-0 flex-1 bg-card text-sm" />
-          <Button size="sm" variant="outline" className="h-9" disabled={pending || !url}>
-            Add post
-          </Button>
-        </form>
-        <div className="flex">
-          <select
-            value={range}
-            onChange={(e) => {
-              setRange(e.target.value);
-              setMsg(null);
-            }}
-            aria-label="Which posts to sync"
-            className="h-9 rounded-l-lg border border-r-0 border-border bg-card px-2 text-sm"
-          >
-            {syncOptions.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <Button
-            size="sm"
-            className="h-9 rounded-l-none"
-            disabled={pending}
-            onClick={() => start(async () => setMsg(await syncPostsAction(range as SyncRange)))}
-            title={syncEstimate}
-          >
-            <RefreshCw className={pending ? "animate-spin" : ""} />
-            Sync
-          </Button>
-        </div>
+          {syncOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className={`${control} rounded-l-none`}
+          disabled={pending}
+          onClick={() => start(async () => setMsg(await syncPostsAction(range as SyncRange)))}
+          title={syncEstimate}
+        >
+          <RefreshCw className={pending ? "animate-spin" : ""} />
+          {pending ? "Syncing…" : "Sync posts"}
+        </button>
       </div>
       <div className="text-[11px] text-muted-foreground">
         {msg ? (msg.ok ? msg.message : <span className="text-rose-600">{msg.error}</span>) : mode === "live" ? syncEstimate : "Synthetic mode: no X API calls are made."}

@@ -77,11 +77,15 @@ export async function syncOlderPostsAction(): Promise<ActionResult> {
   });
 }
 
-export async function addPostAction(url: string): Promise<ActionResult> {
-  return run(async () => {
-    await addPostByUrl(url);
-    return "Post added.";
-  });
+/** "Check a post": adds the post (or finds it if it's already here) and returns its id so the UI can open it. */
+export async function checkPostAction(url: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  try {
+    const id = await addPostByUrl(url);
+    revalidatePath("/", "layout");
+    return { ok: true, id };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export async function importEngagementAction(postId: string): Promise<ActionResult> {
