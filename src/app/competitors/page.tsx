@@ -1,6 +1,9 @@
 import Link from "next/link";
-import { Info, X } from "lucide-react";
-import { LeadResults, PostRowBody } from "@/components/post-row";
+import { Info, Play, X } from "lucide-react";
+import { Avatar } from "@/components/avatar";
+import { parseMedia } from "@/components/post-media";
+import { tweetDate, tweetText } from "@/lib/web";
+import { compact } from "@/lib/utils";
 import { AnalyzeButton } from "@/components/analyze-button";
 import {
   AddCompetitor,
@@ -52,6 +55,11 @@ const SORTERS: Record<string, (a: PostRow, b: PostRow) => number> = {
   qualified: (a, b) => b.qualified - a.qualified,
 };
 const DAY = 86_400_000;
+/** Post, five number columns, then the scan action; on phones just the post and the action. */
+const POST_COLS = "grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_56px_60px_52px_56px_52px_68px_148px]";
+/** "https://grok.com/marketplace/plugins/cursor/eight-sleep" -> "grok.com/marketplace/plugins/cu…" */
+const shortLinks = (t: string) =>
+  t.replace(/https?:\/\/(www\.)?(\S+)/g, (_m, _w, rest: string) => (rest.length > 28 ? `${rest.slice(0, 28)}…` : rest.replace(/\/$/, "")));
 const isDay = (s: unknown): s is string =>
   typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
@@ -282,54 +290,83 @@ export default async function CompetitorsPage(
               total={total}
             />
 
-            <ul className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
               {posts.length > 0 && (
-                <li className="hidden items-center gap-4 border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:flex">
-                  <span className="flex-1">Post</span>
-                  <span className="w-40">Leads found</span>
-                  <span className="w-[148px]" />
-                </li>
+                <div className={`hidden ${POST_COLS} items-center gap-3 border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:grid`}>
+                  <span>Post</span>
+                  <span className="text-right">Replies</span>
+                  <span className="text-right">Reposts</span>
+                  <span className="text-right">Likes</span>
+                  <span className="text-right">Views</span>
+                  <span className="text-right">Leads</span>
+                  <span className="text-right">Qualified</span>
+                  <span />
+                </div>
               )}
               {posts.map((p) => {
                 const est = previewEngagementImport(p, likesReadable);
                 const people = est.lines.reduce((n, l) => n + l.userReads, 0);
                 const href = `/posts/${encodeURIComponent(p.id)}`;
+                const thumb = parseMedia(p.media)[0];
+                const scanned = Boolean(p.engagement_fetched_at);
+                const num = "hidden text-right text-[13px] text-muted-foreground tabular-nums md:block";
                 return (
-                  <li
-                    key={p.id}
-                    className="group relative flex items-center gap-4 border-b border-border px-3 py-2.5 transition-colors last:border-b-0 hover:bg-muted/40"
-                  >
-                    <Link
-                      href={href}
-                      className="absolute inset-0 z-0"
-                      aria-label="Open post"
-                    />
-                    <PostRowBody
-                      post={p}
-                      author={{
-                        username: p.comp_username ?? "competitor",
-                        avatarUrl: p.comp_avatar,
-                      }}
-                      extra={
-                        highSignal(p) && !p.engagement_fetched_at ? (
-                          <span
-                            className="inline-flex items-center gap-1 text-[12px] font-medium text-emerald-700"
-                            title="Plenty of readable replies and quotes: a good post to scan"
-                          >
-                            <span className="size-1.5 rounded-full bg-emerald-500" />
-                            High signal
-                          </span>
-                        ) : null
-                      }
-                    />
-                    <div className="relative z-10 hidden w-40 shrink-0 md:block">
-                      <LeadResults post={p} href={href} />
+                  <div key={p.id} className={`group relative grid ${POST_COLS} items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0 hover:bg-muted/40`}>
+                    <Link href={href} className="absolute inset-0" aria-label="Open post" />
+                    <div className="pointer-events-none relative flex min-w-0 items-start gap-3">
+                      <div className="relative size-10 shrink-0 overflow-hidden rounded-md bg-muted">
+                        {thumb ? (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={thumb.url} alt="" loading="lazy" className="size-full object-cover" />
+                            {thumb.type !== "photo" && (
+                              <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                                <Play className="size-3.5 fill-white text-white" />
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <Avatar src={p.comp_avatar} name={p.comp_username ?? "competitor"} size={40} />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[12px] text-muted-foreground">
+                          <span className="font-medium text-foreground/80">@{p.comp_username}</span>
+                          <span> · {tweetDate(p.created_at)}</span>
+                          {highSignal(p) && !scanned && (
+                            <span className="font-medium text-emerald-700" title="Plenty of readable replies and quotes: a good post to scan">
+                              {" · "}
+                              <span className="mb-px inline-block size-1.5 rounded-full bg-emerald-500 align-middle" /> High signal
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug [overflow-wrap:anywhere] text-foreground" title={tweetText(p.text)}>
+                          {shortLinks(tweetText(p.text)) || <span className="text-muted-foreground">(no text)</span>}
+                        </p>
+                      </div>
                     </div>
-                    <div className="relative z-10 w-[148px] shrink-0">
+                    <span className={num}>{compact(p.replies)}</span>
+                    <span className={num}>{compact(p.reposts + p.quotes)}</span>
+                    <span className={num}>{compact(p.likes)}</span>
+                    <span className={num}>{compact(p.impressions)}</span>
+                    <span className={num}>{scanned ? p.accessible : "–"}</span>
+                    <span className="hidden text-right text-[13px] tabular-nums md:block">
+                      {!scanned ? (
+                        <span className="text-muted-foreground">–</span>
+                      ) : p.qualified > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <span className="size-1.5 rounded-full bg-emerald-500" />
+                          {p.qualified}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">0</span>
+                      )}
+                    </span>
+                    <div className="relative z-10 flex justify-end">
                       <AnalyzeButton
                         compact
                         postId={p.id}
-                        analysed={Boolean(p.engagement_fetched_at)}
+                        analysed={scanned}
                         mode={p.source}
                         estimate={est}
                         aiEstimate={aiOn ? estimateScoringCost(people) : null}
@@ -337,17 +374,15 @@ export default async function CompetitorsPage(
                         blockedReason={p.source === "live" ? blocked : null}
                       />
                     </div>
-                  </li>
+                  </div>
                 );
               })}
               {posts.length === 0 && (
-                <li className="py-14 text-center text-[13px] text-muted-foreground">
-                  {total === 0
-                    ? "No posts loaded yet. Use the refresh icon on an account to load its newest posts."
-                    : "No posts in this date range."}
-                </li>
+                <div className="py-14 text-center text-[13px] text-muted-foreground">
+                  {total === 0 ? "No posts loaded yet. Use the refresh icon on an account to load its newest posts." : "No posts in this date range."}
+                </div>
               )}
-            </ul>
+            </div>
             {selected && total > 0 && (
               <div className="mt-4 flex justify-center">
                 <LoadOlderCompetitorPosts
