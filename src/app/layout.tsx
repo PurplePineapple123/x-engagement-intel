@@ -33,7 +33,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const checkCost = (env.appOwner() && user.is_admin ? X_PRICING.ownedRead : X_PRICING.postRead) + X_PRICING.mediaRead;
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="flex min-h-full">
+      <body className="flex min-h-full flex-col md:flex-row">
         <Sidebar
           mode={mode}
           businessName={biz.name}

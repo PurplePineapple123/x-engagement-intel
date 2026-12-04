@@ -18,9 +18,9 @@ export function AddCompetitor({ estimate, live }: { estimate: string; live: bool
   const [company, setCompany] = useState("");
   const [msg, setMsg] = useState<ActionResult | null>(null);
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex w-full flex-col items-end gap-1 sm:w-auto">
       <form
-        className="flex gap-2"
+        className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap"
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
@@ -33,13 +33,13 @@ export function AddCompetitor({ estimate, live }: { estimate: string; live: bool
           });
         }}
       >
-        <Input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@handle or profile URL" className="h-9 w-52 bg-card text-sm" />
+        <Input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@handle or profile URL" className="h-9 w-full bg-card text-sm sm:w-52" />
         <Input
           value={company}
           onChange={(e) => setCompany(e.target.value)}
           placeholder="Company (optional)"
           title="Groups a brand with its founders, e.g. Eight Sleep for @eightsleep and its founders"
-          className="h-9 w-40 bg-card text-sm"
+          className="h-9 min-w-0 flex-1 bg-card text-sm sm:w-40 sm:flex-none"
         />
         <Button size="sm" disabled={pending || !handle.trim()}>
           {pending ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}

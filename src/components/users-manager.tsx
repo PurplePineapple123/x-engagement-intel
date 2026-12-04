@@ -84,7 +84,7 @@ export function UsersManager(props: {
           return (
             <li key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
               <Avatar src={u.avatar_url} name={u.username} size={36} />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[220px] flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {u.name && <span className="font-medium">{u.name}</span>}
                   <a href={`https://x.com/${u.username}`} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground hover:underline">
