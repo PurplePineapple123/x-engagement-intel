@@ -5,7 +5,7 @@ import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { ScoreButton } from "@/components/score-button";
 import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
-import { activeBusiness, audience, getPost, previewEngagementImport } from "@/lib/data";
+import { activeBusiness, audience, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
@@ -104,7 +104,14 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
                 <Count n={summary.not} label="not a fit" dot="bg-zinc-300" />
               </span>
               <span className="whitespace-nowrap text-[13px] text-muted-foreground">
-                · {rows.length} people · <span title={`Last scanned ${new Date(post.engagement_fetched_at!).toLocaleString()}`}>{ago(post.engagement_fetched_at!)}</span> · $
+                · {rows.length} people
+                {summary.removed > 0 && (
+                  <Link href="/audience/removed" className="hover:text-foreground hover:underline" title="Hidden here and skipped on rescans">
+                    {" "}
+                    · {summary.removed} removed
+                  </Link>
+                )}{" "}
+                · <span title={`Last scanned ${new Date(post.engagement_fetched_at!).toLocaleString()}`}>{ago(post.engagement_fetched_at!)}</span> · $
                 {post.cost.toFixed(2)}
                 {post.source === "live" ? "" : " simulated"}
                 {coverageNote && (
@@ -166,6 +173,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           )}
           <LeadList
             items={rows}
+            removedCount={(await removedSummary(post.source)).removed}
             enrich={post.source === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), remaining } : undefined}
           />
         </div>

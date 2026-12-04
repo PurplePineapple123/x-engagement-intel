@@ -318,6 +318,66 @@ test("engagement trail: repeat engagers are totalled across posts and re-scored 
   }
 });
 
+test("removed leads: hidden everywhere, skipped by AI scoring, flagged when they reply again, restorable", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const biz = await m.data.activeBusiness();
+  const postId = "x:2000000000000000001";
+  const sent: string[] = [];
+  scoring.setScorerForTests(async ({ people }) => {
+    sent.push(...people.map((p) => p.username));
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "not" as const, score: 5, role: null, company: null, reason: "r" })) };
+  });
+  try {
+    const before = await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" });
+    const sumBefore = await scoring.scoreSummary(postId, biz.id);
+    const victim = before.find((r) => !r.protected && r.username !== "demo_replier")!;
+    assert.equal(await m.data.removeLeads([victim.account_id, victim.account_id, "x:nobody"]), 1, "only people on your posts, once");
+
+    const after = await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" });
+    assert.equal(after.length, before.length - 1);
+    assert.ok(!after.some((r) => r.account_id === victim.account_id));
+    const all = await m.data.audience({ businessId: biz.id, mode: "synthetic" });
+    assert.ok(!all.some((r) => r.account_id === victim.account_id), "All leads hides them too");
+    const removed = await m.data.audience({ businessId: biz.id, mode: "synthetic", removed: "only" });
+    assert.deepEqual(removed.map((r) => r.account_id), [victim.account_id]);
+    assert.ok(removed[0].removed_at);
+    assert.equal(removed[0].reengaged, 0);
+
+    const sum = await scoring.scoreSummary(postId, biz.id);
+    assert.equal(sum.removed, 1);
+    assert.equal(sum.qualified + sum.maybe + sum.not + sum.unscored, sumBefore.qualified + sumBefore.maybe + sumBefore.not + sumBefore.unscored - 1);
+
+    await scoring.scorePost(postId, biz, { rescore: true });
+    assert.ok(sent.length > 0);
+    assert.ok(!sent.includes(victim.username), "removed leads are never sent to AI scoring");
+
+    // They reply again after being removed: still hidden, but flagged as re-engaged.
+    await m.db.q("UPDATE removed_leads SET removed_at = '2026-01-01T00:00:00Z' WHERE account_id = $1", [victim.account_id]);
+    const profile = { platformUserId: victim.account_id.slice(2), username: victim.username, name: victim.name, bio: victim.bio, website: null, avatarUrl: null, followers: 1, verified: false, protected: false };
+    await m.data.storeEngagement(postId, [{ type: "reply", profile, occurredAt: "2026-12-02T10:00:00.000Z", text: "Actually, tell me more" }], "synthetic", "synthetic");
+    assert.ok(!(await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" })).some((r) => r.account_id === victim.account_id), "a rescan doesn't bring them back");
+    assert.equal((await m.data.audience({ businessId: biz.id, mode: "synthetic", removed: "only" }))[0].reengaged, 1);
+    assert.deepEqual(await m.data.removedSummary("synthetic"), { removed: 1, reengaged: 1, resurface: true });
+    await m.data.setResurfaceRemoved(false);
+    assert.equal((await m.data.removedSummary("synthetic")).reengaged, 0, "the re-engaged notice can be turned off");
+    await m.data.setResurfaceRemoved(true);
+
+    // Removal is per user.
+    await connect("44", "other", false);
+    try {
+      assert.equal(await m.data.restoreLeads([victim.account_id]), 0, "another user can't restore (or see) your removals");
+    } finally {
+      m.session.setUserForTests("42");
+    }
+
+    assert.equal(await m.data.restoreLeads([victim.account_id]), 1);
+    assert.equal((await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" })).length, before.length);
+    assert.equal((await m.data.removedSummary("synthetic")).removed, 0);
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
 test("AI scoring refuses to run when the gate is off and no test scorer is set", async () => {
   const scoring = await import("../src/lib/scoring");
   delete process.env.AI_SCORING;
