@@ -1,7 +1,8 @@
-import { ArrowRight, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
+import { ArrowRight, Loader2, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
 import Image from "next/image";
-import type { ReactNode } from "react";
+import type { CSSProperties as _C, ReactNode } from "react";
 import { Mark, XLogo } from "@/components/brand";
+import { Reveal } from "@/components/reveal";
 import { SigninScene } from "@/components/signin-scene";
 import { hasXCredentials } from "@/lib/config";
 
@@ -28,6 +29,9 @@ const NAV = [
 export function Landing() {
   return (
     <div className="min-h-screen overflow-x-hidden scroll-smooth bg-card">
+      <noscript>
+        <style>{".rv [data-rv],.rv [data-done]{opacity:1;transform:none}.rv [data-bar]{transform:none}.rv [data-pending]{display:none}"}</style>
+      </noscript>
       <header className="sticky top-0 z-20 border-b border-transparent bg-card/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1120px] items-center justify-between gap-6 px-5 py-4 sm:px-8">
           <Mark />
@@ -205,14 +209,25 @@ function Feature({
             ))}
           </ul>
         </div>
-        <div className={`min-w-0 rounded-[24px] bg-gradient-to-br from-[#eef0ff] via-[#f6f1fb] to-[#fdf1ea] p-4 sm:p-8 ${flip ? "lg:order-1" : ""}`}>{visual}</div>
+        <Reveal className={`min-w-0 rounded-[24px] bg-gradient-to-br from-[#eef0ff] via-[#f6f1fb] to-[#fdf1ea] p-4 sm:p-8 ${flip ? "lg:order-1" : ""}`}>{visual}</Reveal>
       </div>
     </section>
   );
 }
 
-function Panel({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`overflow-hidden rounded-2xl bg-card text-left shadow-[0_20px_50px_-24px_rgba(21,22,58,0.45)] ring-1 ring-black/5 ${className}`}>{children}</div>;
+const seq = (i: number) => ({ "--i": i }) as _C;
+
+/** A thin bar that fills to the score when the preview plays. */
+function FitBar({ v, score, i }: { v: keyof typeof VERDICT; score: number; i: number }) {
+  return (
+    <span className="block h-1 w-16 overflow-hidden rounded-full bg-muted">
+      <span data-bar style={{ ...seq(i), width: `${score}%` }} className={`block h-full rounded-full ${VERDICT[v].dot}`} />
+    </span>
+  );
+}
+
+function Panel({ children, className = "", i }: { children: ReactNode; className?: string; i?: number }) {
+  return <div {...(i == null ? {} : { "data-rv": true, style: seq(i) })} className={`overflow-hidden rounded-2xl bg-card text-left shadow-[0_20px_50px_-24px_rgba(21,22,58,0.45)] ring-1 ring-black/5 ${className}`}>{children}</div>;
 }
 
 function Chip({ kind }: { kind: keyof typeof SIGNAL }) {
@@ -233,7 +248,7 @@ function VerdictPill({ v, score }: { v: keyof typeof VERDICT; score: number }) {
 function QualifyCard() {
   return (
     <div className="space-y-3">
-      <Panel className="px-4 py-3">
+      <Panel className="px-4 py-3" i={0}>
         <div className="flex items-center gap-2 text-[12px] font-medium text-muted-foreground">
           <Target className="size-3.5" />
           Your ideal customer
@@ -246,7 +261,14 @@ function QualifyCard() {
           ))}
         </div>
       </Panel>
-      <Panel className="px-4 py-4">
+      <div data-rv style={seq(1)} className="relative flex items-center justify-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+        <span className="relative inline-flex size-3.5">
+          <Loader2 data-pending data-spin className="absolute inset-0 size-3.5" />
+          <Check data-done style={seq(3)} className="absolute inset-0 size-3.5 text-emerald-600" />
+        </span>
+        Checked 460 people against your ideal customer
+      </div>
+      <Panel className="px-4 py-4" i={3}>
         <div className="flex items-start gap-3">
           <Photo src="/landing/hannah.jpg" size={44} />
           <div className="min-w-0 flex-1">
@@ -258,7 +280,10 @@ function QualifyCard() {
                 </div>
                 <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">VP Marketing at Fieldnote · 85 employees</div>
               </div>
-              <VerdictPill v="qualified" score={91} />
+              <div className="flex shrink-0 flex-col items-end gap-1.5">
+                <VerdictPill v="qualified" score={91} />
+                <FitBar v="qualified" score={91} i={3} />
+              </div>
             </div>
             <div className="mt-2 flex gap-1">
               <Chip kind="like" />
@@ -266,7 +291,7 @@ function QualifyCard() {
             </div>
           </div>
         </div>
-        <div className="mt-3 rounded-xl bg-emerald-50/70 px-3 py-2.5 text-[12.5px] ring-1 ring-emerald-600/10 ring-inset">
+        <div data-rv style={seq(5)} className="mt-3 rounded-xl bg-emerald-50/70 px-3 py-2.5 text-[12.5px] ring-1 ring-emerald-600/10 ring-inset">
           <div className="flex items-center gap-1.5 font-medium text-emerald-900">
             <Sparkles className="size-3.5" />
             Why she&apos;s qualified
@@ -302,8 +327,8 @@ function SignalsCard() {
         </span>
       </div>
       <ul className="divide-y divide-border">
-        {rows.map((r) => (
-          <li key={r.name} className="flex gap-3 px-4 py-3">
+        {rows.map((r, i) => (
+          <li key={r.name} data-rv style={seq(i + 1)} className="flex gap-3 px-4 py-3">
             <Photo src={r.photo} size={40} />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-[13.5px] leading-tight">
@@ -336,7 +361,7 @@ function SignalsCard() {
 function CompetitorsCard() {
   return (
     <div className="space-y-3">
-      <Panel className="px-4 py-3">
+      <Panel className="px-4 py-3" i={0}>
         <div className="text-[12px] font-medium text-muted-foreground">Tracking</div>
         <div className="mt-2 flex flex-wrap gap-2">
           {[
@@ -363,7 +388,7 @@ function CompetitorsCard() {
           { photo: "/landing/nora.jpg", name: "Nora Lindgren", role: "RevOps Lead, Quillstack", via: "@pipelinehq", kind: "reply" as const, v: "qualified" as const, score: 89 },
           { photo: "/landing/lena.jpg", name: "Lena Fischer", role: "Founder, Brightpath", via: "@danielbrooks", kind: "like" as const, v: "qualified" as const, score: 84 },
         ].map((l, i) => (
-          <div key={l.name} className={`flex gap-3 px-4 py-3 ${i ? "border-t border-border" : ""}`}>
+          <div key={l.name} data-rv style={seq(i + 2)} className={`flex gap-3 px-4 py-3 ${i ? "border-t border-border" : ""}`}>
             <Photo src={l.photo} size={40} />
             <div className="min-w-0 flex-1">
               <div className="flex items-start justify-between gap-2">
@@ -371,7 +396,10 @@ function CompetitorsCard() {
                   <div className="truncate font-semibold">{l.name}</div>
                   <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{l.role}</div>
                 </div>
-                <VerdictPill v={l.v} score={l.score} />
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <VerdictPill v={l.v} score={l.score} />
+                  <FitBar v={l.v} score={l.score} i={i + 2} />
+                </div>
               </div>
               <div className="mt-2 flex items-center gap-1.5">
                 <Chip kind={l.kind} />
@@ -405,8 +433,8 @@ function OutreachCard() {
           { icon: Building2, k: "Works at", v: "Loopwise · loopwise.io" },
           { icon: Mail, k: "Email", v: "jordan@loopwise.io" },
           { icon: MessageCircle, k: "Replied", v: "“How are you pricing this?”" },
-        ].map(({ icon: Icon, k, v }) => (
-          <div key={k} className="flex items-center gap-3 px-3 py-2.5">
+        ].map(({ icon: Icon, k, v }, i) => (
+          <div key={k} data-rv style={seq(i + 1)} className="flex items-center gap-3 px-3 py-2.5">
             <Icon className="size-4 shrink-0 text-muted-foreground" />
             <dt className="w-16 shrink-0 text-muted-foreground">{k}</dt>
             <dd className="flex min-w-0 items-center gap-1.5 truncate font-medium">
@@ -415,7 +443,7 @@ function OutreachCard() {
           </div>
         ))}
       </dl>
-      <div className="mt-4 grid grid-cols-3 gap-2 border-t border-border bg-muted/40 px-4 py-3 text-[12.5px] font-medium">
+      <div data-rv style={seq(4)} className="mt-4 grid grid-cols-3 gap-2 border-t border-border bg-muted/40 px-4 py-3 text-[12.5px] font-medium">
         <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-foreground py-2 text-background">
           <XLogo className="size-3" />
           Reply
@@ -513,7 +541,7 @@ function Photo({ src, size }: { src: string; size: number }) {
 
 function ProductPreview() {
   return (
-    <div className="overflow-hidden rounded-t-2xl bg-card text-left shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6)] ring-1 ring-black/5">
+    <Reveal className="overflow-hidden rounded-t-2xl bg-card text-left shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6)] ring-1 ring-black/5">
       {/* The post */}
       <div className="flex gap-3 px-5 pt-5 pb-4">
         <Photo src="/landing/author.jpg" size={44} />
@@ -562,10 +590,10 @@ function ProductPreview() {
 
       {/* Leads */}
       <ul className="divide-y divide-border">
-        {LEADS.map((l) => {
+        {LEADS.map((l, i) => {
           const v = VERDICT[l.verdict];
           return (
-            <li key={l.handle} className="flex gap-3 px-5 py-3.5">
+            <li key={l.handle} data-rv style={seq(i + 1)} className="flex gap-3 px-5 py-3.5">
               <Photo src={l.photo} size={40} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-3">
@@ -576,9 +604,12 @@ function ProductPreview() {
                     </div>
                     <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{l.role}</div>
                   </div>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium ring-1 ring-inset ${v.pill}`}>
-                    {v.label} {l.score}
-                  </span>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <span className={`rounded-full px-2 py-0.5 text-[11.5px] font-medium ring-1 ring-inset ${v.pill}`}>
+                      {v.label} {l.score}
+                    </span>
+                    <FitBar v={l.verdict} score={l.score} i={i + 1} />
+                  </div>
                 </div>
                 {l.reply && <p className="mt-2 rounded-lg bg-muted/70 px-3 py-1.5 text-[13px] leading-snug">{l.reply}</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -601,6 +632,6 @@ function ProductPreview() {
           );
         })}
       </ul>
-    </div>
+    </Reveal>
   );
 }
