@@ -6,7 +6,8 @@ import { one, q, tx } from "./db";
 import { SQL_NOW } from "./schema";
 import { env, gates } from "./config";
 import { assertWithinBudget, recordCall } from "./costs";
-import { REMOVED_SQL, TRAIL_SQL, type Business } from "./data";
+import { REMOVED_SQL, TRAIL_SQL, activeBusiness, type Business } from "./data";
+import { runAsUser } from "./session";
 import { demoAiOn, demoScorer } from "./demo-ai";
 
 /**
@@ -77,7 +78,7 @@ export interface Example {
   verdict: Verdict;
 }
 
-export type Scorer = (args: { business: Business; people: ScoreInput[]; examples: Example[]; context?: string }) => Promise<{
+export type Scorer = (args: { business: Business; people: ScoreInput[]; examples: Example[]; context?: string; model?: string }) => Promise<{
   results: ScoreResult[];
   costUsd: number;
   model: string;
@@ -167,9 +168,9 @@ Following: "followed_you" means they follow the founder's account ("new follower
 
 Rules: judge the role and company, not the person. Do not infer sensitive characteristics. Unknown stays unknown: an empty bio is "maybe" or "not", never "qualified". A reply or quote that shows the problem the company solves counts as strong evidence. Return one entry per input ref.`;
 
-export const claudeScorer: Scorer = async ({ business, people, examples, context }) => {
+export const claudeScorer: Scorer = async ({ business, people, examples, context, model: override }) => {
   const client = new Anthropic();
-  const model = env.scoringModel();
+  const model = override ?? env.scoringModel();
   const ex = examples.length
     ? `\n\nThe founder corrected these earlier verdicts. Follow their judgment for similar profiles:\n${examples
         .map((e) => `${personJson(e.input)} -> ${e.verdict}`)
@@ -345,6 +346,8 @@ async function scoreRows(
     postId?: string;
     dryRun?: boolean;
     context?: string;
+    /** Score with this model instead of AI_SCORING_MODEL (model comparisons). */
+    model?: string;
     /** After each batch is saved, with how many people are scored so far. */
     onBatch?: (done: number) => Promise<void>;
   },
@@ -364,7 +367,7 @@ async function scoreRows(
       batches.slice(i, i + 4).map(async (batch) => {
         const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`, o.trails.get(r.account_id), follows.get(r.account_id)));
         const byRef = new Map(inputs.map((inp, j) => [inp.ref, batch[j]]));
-        const { results, costUsd, model } = await o.scorer({ business, people: inputs, examples: o.examples, context: o.context });
+        const { results, costUsd, model } = await o.scorer({ business, people: inputs, examples: o.examples, context: o.context, model: o.model });
         total += costUsd;
         await recordCall({
           platform: "anthropic",
@@ -508,6 +511,85 @@ export async function previewIcp(business: Business, owner: string) {
   const rank = (f: Flip) => (f.yours ? (f.after === f.yours ? 0 : 1) : 2);
   flips.sort((a, b) => rank(a) - rank(b));
   return { tested: results.length, reviewed: reviewed.length, agreeBefore, agreeAfter, flips, costUsd };
+}
+
+export interface ModelRun {
+  model: string;
+  tested: number;
+  /** Same verdict as the reference (your correction, else the saved verdict). */
+  agree: number;
+  /** Of the reference's qualified people, how many this model also called qualified. */
+  qualifiedKept: number;
+  qualifiedRef: number;
+  /** People this model called qualified that the reference didn't. */
+  qualifiedExtra: number;
+  counts: Record<Verdict, number>;
+  costUsd: number;
+  flips: { username: string; ref: Verdict; got: Verdict; reason: string }[];
+}
+
+/**
+ * Scores a sample of already-scored people with each model and compares them with the saved verdicts
+ * (your correction wins). Saves no verdicts; the AI spend is recorded like any other call.
+ * The sample takes every qualified person and every correction first, so the misses that matter show up.
+ */
+export async function compareModels(business: Business, owner: string, models: string[], size = 80) {
+  const scorer = scorerOverride ?? claudeScorer;
+  const first = await scoredPeople(business.id, owner, "AND (s.user_verdict IS NOT NULL OR s.verdict = 'qualified')", size);
+  const seen = new Set(first.map((r) => r.account_id));
+  const rest = (await scoredPeople(business.id, owner, "AND s.user_verdict IS NULL AND s.verdict <> 'qualified'"))
+    .filter((r) => !seen.has(r.account_id))
+    .sort((a, b) => (a.account_id < b.account_id ? -1 : 1));
+  // Spread the rest evenly over maybe / not so neither dominates.
+  const maybes = rest.filter((r) => r.verdict === "maybe");
+  const nots = rest.filter((r) => r.verdict === "not");
+  const room = Math.max(0, size - first.length);
+  const rows = [...first, ...maybes.slice(0, Math.ceil(room / 2)), ...nots.slice(0, Math.floor(room / 2))];
+  if (!rows.length) throw new Error("Nobody has been scored yet, so there is nothing to compare against.");
+  const trails = await trailFor(owner, "", rows.map((r) => r.account_id));
+  const runs: ModelRun[] = [];
+  for (const model of models) {
+    if (rows.some((r) => r.source === "live")) await assertWithinBudget(estimateScoringCost(rows.length, model));
+    const { results, costUsd } = await scoreRows(rows, { business, owner, scorer, examples: await feedbackExamples(business.id), trails, dryRun: true, model });
+    const byId = new Map(results.map((r) => [r.account_id, r]));
+    const run: ModelRun = { model, tested: 0, agree: 0, qualifiedKept: 0, qualifiedRef: 0, qualifiedExtra: 0, counts: { qualified: 0, maybe: 0, not: 0 }, costUsd, flips: [] };
+    for (const row of rows) {
+      const r = byId.get(row.account_id);
+      if (!r) continue;
+      const ref = row.user_verdict ?? row.verdict;
+      run.tested++;
+      run.counts[r.verdict]++;
+      if (r.verdict === ref) run.agree++;
+      else run.flips.push({ username: row.username, ref, got: r.verdict, reason: r.reason });
+      if (ref === "qualified") {
+        run.qualifiedRef++;
+        if (r.verdict === "qualified") run.qualifiedKept++;
+      } else if (r.verdict === "qualified") run.qualifiedExtra++;
+    }
+    runs.push(run);
+  }
+  return { sample: rows.length, runs };
+}
+
+/** Runs any model comparison an admin queued (a model_compares row with no result yet). Called by the hourly cron. */
+export async function runQueuedModelCompares() {
+  const rows = await q<{ id: number; owner_id: string; models: string }>(
+    "SELECT id, owner_id, models FROM model_compares WHERE finished_at IS NULL AND started_at IS NULL ORDER BY id LIMIT 1",
+  );
+  const out: { id: number; ok: boolean }[] = [];
+  for (const r of rows) {
+    await q(`UPDATE model_compares SET started_at = ${SQL_NOW} WHERE id = $1`, [r.id]);
+    try {
+      const models = r.models.split(",").map((m) => m.trim()).filter(Boolean);
+      const result = await runAsUser(r.owner_id, async () => compareModels(await activeBusiness(), r.owner_id, models));
+      await q(`UPDATE model_compares SET finished_at = ${SQL_NOW}, result = $2 WHERE id = $1`, [r.id, JSON.stringify(result)]);
+      out.push({ id: r.id, ok: true });
+    } catch (e) {
+      await q(`UPDATE model_compares SET finished_at = ${SQL_NOW}, error = $2 WHERE id = $1`, [r.id, e instanceof Error ? e.message : String(e)]);
+      out.push({ id: r.id, ok: false });
+    }
+  }
+  return out;
 }
 
 /** Whether each person follows the owner, and since when a follower check first saw them (null: already following when tracking began). */

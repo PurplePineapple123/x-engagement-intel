@@ -272,6 +272,32 @@ test("AI scoring: scores unscored people once, records cost, and feeds correctio
   }
 });
 
+test("model comparison scores a sample with each model, saves nothing, and counts agreement", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const biz = await m.data.activeBusiness();
+  const me = await m.session.currentUser();
+  const before = await count("SELECT COUNT(*)::int AS n FROM ai_scores WHERE model = 'cheap'");
+  const seen: string[] = [];
+  scoring.setScorerForTests(async ({ people, model }) => {
+    seen.push(model ?? "default");
+    return {
+      model: model ?? "default",
+      costUsd: 0,
+      results: people.map((p) => ({ ref: p.ref, verdict: model === "cheap" ? "not" : "maybe", score: 10, role: null, company: null, reason: "r" })),
+    };
+  });
+  try {
+    const r = await scoring.compareModels(biz, me!.id, ["cheap", "other"], 30);
+    assert.equal(r.runs.length, 2);
+    assert.ok(seen.includes("cheap") && seen.includes("other"));
+    assert.equal(r.runs[0].counts.not, r.runs[0].tested);
+    assert.equal(r.runs[0].qualifiedKept, 0);
+    assert.equal(await count("SELECT COUNT(*)::int AS n FROM ai_scores WHERE model = 'cheap'"), before, "dry run");
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
 test("engagement trail: repeat engagers are totalled across posts and re-scored with their history", async () => {
   const scoring = await import("../src/lib/scoring");
   const biz = await m.data.activeBusiness();
