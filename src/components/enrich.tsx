@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { findEmailAction, findLinkedInAction } from "@/app/actions";
 import { Building2, Check, ChevronRight, CircleDashed, Copy, Loader2, Mail, MailX, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { enrichRuns, useEnrichRuns, type Step } from "./enrich-runs";
 import { Button } from "@/components/ui/button";
 import { control } from "@/components/ui/control";
+import { Popover } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { ICON_BUTTON, LinkedInLogo, Tip } from "./verdict";
 
@@ -80,6 +81,7 @@ export function EnrichButton({
   size?: "sm" | "xs" | "icon";
 }) {
   const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [batch, setBatch] = useState<string[]>([]);
   const runs = useEnrichRuns();
@@ -96,7 +98,7 @@ export function EnrichButton({
     void enrichRuns.start(todo).then((err) => err && todo.length > 1 && setMsg(err));
   };
   const confirm = (
-        <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
+        <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} className="w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
           <div className="mb-2 font-medium">
             Worst-case cost{n > 1 ? ` for ${n} leads` : ""} (later steps only run if a lead passes)
           </div>
@@ -125,12 +127,12 @@ export function EnrichButton({
               Confirm and run
             </Button>
           </div>
-        </div>
+        </Popover>
   );
   if (size === "icon") {
     const running = runs.running.has(ids[0]);
     return (
-      <div className="relative inline-flex">
+      <div ref={anchor} className="relative inline-flex">
         <Tip label={running ? "Enriching…" : label} hint="E" hide={open}>
           <button
             type="button"
@@ -144,13 +146,12 @@ export function EnrichButton({
             {running ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
           </button>
         </Tip>
-        {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
-        {open && confirm}
+        {confirm}
       </div>
     );
   }
   return (
-    <div className="relative inline-block">
+    <div ref={anchor} className="relative inline-block">
       <button
         onClick={() => setOpen((o) => !o)}
         disabled={!n && !busy}
@@ -176,8 +177,7 @@ export function EnrichButton({
           </button>
         </div>
       )}
-      {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
-      {open && confirm}
+      {confirm}
     </div>
   );
 }

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Radar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { setMonitorAction } from "@/app/actions";
 import { control } from "@/components/ui/control";
+import { Popover } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
 /** "Auto-monitor" switch for a post: re-scans on a schedule and scores new people. */
@@ -23,6 +24,7 @@ export function MonitorToggle(props: {
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
   const stop = new Date(props.stopsAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const set = (on: boolean) =>
@@ -37,6 +39,7 @@ export function MonitorToggle(props: {
   return (
     <div className="relative inline-flex items-center">
       <button
+        ref={trigger}
         type="button"
         role="switch"
         aria-checked={props.on}
@@ -55,9 +58,7 @@ export function MonitorToggle(props: {
           <span className={cn("absolute top-0.5 size-3 rounded-full bg-white transition-all", props.on ? "left-3.5" : "left-0.5")} />
         </span>
       </button>
-      {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
-      {open && (
-        <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
+      <Popover anchor={trigger} open={open} onClose={() => setOpen(false)} className="w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
           <div className="mb-1.5 font-medium">Watch this post automatically</div>
           <p className="mb-2 text-muted-foreground">
             Re-scans every hour while the post is under 2 days old, then once a day until {stop} (X stops returning replies after 7 days). New people are scored as
@@ -79,8 +80,7 @@ export function MonitorToggle(props: {
               Turn on
             </Button>
           </div>
-        </div>
-      )}
+      </Popover>
     </div>
   );
 }

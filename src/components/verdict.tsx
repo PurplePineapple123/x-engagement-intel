@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Popover } from "@/components/ui/popover";
 
 export type Verdict = "qualified" | "maybe" | "not";
 
@@ -41,27 +42,6 @@ export function VerdictMenu({
   const v = value ?? ai;
   const s = VERDICT_STYLE[v];
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        // Close the menu only, not the quick view behind it.
-        e.preventDefault();
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
   return (
     <div ref={root} className={cn("relative inline-flex", className)}>
       <button
@@ -81,8 +61,7 @@ export function VerdictMenu({
         {corrected && <span className="rounded-full bg-violet-500/10 px-1.5 text-[10px] leading-4 font-medium text-violet-700">edited</span>}
         <ChevronDown className={cn("size-3 opacity-50 transition-transform", open && "rotate-180")} />
       </button>
-      {open && (
-        <div role="menu" className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-border bg-card p-1 text-xs shadow-lg shadow-black/5">
+      <Popover anchor={root} open={open} onClose={() => setOpen(false)} role="menu" className="w-48 rounded-lg border border-border bg-card p-1 text-xs shadow-lg shadow-black/5">
           {VERDICTS.map((k) => (
             <button
               key={k}
@@ -104,8 +83,7 @@ export function VerdictMenu({
               </span>
             </button>
           ))}
-        </div>
-      )}
+      </Popover>
     </div>
   );
 }
