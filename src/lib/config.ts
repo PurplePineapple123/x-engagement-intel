@@ -39,7 +39,7 @@ export const env = {
   encryptionKey: () => process.env.TOKEN_ENCRYPTION_KEY ?? "",
   /** Days after which a stored engaged-account profile is considered stale and hidden until refreshed. */
   /** Claude model used for scoring. */
-  scoringModel: () => process.env.AI_SCORING_MODEL || "claude-opus-5-5",
+  scoringModel: () => process.env.AI_SCORING_MODEL || "claude-sonnet-5-5",
   /** Anyone may sign in with X and use the app (default). OPEN_SIGNUP=off switches back to invite-only. */
   openSignup: () => (process.env.OPEN_SIGNUP ?? "on").toLowerCase() !== "off",
   /** Live spend cap given to each new non-admin account, in USD. Admins can change it per user on the Users page. */
