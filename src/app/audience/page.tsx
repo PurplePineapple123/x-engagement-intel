@@ -3,6 +3,7 @@ import { decodeEntities } from "@/lib/web";
 import Link from "next/link";
 import { activeBusiness, audience, dataMode, freshConfig, listCompetitorPosts, listPosts, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
+import { currentUser } from "@/lib/session";
 import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 
 export default async function AudiencePage({ searchParams }: PageProps<"/audience">) {
@@ -12,9 +13,22 @@ export default async function AudiencePage({ searchParams }: PageProps<"/audienc
   const mode = await dataMode();
   const rows = await audience({ businessId: biz.id, mode });
   const removed = await removedSummary(mode);
+  const me = await currentUser();
+  const scanned = [...(await listPosts(biz.id, mode)), ...(await listCompetitorPosts(biz.id, { mode }))].filter((p) => p.engagement_fetched_at);
+  const postMeta = Object.fromEntries(
+    scanned.map((p) => [
+      p.id,
+      {
+        text: decodeEntities(p.text).slice(0, 220),
+        author: p.comp_username ?? me?.username ?? "you",
+        avatar: p.competitor_id ? p.comp_avatar : (me?.avatar_url ?? null),
+        date: p.created_at,
+        competitor: Boolean(p.competitor_id),
+      },
+    ]),
+  );
   const postLabels = Object.fromEntries(
-    [...(await listPosts(biz.id, mode)), ...(await listCompetitorPosts(biz.id, { mode }))]
-      .filter((p) => p.engagement_fetched_at)
+    scanned
       .map((p) => {
         const t = decodeEntities(p.text);
         return [p.id, `${p.comp_username ? `@${p.comp_username}: ` : ""}“${t.slice(0, 40)}${t.length > 40 ? "…" : ""}”`];
@@ -24,6 +38,7 @@ export default async function AudiencePage({ searchParams }: PageProps<"/audienc
     <LeadList
       key={q ?? ""}
       heading="Leads"
+      clearNewOnLeave
       initialQuery={q}
       intro={
         removed.reengaged > 0 && (
@@ -39,6 +54,7 @@ export default async function AudiencePage({ searchParams }: PageProps<"/audienc
       }
       items={rows}
       postLabels={postLabels}
+      postMeta={postMeta}
       fresh={await freshConfig()}
       removedCount={removed.removed}
       enrich={mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), linkedinLookup: linkedinLookupOn(), linkedinCost: pdlUsd(), remaining: (await budget()).remaining } : undefined}

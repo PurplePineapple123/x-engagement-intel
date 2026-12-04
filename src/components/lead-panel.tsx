@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Activity, BarChart3, CheckCheck, ChevronDown, FileText, Mail, Sparkles, Star, UserCheck, Users, X } from "lucide-react";
+import { Activity, BarChart3, CheckCheck, ChevronDown, EyeOff, FileText, Mail, Sparkle, Sparkles, Star, UserCheck, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover } from "@/components/ui/popover";
 import type { LeadFilterState } from "./lead-filters";
+import { PostPicker, type PickerPost } from "./post-picker";
 
 export type FreshMode = "seen" | "24h" | "7d";
 export const FRESH_LABEL: Record<FreshMode, string> = { seen: "Since last check", "24h": "Last 24h", "7d": "Last 7 days" };
@@ -39,9 +40,9 @@ const FOLLOWED = [
 ] as const;
 const ENRICHMENT = [
   ["any", "Any"],
-  ["passed", "Passed"],
+  ["passed", "Passed the company check"],
   ["enriched", "Enriched"],
-  ["not", "Not yet"],
+  ["not", "Not enriched yet"],
 ] as const;
 
 export interface PanelProps {
@@ -62,7 +63,7 @@ export interface PanelProps {
   setFilters: (f: LeadFilterState) => void;
   signalCounts: Record<string, number>;
   hasFollows: boolean;
-  posts?: { id: string; label: string }[];
+  posts?: PickerPost[];
   showEnrichment: boolean;
   onRemoveNot?: () => void;
   onClearAll: () => void;
@@ -78,6 +79,7 @@ export function LeadPanel(p: PanelProps) {
   const set = (patch: Partial<LeadFilterState>) => p.setFilters({ ...f, ...patch });
   const fitOn = !(p.shown.size === p.defaultFits.length && p.defaultFits.every((k) => p.shown.has(k)));
   const band = BANDS.findIndex((b) => b.min === f.minFollowers && b.max === f.maxFollowers);
+  const postIds = f.post ? f.post.split(",").filter(Boolean) : [];
   const sections: Section[] = [
     {
       id: "fit",
@@ -132,24 +134,10 @@ export function LeadPanel(p: PanelProps) {
             id: "post",
             title: "Post",
             icon: FileText,
-            count: Number(Boolean(f.post)),
+            count: postIds.length,
             clear: () => set({ post: "" }),
-            tags: f.post ? [{ label: p.posts.find((x) => x.id === f.post)?.label ?? "One post", drop: () => set({ post: "" }) }] : [],
-            body: (
-              <select
-                value={f.post}
-                onChange={(e) => set({ post: e.target.value })}
-                className="h-8 w-full rounded-md border border-border bg-card px-2 text-[13px]"
-                aria-label="Engaged with post"
-              >
-                <option value="">Any post</option>
-                {p.posts.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.label}
-                  </option>
-                ))}
-              </select>
-            ),
+            tags: postIds.map((id) => ({ label: p.posts!.find((x) => x.id === id)?.label ?? "One post", drop: () => set({ post: postIds.filter((x) => x !== id).join(",") }) })),
+            body: <PostPicker posts={p.posts} value={postIds} onChange={(ids) => set({ post: ids.join(",") })} />,
           } satisfies Section,
         ]
       : []),
@@ -162,7 +150,7 @@ export function LeadPanel(p: PanelProps) {
             count: Number((f.followed ?? "any") !== "any"),
             clear: () => set({ followed: "any" }),
             tags: (f.followed ?? "any") !== "any" ? [{ label: FOLLOWED.find((x) => x[0] === f.followed)![1], drop: () => set({ followed: "any" }) }] : [],
-            body: <Seg options={FOLLOWED.map((x) => x[1])} value={FOLLOWED.findIndex((x) => x[0] === (f.followed ?? "any"))} onChange={(i) => set({ followed: FOLLOWED[i][0] })} wrap />,
+            body: <Radios name="followed" options={FOLLOWED.map((x) => x[1])} value={FOLLOWED.findIndex((x) => x[0] === (f.followed ?? "any"))} onChange={(i) => set({ followed: FOLLOWED[i][0] })} />,
           } satisfies Section,
         ]
       : []),
@@ -196,7 +184,7 @@ export function LeadPanel(p: PanelProps) {
       count: Number(band !== 0),
       clear: () => set({ minFollowers: 0, maxFollowers: null }),
       tags: band > 0 ? [{ label: `${BANDS[band].label} followers`, drop: () => set({ minFollowers: 0, maxFollowers: null }) }] : [],
-      body: <Seg options={BANDS.map((b) => b.label)} value={Math.max(0, band)} onChange={(i) => set({ minFollowers: BANDS[i].min, maxFollowers: BANDS[i].max })} wrap />,
+      body: <Radios name="followers" options={BANDS.map((b) => b.label)} value={Math.max(0, band)} onChange={(i) => set({ minFollowers: BANDS[i].min, maxFollowers: BANDS[i].max })} />,
     },
     {
       id: "score",
@@ -205,7 +193,7 @@ export function LeadPanel(p: PanelProps) {
       count: Number(f.minScore > 0),
       clear: () => set({ minScore: 0 }),
       tags: f.minScore > 0 ? [{ label: `Score ${f.minScore}+`, drop: () => set({ minScore: 0 }) }] : [],
-      body: <Seg options={SCORES.map((s) => (s ? `${s}+` : "Any"))} value={Math.max(0, SCORES.indexOf(f.minScore))} onChange={(i) => set({ minScore: SCORES[i] })} />,
+      body: <Radios name="score" options={SCORES.map((s) => (s ? `${s} or higher` : "Any"))} value={Math.max(0, SCORES.indexOf(f.minScore))} onChange={(i) => set({ minScore: SCORES[i] })} />,
     },
     ...(p.showEnrichment
       ? [
@@ -216,7 +204,7 @@ export function LeadPanel(p: PanelProps) {
             count: Number(f.enrichment !== "any"),
             clear: () => set({ enrichment: "any" }),
             tags: f.enrichment !== "any" ? [{ label: ENRICHMENT.find((x) => x[0] === f.enrichment)![1], drop: () => set({ enrichment: "any" }) }] : [],
-            body: <Seg options={ENRICHMENT.map((x) => x[1])} value={ENRICHMENT.findIndex((x) => x[0] === f.enrichment)} onChange={(i) => set({ enrichment: ENRICHMENT[i][0] })} />,
+            body: <Radios name="enrichment" options={ENRICHMENT.map((x) => x[1])} value={ENRICHMENT.findIndex((x) => x[0] === f.enrichment)} onChange={(i) => set({ enrichment: ENRICHMENT[i][0] })} />,
           } satisfies Section,
         ]
       : []),
@@ -234,12 +222,11 @@ export function LeadPanel(p: PanelProps) {
   return (
     <div className="flex h-full flex-col text-[13px]">
       {(p.heading || p.views) && (
-        <div className="px-4 pt-4 pb-3">
-          {p.heading && <h1 className="mb-3 text-lg font-semibold tracking-tight">{p.heading}</h1>}
+        <div className="px-3 pt-4 pb-3">
+          {p.heading && <h1 className="mb-2.5 px-1 text-lg font-semibold tracking-tight">{p.heading}</h1>}
           {p.views && <Views {...p} />}
         </div>
       )}
-      {p.fresh?.mode && <FreshBox fresh={p.fresh} />}
       <div className={cn("flex items-center gap-2 px-4 pb-2 text-xs font-medium text-muted-foreground", p.heading || p.views ? "pt-1" : "pt-4")}>
         Filters
         {active > 0 && (
@@ -316,73 +303,76 @@ type Section = {
 };
 
 /** All / New / Removed, with counts. */
+/** The panel's views as a short list (All leads, New, Removed), one line each with its count. */
 function Views(p: PanelProps) {
   const fresh = p.fresh;
-  const tab = (on: boolean) =>
-    cn("flex flex-col items-center rounded-md py-1 leading-tight transition-colors", on ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground");
-  const n = (v: number) => <span className="text-[11px] font-normal text-muted-foreground tabular-nums">{v}</span>;
+  const row = (on: boolean) =>
+    cn(
+      "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left transition-colors",
+      on ? "bg-muted font-medium text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
+    );
+  const n = (v: number, strong?: boolean) => (
+    <span className={cn("ml-auto text-xs tabular-nums", strong ? "font-semibold text-sky-700" : "text-muted-foreground")}>{v}</span>
+  );
+  const newOn = Boolean(fresh?.mode) && !p.removedView;
   return (
-    <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-muted p-0.5 text-xs">
+    <nav className="space-y-0.5" aria-label="Views">
       {p.removedView ? (
-        <Link href="/audience" className={tab(false)}>
-          All
-          {n(p.total)}
+        <Link href="/audience" className={row(false)}>
+          <Users className="size-4 text-muted-foreground" /> All leads
         </Link>
       ) : (
-        <button type="button" onClick={() => fresh?.set(null)} className={tab(!fresh?.mode)}>
-          All
-          {n(p.total)}
+        <button type="button" onClick={() => fresh?.set(null)} className={row(!fresh?.mode)}>
+          <Users className="size-4 text-muted-foreground" /> All leads {n(p.total)}
         </button>
       )}
       {fresh && !p.removedView ? (
-        <button type="button" onClick={() => fresh.set(fresh.mode ? null : "seen")} className={tab(Boolean(fresh.mode))} title="People found since you last marked your leads as seen">
-          New
-          <span className={cn("text-[11px] font-normal tabular-nums", fresh.counts.seen ? "font-semibold text-sky-700" : "text-muted-foreground")}>{fresh.counts.seen}</span>
+        <button type="button" onClick={() => fresh.set(fresh.mode ? null : "seen")} className={row(newOn)} title="People found since you last checked">
+          <Sparkle className="size-4 text-muted-foreground" /> New {n(fresh.counts.seen, fresh.counts.seen > 0)}
         </button>
       ) : (
-        <Link href="/audience" className={tab(false)}>
-          New
-          {n(0)}
+        <Link href="/audience" className={row(false)}>
+          <Sparkle className="size-4 text-muted-foreground" /> New
         </Link>
       )}
+      {newOn && fresh && <FreshBox fresh={fresh} />}
       {p.removedView ? (
-        <span className={tab(true)}>
-          Removed
-          {n(p.total)}
+        <span className={row(true)}>
+          <EyeOff className="size-4 text-muted-foreground" /> Removed {n(p.total)}
         </span>
       ) : (
-        <Link href="/audience/removed" className={tab(false)} title="People you removed. Restore them any time.">
-          Removed
-          {n(p.removedCount)}
+        <Link href="/audience/removed" className={row(false)} title="People you removed. Restore them any time.">
+          <EyeOff className="size-4 text-muted-foreground" /> Removed {n(p.removedCount)}
         </Link>
       )}
-    </div>
+    </nav>
   );
 }
 
+/** Under New: which window counts as new (one select), and Mark all seen. One line each, no nested segments. */
 function FreshBox({ fresh }: { fresh: NonNullable<PanelProps["fresh"]> }) {
   return (
-    <div className="mx-4 mb-3 rounded-lg border border-sky-200 bg-sky-50/60 p-2 text-xs">
-      <div className="grid grid-cols-3 gap-0.5 rounded-md bg-white p-0.5 ring-1 ring-sky-200 ring-inset" role="group" aria-label="New since">
-        {(Object.keys(FRESH_LABEL) as FreshMode[]).map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => fresh.set(m)}
-            aria-pressed={fresh.mode === m}
-            className={cn("rounded px-1 py-1 leading-tight", fresh.mode === m ? "bg-sky-600 text-white" : "text-muted-foreground hover:text-foreground")}
-          >
-            {m === "seen" ? "Last check" : FRESH_LABEL[m]}
-            <span className="block tabular-nums opacity-75">{fresh.counts[m]}</span>
-          </button>
-        ))}
-      </div>
+    <div className="space-y-1.5 py-1.5 pr-1 pl-8 text-xs">
+      <label className="flex items-center gap-2 text-muted-foreground">
+        Found since
+        <select
+          value={fresh.mode ?? "seen"}
+          onChange={(e) => fresh.set(e.target.value as FreshMode)}
+          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-card px-1.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring/40"
+        >
+          {(Object.keys(FRESH_LABEL) as FreshMode[]).map((m) => (
+            <option key={m} value={m}>
+              {m === "seen" ? "your last check" : FRESH_LABEL[m].toLowerCase()} ({fresh.counts[m]})
+            </option>
+          ))}
+        </select>
+      </label>
       <button
         type="button"
         onClick={fresh.markSeen}
         disabled={fresh.marking || fresh.counts.seen === 0}
-        title="Clear the New badges. Anything found after this page loaded stays new."
-        className="mt-2 inline-flex items-center gap-1.5 font-medium text-sky-800 hover:underline disabled:opacity-50 disabled:hover:no-underline"
+        title="Clear every New badge now. New also clears on its own when you open a lead or leave this page."
+        className="inline-flex items-center gap-1.5 font-medium text-foreground/80 hover:text-foreground hover:underline disabled:opacity-50 disabled:hover:no-underline"
       >
         <CheckCheck className="size-3.5" />
         {fresh.marking ? "Marking…" : "Mark all seen"}
@@ -401,22 +391,15 @@ function Check({ on, onChange, count, children }: { on: boolean; onChange: () =>
   );
 }
 
-function Seg({ options, value, onChange, wrap }: { options: readonly string[]; value: number; onChange: (i: number) => void; wrap?: boolean }) {
+/** One choice from a short list, laid out like the checkboxes in the other sections. */
+function Radios({ name, options, value, onChange }: { name: string; options: readonly string[]; value: number; onChange: (i: number) => void }) {
   return (
-    <div className={cn("flex overflow-hidden rounded-md border border-border", wrap && "flex-wrap")}>
+    <div role="radiogroup">
       {options.map((o, i) => (
-        <button
-          key={o}
-          type="button"
-          onClick={() => onChange(i)}
-          aria-pressed={value === i}
-          className={cn(
-            "flex-1 border-r border-border px-1.5 py-1 text-xs whitespace-nowrap last:border-r-0",
-            value === i ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-          )}
-        >
-          {o}
-        </button>
+        <label key={o} className="flex cursor-pointer items-center gap-2 py-1 text-foreground/85 hover:text-foreground">
+          <input type="radio" name={name} checked={value === i} onChange={() => onChange(i)} className="size-3.5 cursor-pointer accent-foreground" />
+          <span className="min-w-0 truncate">{o}</span>
+        </label>
       ))}
     </div>
   );

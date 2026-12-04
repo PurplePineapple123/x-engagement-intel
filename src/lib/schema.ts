@@ -368,6 +368,13 @@ ALTER TABLE engagements ALTER COLUMN found_at SET DEFAULT ${NOW};
 UPDATE engagements e SET found_at = COALESCE(p.engagement_fetched_at, p.fetched_at)
   FROM posts p WHERE e.found_at IS NULL AND p.id = e.post_id;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS leads_seen_at TEXT;
+-- Per-lead "seen": opening a lead (quick view or person page) clears its New badge without touching the rest.
+CREATE TABLE IF NOT EXISTS lead_views (
+  owner_id TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  seen_at TEXT NOT NULL DEFAULT ${NOW},
+  PRIMARY KEY (owner_id, account_id)
+);
 
 -- A post's lead scan running in the background (POST /api/scan/run), polled by the post page for live progress.
 -- step is like/repost/quote/reply/scoring; counts is JSON people found per signal; error keeps the last failure.
