@@ -194,9 +194,11 @@ export function LeadList({
     return c;
   }, [rows]);
   // Multi-select: show anyone whose verdict is ticked. Defaults to Qualified + Maybe when anything is scored.
-  const [shown, setShown] = useState<Set<string>>(
-    () => new Set(!removedView && counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
+  const defaultShown = useMemo(
+    () => (!removedView && counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
+    [removedView, counts.qualified, counts.maybe],
   );
+  const [shown, setShown] = useState<Set<string>>(() => new Set(defaultShown));
   const [confirmNot, setConfirmNot] = useState(false);
   const toggle = (k: string) => {
     hold();
@@ -237,6 +239,16 @@ export function LeadList({
   const [marking, startMarking] = useTransition();
   const markSeen = () => startMarking(async () => void (await markLeadsSeenAction(fresh?.now)));
   const chooseSort = (k: SortKey) => setSort(k);
+  // Anything narrowing the list beyond the default view: shows "Clear all" in the toolbar.
+  const shownIsDefault = shown.size === defaultShown.length && defaultShown.every((k) => shown.has(k));
+  const narrowed = !shownIsDefault || Boolean(q) || activeFilterCount(filters) > 0 || Boolean(freshMode);
+  const clearAll = () => {
+    hold();
+    setShown(new Set(defaultShown));
+    setQ("");
+    setFiltersRaw(NO_FILTERS);
+    setFreshModeRaw(null);
+  };
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
   // The lead shown in the quick-view panel on the right, if any.
   const [openId, setOpenId] = useState<string | null>(null);
@@ -453,8 +465,8 @@ export function LeadList({
 
   return (
     <div>
-      {/* One toolbar: verdicts, how they engaged, search, then filters, sort and enrich. */}
-      <div className="mb-3 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0">
+      {/* Toolbar, two rows: what you're looking at (New, verdicts, how they engaged, Clear all), then search, filters, sort and enrich. */}
+      <div className="mb-2 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0 [&_button]:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-ring/40">
         {fresh && (
           <button
             type="button"
@@ -469,25 +481,30 @@ export function LeadList({
             <span className={cn("size-2 rounded-full", freshMode ? "bg-white" : "bg-sky-500")} />
             New
             <span className={cn("tabular-nums", freshMode ? "text-white/80" : "text-sky-700/70")}>{freshCounts[freshMode ?? "seen"]}</span>
+            {freshMode && <X className="-mr-0.5 size-3.5 text-white/80" aria-hidden />}
           </button>
         )}
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Show verdicts">
           {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
             const on = shown.has(f.value);
+            // Verdicts outside the default view (Not a fit, Not scored) get an × while on, so it's obvious how to drop them.
+            const extra = on && !defaultShown.includes(f.value);
             return (
               <button
                 key={f.value}
                 type="button"
                 aria-pressed={on}
                 onClick={() => toggle(f.value)}
+                title={on ? `Hide ${f.label}` : `Show ${f.label}`}
                 className={cn(
                   "inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors",
-                  on ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                  on ? "bg-muted font-medium text-foreground" : "text-muted-foreground/70 hover:text-foreground",
                 )}
               >
                 <span className={cn("size-2 rounded-full", f.dot, !on && "opacity-40")} />
                 {f.label}
                 <span className="tabular-nums text-muted-foreground">{counts[f.value]}</span>
+                {extra && <X className="-mr-1 size-3.5 text-muted-foreground" aria-hidden />}
               </button>
             );
           })}
@@ -543,7 +560,7 @@ export function LeadList({
                 type="button"
                 onClick={() => toggleSignal(t)}
                 aria-pressed={on}
-                title={`Only people who ${e.label.toLowerCase()}`}
+                title={on ? `Stop filtering to people who ${e.label.toLowerCase()}` : `Only people who ${e.label.toLowerCase()}`}
                 className={cn(
                   "inline-flex h-full items-center gap-1 rounded-md px-2 text-[13px] transition-colors",
                   on ? e.pill + " font-medium" : "text-muted-foreground hover:text-foreground",
@@ -551,11 +568,20 @@ export function LeadList({
               >
                 <Icon className="size-3.5" />
                 <span className="tabular-nums">{signalCounts[t]}</span>
+                {on && <X className="-mr-0.5 size-3 opacity-70" aria-hidden />}
               </button>
             );
           })}
         </div>
-        <label className="relative min-w-32 flex-1 shrink!">
+        {narrowed && (
+          <button type="button" onClick={clearAll} className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground" title="Back to the default view: Qualified and Maybe, no filters or search">
+            <X className="size-3.5" />
+            Clear all
+          </button>
+        )}
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0">
+        <label className="relative min-w-48 flex-1 shrink!">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
@@ -564,8 +590,21 @@ export function LeadList({
               setQ(e.target.value);
             }}
             placeholder="Search name, role, company, bio"
-            className="h-8 w-full rounded-lg border border-border bg-card pr-3 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
+            className="h-8 w-full rounded-lg border border-border bg-card pr-8 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
           />
+          {q && (
+            <button
+              type="button"
+              onClick={() => {
+                hold();
+                setQ("");
+              }}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </label>
         <LeadFilters
           value={filters}
@@ -855,6 +894,11 @@ export function LeadList({
                   ? "You're all caught up. New people show up here after a scan or an auto-monitor run."
                   : `Nobody new in the ${FRESH_LABEL[freshMode].toLowerCase()}.`
                 : "Nobody matches."}
+            {narrowed && !(removedView && !rows.length) && (
+              <button type="button" onClick={clearAll} className="ml-1.5 font-medium text-foreground hover:underline">
+                Clear all
+              </button>
+            )}
           </li>
         )}
       </ul>
