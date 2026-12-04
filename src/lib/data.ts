@@ -3,6 +3,7 @@ import { one, q, tx } from "./db";
 import { SQL_NOW } from "./schema";
 import { env, gates } from "./config";
 import { estimateEngagementImport } from "./costs";
+import { snapshotBalance } from "./platforms/x/balance";
 import { LiveXSource } from "./platforms/x/live";
 import { SyntheticXSource, SYNTHETIC_POSTS } from "./platforms/x/synthetic";
 import { getConnection } from "./platforms/x/oauth";
@@ -216,19 +217,26 @@ export interface PostRow {
   relevant: number;
   qualified: number;
   cost: number;
+  x_cost: number;
 }
 
 const REL_SQL = RELEVANT.map((r) => `'${r}'`).join(",");
+/** A person counts as reviewed once you or the AI gave a verdict; your own call wins over the AI's. */
+const VERDICT_JOIN = (biz: string) => `engagements e
+   LEFT JOIN reviews r ON r.account_id = e.account_id AND r.business_id = ${biz}
+   LEFT JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = ${biz}`;
+const REVIEWED_SQL = `(r.classification IS NOT NULL OR s.account_id IS NOT NULL)`;
+const RELEVANT_SQL = `(CASE WHEN r.classification IS NOT NULL THEN r.classification IN (${REL_SQL})
+   ELSE COALESCE(s.user_verdict, s.verdict) = 'qualified' END)`;
 
 const POST_SELECT = `SELECT p.*,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e WHERE e.post_id = p.id) AS accessible,
-   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = $1
-      WHERE e.post_id = p.id AND r.classification IS NOT NULL) AS reviewed,
-   (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN reviews r ON r.account_id = e.account_id AND r.business_id = $1
-      WHERE e.post_id = p.id AND r.classification IN (${REL_SQL})) AS relevant,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM ${VERDICT_JOIN("$1")} WHERE e.post_id = p.id AND ${REVIEWED_SQL}) AS reviewed,
+   (SELECT COUNT(DISTINCT e.account_id)::int FROM ${VERDICT_JOIN("$1")} WHERE e.post_id = p.id AND ${RELEVANT_SQL}) AS relevant,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
       WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified,
-   (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost
+   (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost,
+   (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source AND c.platform = 'x') AS x_cost
  FROM posts p`;
 
 export async function listPosts(businessId: number, mode?: DataMode): Promise<PostRow[]> {
@@ -303,7 +311,10 @@ export async function importEngagement(postId: string) {
     reposts: row.reposts,
     quotes: row.quotes,
   };
+  // Snapshot X's real balance around a live scan so Economics can compare charged vs estimated.
+  if (row.source === "live") await snapshotBalance("before scan", { force: true });
   const result = await s.engagement(post);
+  if (row.source === "live") await snapshotBalance("after scan", { force: true });
   await storeEngagement(postId, result.engaged, row.source, row.source === "live" ? "historical_lookup" : "synthetic", result.coverage);
   return result.engaged.length;
 }
@@ -521,6 +532,8 @@ export interface EconRow {
   relevant: number;
   per1k: number | null;
   cost: number;
+  xCost: number;
+  aiCost: number;
   costPerRelevant: number | null;
   conversations: number;
   opportunities: number;
@@ -540,8 +553,8 @@ export async function economics(businessId: number, mode?: DataMode) {
   const relevantDistinct = async (postIds: string[]) =>
     postIds.length
       ? (await one<{ n: number }>(
-          `SELECT COUNT(DISTINCT e.account_id)::int AS n FROM engagements e JOIN reviews r ON r.account_id=e.account_id AND r.business_id=$1
-           WHERE e.post_id = ANY($2::text[]) AND r.classification IN (${REL_SQL})`,
+          `SELECT COUNT(DISTINCT e.account_id)::int AS n FROM ${VERDICT_JOIN("$1")}
+           WHERE e.post_id = ANY($2::text[]) AND ${RELEVANT_SQL}`,
           [businessId, postIds],
         ))!.n
       : 0;
@@ -550,6 +563,7 @@ export async function economics(businessId: number, mode?: DataMode) {
     const impressions = ps.reduce((s, p) => s + (p.impressions ?? 0), 0);
     const relevant = await relevantDistinct(ids);
     const cost = ps.reduce((s, p) => s + p.cost, 0);
+    const xCost = ps.reduce((s, p) => s + p.x_cost, 0);
     return {
       key,
       label,
@@ -561,6 +575,8 @@ export async function economics(businessId: number, mode?: DataMode) {
       relevant,
       per1k: impressions ? (relevant / impressions) * 1000 : null,
       cost,
+      xCost,
+      aiCost: cost - xCost,
       costPerRelevant: relevant ? cost / relevant : null,
       conversations: await outcomesFor(ids, "conversation"),
       opportunities: await outcomesFor(ids, "opportunity"),
@@ -596,6 +612,9 @@ export async function costLedger(mode: DataMode, limit = 50) {
     events: number;
     est_cost_usd: number;
     note: string | null;
+    platform: string;
+    media_reads: number;
+    dup_resources: number;
   }>("SELECT * FROM api_calls WHERE mode = $1 AND owner_id = $3 ORDER BY id DESC LIMIT $2", [mode, limit, await me()]);
 }
 

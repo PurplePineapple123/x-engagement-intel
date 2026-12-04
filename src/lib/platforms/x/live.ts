@@ -2,7 +2,7 @@ import "server-only";
 import { env, gates } from "@/lib/config";
 import { ENGAGER_USER_UNIT, X_PRICING } from "./pricing";
 import { MEDIA_PARAMS, POST_FIELDS, USER_FIELDS } from "./fields";
-import { countIncludes, len, xGet, type XResponse } from "./client";
+import { len, xGet, type XResponse } from "./client";
 import { mapPost, mapUser, type XMedia, type XPost, type XUser } from "./map";
 import { getConnection } from "./oauth";
 import type { EngagedProfile, EngagementFetchResult, EngagementSource, PlatformPost, PlatformProfile } from "../types";
@@ -29,7 +29,7 @@ export class LiveXSource implements EngagementSource {
     requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
     const r = await xGet<XUser>("/users/me", { "user.fields": USER_FIELDS }, {
       maxCostUsd: X_PRICING.userRead,
-      usage: () => ({ userReads: 1 }),
+      bill: "user",
     });
     return mapUser(r.data!);
   }
@@ -56,8 +56,8 @@ export class LiveXSource implements EngagementSource {
           pagination_token: token,
         },
         {
-          maxCostUsd: max * unit,
-          usage: (res) => (owned ? { ownedReads: len(res.data) } : { postReads: len(res.data) }),
+          maxCostUsd: max * (unit + X_PRICING.mediaRead),
+          bill: owned ? "owned" : "post",
           note: owned ? "owned read" : "post read (not app owner)",
         },
       );
@@ -73,7 +73,7 @@ export class LiveXSource implements EngagementSource {
     const c = await this.conn();
     const r = await xGet<XPost>(`/tweets/${id}`, { "post.fields": POST_FIELDS, ...MEDIA_PARAMS }, {
       maxCostUsd: X_PRICING.postRead,
-      usage: (res) => ({ postReads: len(res.data) }),
+      bill: "post",
     });
     if (!r.data) return null;
     // Scope guard: this tool only analyses the connected account's own posts.
@@ -92,7 +92,7 @@ export class LiveXSource implements EngagementSource {
     // Likers: hard-capped at 100 per post by X. One request, no attempt to go beyond it.
     const likers = await xGet<XUser[]>(`/tweets/${id}/liking_users`, { max_results: "100", "user.fields": USER_FIELDS }, {
       maxCostUsd: X_PRICING.likingUsersCap * ENGAGER_USER_UNIT,
-      usage: (r) => ({ userReads: len(r.data) }),
+      bill: "user",
       postId: pid,
     });
     for (const u of likers.data ?? []) engaged.push({ type: "like", profile: mapUser(u), occurredAt: null });
@@ -104,7 +104,7 @@ export class LiveXSource implements EngagementSource {
       const r = await xGet<XUser[]>(
         `/tweets/${id}/retweeted_by`,
         { max_results: "100", pagination_token: token, "user.fields": USER_FIELDS },
-        { maxCostUsd: 100 * ENGAGER_USER_UNIT, usage: (res) => ({ userReads: len(res.data) }), postId: pid },
+        { maxCostUsd: 100 * ENGAGER_USER_UNIT, bill: "user", postId: pid },
       );
       for (const u of r.data ?? []) engaged.push({ type: "repost", profile: mapUser(u), occurredAt: null });
       reposters += len(r.data);
@@ -121,7 +121,7 @@ export class LiveXSource implements EngagementSource {
         { max_results: "100", pagination_token: token, expansions: "author_id", "user.fields": USER_FIELDS, "post.fields": POST_FIELDS },
         {
           maxCostUsd: 100 * (X_PRICING.postRead + X_PRICING.userRead),
-          usage: (res) => ({ postReads: len(res.data), userReads: countIncludes(res).users }),
+          bill: "post",
           postId: pid,
         },
       );
@@ -156,7 +156,7 @@ export class LiveXSource implements EngagementSource {
           },
           {
             maxCostUsd: 100 * (X_PRICING.postRead + X_PRICING.userRead),
-            usage: (res) => ({ postReads: len(res.data), userReads: countIncludes(res).users }),
+            bill: "post",
             postId: pid,
           },
         );

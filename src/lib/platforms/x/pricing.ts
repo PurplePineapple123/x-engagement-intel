@@ -10,6 +10,10 @@ export const X_PRICING = {
   userRead: 0.01, // "User: Read" per resource returned
   likeRead: 0.001, // "Like: Read" per resource returned (unclear whether liking_users bills this or userRead)
   ownedRead: 0.001, // GET /2/users/{id}/tweets etc. when id == authenticated user == app owner
+  // Since 2026-11-22 objects returned through expansions (users, media, polls, places) bill at the
+  // standard rate for that resource. Media has no row on the pricing page; X's forum gives $0.005.
+  mediaRead: 0.005,
+  expansionsBilledSince: "2026-11-22",
   events: {
     "like.create": 0.001,
     "post.reply.create": 0.005,

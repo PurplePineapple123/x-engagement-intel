@@ -56,7 +56,7 @@ export default async function PostsPage(props: PageProps<"/">) {
   const syncOptions = Object.entries(SYNC_RANGES).map(([value, r]) => ({
     value,
     label: r.label,
-    estimate: `Reads up to ${r.limit} of your posts${r.days ? ` from the ${r.label.toLowerCase()}` : ""}: ≤ $${(r.limit * unit).toFixed(3)}.`,
+    estimate: `Reads up to ${r.limit} of your posts${r.days ? ` from the ${r.label.toLowerCase()}` : ""}: ≤ $${(r.limit * (unit + X_PRICING.mediaRead)).toFixed(3)} (images included).`,
   }));
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null;
   const aiOn = gates.autoQualification();
