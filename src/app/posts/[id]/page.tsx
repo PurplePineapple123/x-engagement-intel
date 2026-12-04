@@ -1,20 +1,19 @@
 import { demoAiOn } from "@/lib/demo-ai";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Heart, MessageCircle, Quote, Repeat2 } from "lucide-react";
+import { ArrowLeft, BarChart2, Heart, Info, MessageCircle, Quote, Repeat2 } from "lucide-react";
 import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { ScoreButton } from "@/components/score-button";
 import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
-import { activeBusiness, audience, getPost, previewEngagementImport } from "@/lib/data";
+import { activeBusiness, audience, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
-import { tweetText } from "@/lib/web";
-import { parseMedia } from "@/components/post-media";
-import { XPostCard } from "@/components/x-post-card";
+import { parseMedia, PostThumbs } from "@/components/post-media";
+import { Tweet } from "@/components/tweet";
 import { currentUser } from "@/lib/session";
-import { cn } from "@/lib/utils";
+import { cn, compact } from "@/lib/utils";
 import { MonitorToggle } from "@/components/monitor-toggle";
 import { monitorDailyEstimate, monitorStopsAt } from "@/lib/monitor";
 
@@ -33,12 +32,13 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const expectedPeople = estimate.lines.reduce((n, l) => n + l.userReads, 0);
   const analysed = Boolean(post.engagement_fetched_at);
   const me = await currentUser();
+  const media = parseMedia(post.media);
 
   const signals = [
-    { key: "like", icon: Heart, total: post.likes },
-    { key: "reply", icon: MessageCircle, total: post.replies },
-    { key: "repost", icon: Repeat2, total: post.reposts },
-    { key: "quote", icon: Quote, total: post.quotes },
+    { key: "reply", label: "Replies", icon: MessageCircle, total: post.replies },
+    { key: "repost", label: "Reposts", icon: Repeat2, total: post.reposts },
+    { key: "like", label: "Likes", icon: Heart, total: post.likes },
+    { key: "quote", label: "Quotes", icon: Quote, total: post.quotes },
   ];
   const coverageNote = coverage
     ? Object.values(coverage)
@@ -54,89 +54,119 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
 
   return (
     <div className="mx-auto max-w-6xl px-8 py-6">
-      <Link href="/" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <Link href="/" className="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" /> Posts
       </Link>
 
-      {/* Scan bar: status, automation and every action for this post in one place. */}
-      <section className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border bg-card px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2 text-sm">
-          <span className={cn("size-2 shrink-0 rounded-full", analysed ? "bg-emerald-500" : "bg-zinc-300")} />
-          {analysed ? (
-            <span className="text-muted-foreground">
-              Last scanned <span className="font-medium text-foreground">{ago(post.engagement_fetched_at!)}</span> · {rows.length} people · $
-              {post.cost.toFixed(2)} {post.source === "live" ? "spent" : "simulated"}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">Not scanned yet. You&apos;ll see the cost before anything runs.</span>
+      {/* One compact card: the post on the left, its thumbnail on the right, then results and every action in a single bar. */}
+      <section className="overflow-hidden rounded-xl border border-border bg-card">
+        <div className="flex gap-4 px-4 pt-3 pb-2.5">
+          <div className="min-w-0 flex-1">
+            <Tweet
+              author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
+              text={post.text}
+              createdAt={post.created_at}
+              url={post.source === "live" ? post.url : null}
+              clamp
+              footer={
+                <div className="mt-1.5 flex max-w-md items-center justify-between text-[13px] text-muted-foreground">
+                  {signals.map((s) => (
+                    <span
+                      key={s.key}
+                      className="inline-flex items-center gap-1.5"
+                      title={coverage?.[s.key] ? `${s.label}: ${coverage[s.key].accessible} of ${s.total} readable. ${coverage[s.key].note}` : s.label}
+                    >
+                      <s.icon className="size-4" />
+                      <span className="tabular-nums">{compact(s.total)}</span>
+                    </span>
+                  ))}
+                  <span className="inline-flex items-center gap-1.5" title="Views">
+                    <BarChart2 className="size-4" />
+                    <span className="tabular-nums">{compact(post.impressions)}</span>
+                  </span>
+                </div>
+              }
+            />
+          </div>
+          {media.length > 0 && (
+            <a href={post.url} target="_blank" rel="noreferrer" className="shrink-0 self-start hover:opacity-90" title="Open on X">
+              <PostThumbs media={media} size={media.length > 1 ? 64 : 96} max={2} />
+            </a>
           )}
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {post.source === "live" && (
-            <MonitorToggle
-              postId={post.id}
-              on={Boolean(post.monitor)}
-              nextAt={post.monitor_next_at}
-              lastNote={post.monitor_note}
-              stopsAt={stopsAt.toISOString()}
-              perDay={monitorDailyEstimate(post)}
-              remaining={remaining}
-              disabledReason={tooOld ? "Over 7 days old: X no longer returns its replies." : blockedReason}
-            />
-          )}
-          {analysed && aiOn && (
-            <ScoreButton
-              postId={post.id}
-              unscored={summary.unscored + summary.returning}
-              returning={summary.returning}
-              estimate={estimateScoringCost(summary.unscored + summary.returning)}
-              scoredAny={scoredAny}
-            />
-          )}
-          <AnalyzeButton
-            postId={post.id}
-            analysed={analysed}
-            mode={post.source}
-            estimate={estimate}
-            aiEstimate={aiOn ? estimateScoringCost(expectedPeople) : null}
-            remaining={remaining}
-            blockedReason={blockedReason}
-            hideReview
-            prominent
-          />
-        </div>
-      </section>
 
-      <section className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="rounded-xl border border-border bg-card px-5 py-4">
-          <XPostCard
-            compact
-            author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
-            text={tweetText(post.text)}
-            media={parseMedia(post.media)}
-            createdAt={post.created_at}
-            url={post.url}
-            live={post.source === "live"}
-            views={post.impressions}
-            stats={signals.map((s) => ({
-              key: s.key,
-              total: s.total,
-              title: coverage?.[s.key] ? `${coverage[s.key].accessible} of ${s.total} readable. ${coverage[s.key].note}` : undefined,
-            }))}
-          />
-        </div>
-        <div className="grid grid-cols-2 content-start gap-3">
-          <Tile label="Qualified" value={analysed ? summary.qualified : null} tone="text-emerald-600" />
-          <Tile label="Maybe" value={analysed ? summary.maybe : null} tone="text-amber-600" />
-          <Tile label="Not a fit" value={analysed ? summary.not : null} />
-          <Tile label="People found" value={analysed ? rows.length : null} />
-          {coverageNote && <p className="col-span-2 text-xs leading-relaxed text-muted-foreground">{coverageNote}</p>}
-          {post.monitor_note && <p className="col-span-2 text-xs text-muted-foreground">Auto-monitor: {post.monitor_note}</p>}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border bg-muted/30 px-4 py-2">
+          {analysed ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <VerdictBar qualified={summary.qualified} maybe={summary.maybe} not={summary.not} />
+              <span className="inline-flex items-center gap-2.5 whitespace-nowrap tabular-nums">
+                <Count n={summary.qualified} label="qualified" dot="bg-emerald-500" strong="text-emerald-700" />
+                <Count n={summary.maybe} label="maybe" dot="bg-amber-500" strong="text-amber-700" />
+                <Count n={summary.not} label="not a fit" dot="bg-zinc-300" />
+              </span>
+              <span className="whitespace-nowrap text-[13px] text-muted-foreground">
+                · {rows.length} people
+                {summary.removed > 0 && (
+                  <Link href="/audience/removed" className="hover:text-foreground hover:underline" title="Hidden here and skipped on rescans">
+                    {" "}
+                    · {summary.removed} removed
+                  </Link>
+                )}{" "}
+                · <span title={`Last scanned ${new Date(post.engagement_fetched_at!).toLocaleString()}`}>{ago(post.engagement_fetched_at!)}</span> · $
+                {post.cost.toFixed(2)}
+                {post.source === "live" ? "" : " simulated"}
+                {coverageNote && (
+                  <span title={coverageNote} className="ml-1 inline-flex translate-y-[2px] cursor-help">
+                    <Info className="size-3.5" />
+                  </span>
+                )}
+              </span>
+            </div>
+          ) : (
+            <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+              <span className="size-2 rounded-full bg-zinc-300" />
+              Not scanned yet. You&apos;ll see the cost before anything runs.
+            </span>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {post.source === "live" && (
+              <MonitorToggle
+                postId={post.id}
+                on={Boolean(post.monitor)}
+                nextAt={post.monitor_next_at}
+                lastNote={post.monitor_note}
+                stopsAt={stopsAt.toISOString()}
+                perDay={monitorDailyEstimate(post)}
+                remaining={remaining}
+                disabledReason={tooOld ? "Over 7 days old: X no longer returns its replies." : blockedReason}
+              />
+            )}
+            {analysed && aiOn && (
+              <ScoreButton
+                postId={post.id}
+                unscored={summary.unscored + summary.returning}
+                returning={summary.returning}
+                estimate={estimateScoringCost(summary.unscored + summary.returning)}
+                scoredAny={scoredAny}
+              />
+            )}
+            <AnalyzeButton
+              postId={post.id}
+              analysed={analysed}
+              mode={post.source}
+              estimate={estimate}
+              aiEstimate={aiOn ? estimateScoringCost(expectedPeople) : null}
+              remaining={remaining}
+              blockedReason={blockedReason}
+              hideReview
+              prominent
+            />
+          </div>
         </div>
       </section>
 
       {analysed ? (
-        <div className="mt-6">
+        <div className="mt-4">
           {!scoredAny && (
             <p className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm text-muted-foreground">
               {aiOn ? "Nobody on this post has been scored yet. Use the button above to score them." : "AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY to sort people automatically."}
@@ -144,6 +174,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           )}
           <LeadList
             items={rows}
+            removedCount={(await removedSummary(post.source)).removed}
             enrich={post.source === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), remaining } : undefined}
           />
         </div>
@@ -165,13 +196,27 @@ function ago(iso: string) {
   return `${Math.round(h / 24)}d ago`;
 }
 
-function Tile({ label, value, sub, tone }: { label: string; value: number | null; sub?: string; tone?: string }) {
+/** A slim stacked bar of verdicts: green qualified, amber maybe, grey not a fit. */
+function VerdictBar({ qualified, maybe, not }: { qualified: number; maybe: number; not: number }) {
+  const total = qualified + maybe + not;
+  if (!total) return null;
+  const seg = (n: number, cls: string) => (n ? <span className={cls} style={{ width: `${(n / total) * 100}%` }} /> : null);
   return (
-    <div className="rounded-xl border border-border bg-card px-4 py-3">
-      <div className="text-xs font-medium text-muted-foreground">{label}</div>
-      <div className={cn("mt-1 text-2xl font-semibold tabular-nums", value == null ? "text-muted-foreground/40" : tone)}>{value ?? "—"}</div>
-      {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
-    </div>
+    <span className="flex h-1.5 w-24 overflow-hidden rounded-full bg-zinc-200" aria-hidden>
+      {seg(qualified, "bg-emerald-500")}
+      {seg(maybe, "bg-amber-400")}
+      {seg(not, "bg-zinc-300")}
+    </span>
+  );
+}
+
+function Count({ n, label, dot, strong }: { n: number; label: string; dot: string; strong?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cn("size-1.5 rounded-full", dot)} />
+      <span className={cn("font-semibold", n ? strong ?? "text-foreground" : "text-muted-foreground")}>{n}</span>
+      <span className="text-muted-foreground">{label}</span>
+    </span>
   );
 }
 

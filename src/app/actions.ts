@@ -19,6 +19,9 @@ import {
   syncRecentPosts,
   syncOlderPosts,
   backfillPostMedia,
+  removeLeads,
+  restoreLeads,
+  setResurfaceRemoved,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
 import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
@@ -94,6 +97,21 @@ export async function scorePostAction(postId: string, rescore = false): Promise<
 
 export async function userVerdictAction(accountId: string, verdict: Verdict | null): Promise<ActionResult> {
   return run(async () => setUserVerdict(accountId, (await activeBusiness()).id, verdict));
+}
+
+const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+
+/** Removes leads for good (until restored): hidden everywhere, skipped on rescans and by AI scoring. */
+export async function removeLeadsAction(accountIds: string[]): Promise<ActionResult> {
+  return run(async () => `Removed ${people(await removeLeads(accountIds.slice(0, 5000)))}.`);
+}
+
+export async function restoreLeadsAction(accountIds: string[]): Promise<ActionResult> {
+  return run(async () => `Restored ${people(await restoreLeads(accountIds.slice(0, 5000)))}.`);
+}
+
+export async function setResurfaceRemovedAction(on: boolean): Promise<ActionResult> {
+  return run(() => setResurfaceRemoved(on));
 }
 
 export async function setCategoryAction(postId: string, category: string): Promise<ActionResult> {

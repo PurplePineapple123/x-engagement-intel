@@ -6,7 +6,7 @@ import { one, q, tx } from "./db";
 import { SQL_NOW } from "./schema";
 import { env, gates } from "./config";
 import { assertWithinBudget, recordCall } from "./costs";
-import { TRAIL_SQL, type Business } from "./data";
+import { REMOVED_SQL, TRAIL_SQL, type Business } from "./data";
 import { demoAiOn, demoScorer } from "./demo-ai";
 
 /**
@@ -278,6 +278,7 @@ async function trailFor(owner: string, postId: string, accountIds: string[]): Pr
 /**
  * Scores every account that engaged with a post and has no score yet for this business
  * (pass rescore to redo them all). Protected accounts are skipped: we store no profile for them.
+ * Leads the owner removed are never sent, so removing "Not a fit" people also saves AI cost on rescans.
  */
 export async function scorePost(postId: string, business: Business, opts: { rescore?: boolean } = {}) {
   const scorer = activeScorer();
@@ -289,7 +290,7 @@ export async function scorePost(postId: string, business: Business, opts: { resc
      ${ROW_SQL}
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      LEFT JOIN trail t ON t.account_id = a.id
-     WHERE e.post_id = $1 AND a.protected = 0 ${opts.rescore ? "" : `AND ${NEEDS_SCORE}`}
+     WHERE e.post_id = $1 AND a.protected = 0 AND NOT ${REMOVED_SQL("a.id", "$3")} ${opts.rescore ? "" : `AND ${NEEDS_SCORE}`}
      GROUP BY a.id`,
     [postId, business.id, owner],
   );
@@ -365,7 +366,7 @@ async function scoredPeople(businessId: number, owner: string, where = "", limit
   return q<Row & { verdict: Verdict; user_verdict: Verdict | null; reason: string | null }>(
     `${ROW_SQL.replace("AS wrote", "AS wrote, s.verdict, s.user_verdict, s.reason")} JOIN posts p ON p.id = e.post_id AND p.owner_id = $2
      JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $1
-     WHERE a.protected = 0 ${where}
+     WHERE a.protected = 0 AND NOT ${REMOVED_SQL("a.id", "$2")} ${where}
      GROUP BY a.id, s.verdict, s.user_verdict, s.reason, s.feedback_at, s.scored_at
      ORDER BY s.feedback_at DESC NULLS LAST, s.scored_at DESC${limit ? ` LIMIT ${Math.floor(limit)}` : ""}`,
     [businessId, owner],
@@ -377,7 +378,7 @@ export async function icpStats(businessId: number, owner: string) {
   const r = await one<{ scored: number; reviewed: number }>(
     `SELECT COUNT(DISTINCT s.account_id)::int AS scored, COUNT(DISTINCT s.account_id) FILTER (WHERE s.user_verdict IS NOT NULL)::int AS reviewed
      FROM ai_scores s JOIN accounts a ON a.id = s.account_id AND a.protected = 0
-     WHERE s.business_id = $1 AND EXISTS (SELECT 1 FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $2 WHERE e.account_id = s.account_id)`,
+     WHERE s.business_id = $1 AND NOT ${REMOVED_SQL("s.account_id", "$2")} AND EXISTS (SELECT 1 FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $2 WHERE e.account_id = s.account_id)`,
     [businessId, owner],
   );
   const scored = r?.scored ?? 0;
@@ -455,20 +456,24 @@ export async function setUserVerdict(accountId: string, businessId: number, verd
   );
 }
 
+/** Verdict counts for one post. Removed leads are left out of every count and returned separately. */
 export async function scoreSummary(postId: string, businessId: number) {
-  const r = await one<{ qualified: number; maybe: number; not: number; unscored: number; returning: number }>(
+  const r = await one<{ qualified: number; maybe: number; not: number; unscored: number; returning: number; removed: number }>(
     `WITH trail AS (${TRAIL_SQL("(SELECT owner_id FROM posts WHERE id = $1)")})
      SELECT
        COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'qualified')::int AS qualified,
        COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'maybe')::int AS maybe,
        COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'not')::int AS not,
        COUNT(DISTINCT a.id) FILTER (WHERE s.account_id IS NULL AND a.protected = 0)::int AS unscored,
-       COUNT(DISTINCT a.id) FILTER (WHERE s.account_id IS NOT NULL AND a.protected = 0 AND ${NEEDS_SCORE})::int AS returning
+       COUNT(DISTINCT a.id) FILTER (WHERE s.account_id IS NOT NULL AND a.protected = 0 AND ${NEEDS_SCORE})::int AS returning,
+       (SELECT COUNT(DISTINCT e2.account_id)::int FROM engagements e2 JOIN posts p2 ON p2.id = e2.post_id
+         WHERE e2.post_id = $1 AND ${REMOVED_SQL("e2.account_id", "p2.owner_id")}) AS removed
      FROM engagements e JOIN accounts a ON a.id = e.account_id
+     JOIN posts p ON p.id = e.post_id
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      LEFT JOIN trail t ON t.account_id = a.id
-     WHERE e.post_id = $1`,
+     WHERE e.post_id = $1 AND NOT ${REMOVED_SQL("a.id", "p.owner_id")}`,
     [postId, businessId],
   );
-  return r ?? { qualified: 0, maybe: 0, not: 0, unscored: 0, returning: 0 };
+  return r ?? { qualified: 0, maybe: 0, not: 0, unscored: 0, returning: 0, removed: 0 };
 }
