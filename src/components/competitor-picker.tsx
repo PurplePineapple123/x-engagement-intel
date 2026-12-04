@@ -189,18 +189,18 @@ export function CompetitorSuggestions(props: { suggestions: CompetitorSuggestion
   if (!open.length) {
     if (!props.findNote) return null;
     return (
-      <div className="flex flex-col items-end gap-1">
+      <div className="relative">
         <button type="button" className={control} onClick={find} disabled={finding} title={props.findNote}>
           {finding ? <Loader2 className="animate-spin" /> : <Sparkles />}
           {finding ? "Finding competitors…" : "Suggest with AI"}
         </button>
-        <span className={cn("max-w-64 text-right text-[11px]", msg && !msg.ok ? "text-rose-600" : "text-muted-foreground")}>{msg?.text ?? props.findNote}</span>
+        {msg && <span className={cn("absolute top-full right-0 mt-1 text-[12px] whitespace-nowrap", msg.ok ? "text-muted-foreground" : "text-rose-600")}>{msg.text}</span>}
       </div>
     );
   }
 
   return (
-    <section className="mb-4 rounded-xl border border-border bg-card p-4">
+    <section className="mb-4 rounded-lg border border-border bg-card p-4">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-1.5 text-sm font-semibold">
