@@ -81,7 +81,13 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               hideReview
             />
             {analysed && aiOn && (
-              <ScoreButton postId={post.id} unscored={summary.unscored} estimate={estimateScoringCost(summary.unscored)} scoredAny={scoredAny} />
+              <ScoreButton
+                postId={post.id}
+                unscored={summary.unscored + summary.returning}
+                returning={summary.returning}
+                estimate={estimateScoringCost(summary.unscored + summary.returning)}
+                scoredAny={scoredAny}
+              />
             )}
           </div>
         </div>

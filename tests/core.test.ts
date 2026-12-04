@@ -261,6 +261,63 @@ test("AI scoring: scores unscored people once, records cost, and feeds correctio
   }
 });
 
+test("engagement trail: repeat engagers are totalled across posts and re-scored with their history", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const biz = await m.data.activeBusiness();
+  const p2 = "x:2000000000000000002";
+  const profile = { platformUserId: "3999", username: "demo_replier", name: null, bio: null, website: null, avatarUrl: null, followers: 1, verified: false, protected: false };
+  const seen: { username: string; history?: unknown }[] = [];
+  scoring.setScorerForTests(async ({ people }) => {
+    seen.push(...people.map((p) => ({ username: p.username, history: p.history })));
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "maybe" as const, score: 50, role: null, company: null, reason: "r" })) };
+  });
+  try {
+    await m.data.importEngagement(p2);
+    // demo_replier (scored on post 1 already) now also likes and quotes post 2.
+    await m.data.storeEngagement(p2, [
+      { type: "like", profile, occurredAt: null },
+      { type: "quote", profile, occurredAt: "2026-12-01T10:00:00.000Z", text: "Stealing this", refPostId: "5151" },
+    ], "synthetic", "synthetic");
+
+    const before = await scoring.scoreSummary(p2, biz.id);
+    assert.ok(before.returning >= 1, "people scored on post 1 who came back are flagged for a re-score");
+
+    await scoring.scorePost(p2, biz);
+    const mine = seen.find((s) => s.username === "demo_replier") as { history: { posts_engaged: number; replies: number; quotes: number; likes: number; earlier_writes: string[] } };
+    assert.ok(mine, "already-scored person is re-sent because they engaged with another post");
+    assert.equal(mine.history.posts_engaged, 2);
+    assert.equal(mine.history.replies, 1);
+    assert.equal(mine.history.quotes, 1);
+    assert.equal(mine.history.likes, 1);
+    assert.deepEqual(mine.history.earlier_writes, ["Great point"], "writes from other posts are included");
+    assert.equal((await scoring.scoreSummary(p2, biz.id)).returning, 0);
+
+    seen.length = 0;
+    await scoring.scorePost(p2, biz);
+    assert.equal(seen.length, 0, "no re-score until they engage again");
+
+    const rows = await m.data.audience({ businessId: biz.id, postId: p2, mode: "synthetic" });
+    const r = rows.find((x) => x.username === "demo_replier")!;
+    assert.equal(r.trail_posts, 2);
+    assert.equal(r.types.split(",").sort().join(","), "like,quote", "per-post engagement types stay scoped to the post");
+
+    const person = (await m.data.getPerson("x:3999", biz.id))!;
+    assert.equal(person.trail_posts, 2);
+    assert.equal(person.events.length, 3);
+    assert.equal(person.last_seen, "2026-12-01T10:00:00.000Z");
+
+    // Another user's view: nothing.
+    await connect("44", "other", false);
+    try {
+      assert.equal(await m.data.getPerson("x:3999", (await m.data.activeBusiness()).id), null);
+    } finally {
+      m.session.setUserForTests("42");
+    }
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
 test("AI scoring refuses to run when the gate is off and no test scorer is set", async () => {
   const scoring = await import("../src/lib/scoring");
   delete process.env.AI_SCORING;

@@ -6,7 +6,21 @@ import { Button } from "@/components/ui/button";
 import { scorePostAction } from "@/app/actions";
 
 /** Scores the people on a post who have no AI verdict yet, or re-scores everyone. */
-export function ScoreButton({ postId, unscored, estimate, scoredAny }: { postId: string; unscored: number; estimate: number; scoredAny: boolean }) {
+export function ScoreButton({
+  postId,
+  unscored,
+  returning = 0,
+  estimate,
+  scoredAny,
+}: {
+  postId: string;
+  /** People to score, including returning ones. */
+  unscored: number;
+  /** Already-scored people who have since engaged with more of your posts, so their score should weigh that. */
+  returning?: number;
+  estimate: number;
+  scoredAny: boolean;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
@@ -20,7 +34,7 @@ export function ScoreButton({ postId, unscored, estimate, scoredAny }: { postId:
     <div className="flex flex-col items-end gap-1">
       <div className="flex gap-1">
         {unscored > 0 && (
-          <Button size="sm" disabled={pending} onClick={() => go(false)} title={`About $${estimate.toFixed(3)} in AI cost`}>
+          <Button size="sm" disabled={pending} onClick={() => go(false)} title={`About $${estimate.toFixed(3)} in AI cost${returning ? `. Includes ${returning} returning ${returning === 1 ? "person" : "people"} whose score will now weigh their repeat engagement.` : ""}`}>
             {pending ? "Scoring…" : `Score ${unscored} with AI (~$${estimate.toFixed(2)})`}
           </Button>
         )}

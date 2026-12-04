@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useOptimistic, useState, useTransition } from "react";
 import { ArrowDownUp, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search } from "lucide-react";
 import { Avatar } from "./avatar";
@@ -200,7 +201,9 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                 <Avatar src={r.avatar_url} name={r.username} size={40} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="font-medium">{r.name ?? `@${r.username}`}</span>
+                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="font-medium hover:underline" title="See their engagement trail">
+                      {r.name ?? `@${r.username}`}
+                    </Link>
                     <span className="text-sm text-muted-foreground">@{r.username}</span>
                     {r.followers != null && <span className="text-xs text-muted-foreground">· {compact(r.followers)} followers</span>}
                   </div>
@@ -248,6 +251,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                       </span>
                     )}
                     {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
+                    <TrailBadge r={r} showCount={!postLabels} />
                   </div>
                   {enrichmentOf(r) && <EnrichmentResult e={enrichmentOf(r)!} />}
                 </div>
@@ -299,5 +303,21 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
         {visible.length === 0 && <li className="px-5 py-12 text-center text-sm text-muted-foreground">{shown.size === 0 ? "Tick a verdict above to see people." : "Nobody matches."}</li>}
       </ul>
     </div>
+  );
+}
+
+/** "Engaged with 4 of your posts since Mar 2": shown only for people who keep coming back. */
+function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
+  if (!r.trail_posts || r.trail_posts < 2) return null;
+  const since = r.first_seen ? new Date(r.first_seen).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : null;
+  const wrote = (r.trail_replies ?? 0) + (r.trail_quotes ?? 0);
+  return (
+    <Link
+      href={`/people/${encodeURIComponent(r.account_id)}`}
+      className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 font-medium text-sky-700 hover:bg-sky-500/20"
+      title={`${r.trail_posts} of your posts${wrote ? `, ${wrote} repl${wrote === 1 ? "y or quote" : "ies or quotes"}` : ""}. Open their engagement trail.`}
+    >
+      Repeat{showCount && ` · ${r.trail_posts} posts`}{since && ` since ${since}`}
+    </Link>
   );
 }

@@ -199,6 +199,10 @@ CREATE TABLE IF NOT EXISTS enrichments (
   PRIMARY KEY (account_id, business_id)
 );
 
+-- Engagement trail: how many of the owner's posts the person had engaged with when last scored,
+-- so a new engagement on another post triggers a re-score that weighs the repeat engagement.
+ALTER TABLE ai_scores ADD COLUMN IF NOT EXISTS trail_posts INTEGER;
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

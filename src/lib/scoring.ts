@@ -6,7 +6,7 @@ import { one, q, tx } from "./db";
 import { SQL_NOW } from "./schema";
 import { env, gates } from "./config";
 import { recordCall } from "./costs";
-import type { Business } from "./data";
+import { TRAIL_SQL, type Business } from "./data";
 
 /**
  * AI scoring: Claude reads each engaged account's public profile and what they wrote,
@@ -31,6 +31,20 @@ export interface ScoreInput {
   verified: boolean;
   engagement: string[]; // like | repost | reply | quote
   wrote: string[]; // reply / quote text
+  /** Engagement trail across all of the founder's posts, not just this one. */
+  history?: History;
+}
+
+export interface History {
+  posts_engaged: number;
+  likes: number;
+  replies: number;
+  reposts: number;
+  quotes: number;
+  first_seen: string | null;
+  last_seen: string | null;
+  /** Replies / quotes they wrote on the founder's other posts. */
+  earlier_writes: string[];
 }
 
 export interface ScoreResult {
@@ -108,6 +122,19 @@ const personJson = (p: Omit<ScoreInput, "ref"> & { ref?: string }) =>
     verified: p.verified,
     engaged_by: p.engagement,
     wrote: p.wrote.length ? p.wrote : undefined,
+    history:
+      p.history && p.history.posts_engaged > 1
+        ? {
+            posts_engaged: p.history.posts_engaged,
+            likes: p.history.likes,
+            replies: p.history.replies,
+            reposts: p.history.reposts,
+            quotes: p.history.quotes,
+            first_seen: p.history.first_seen?.slice(0, 10),
+            last_seen: p.history.last_seen?.slice(0, 10),
+            earlier_writes: p.history.earlier_writes.length ? p.history.earlier_writes : undefined,
+          }
+        : undefined,
   });
 
 const SYSTEM = `You qualify sales leads from people who engaged with a founder's posts on X.
@@ -117,6 +144,8 @@ For each person, decide whether they could plausibly buy from (or be a valuable 
 - score: 0-100, how likely they are a fit.
 - role and company: as stated or clearly implied by the profile, else null. Never invent them.
 - reason: one short sentence a busy founder can scan, citing the evidence (a phrase from the bio, their website, or what they wrote). If evidence is thin, say so.
+
+Repeat engagement: "history" (when present) counts everything the person has done across the founder's posts over time: how many posts they engaged with, totals by type, first and last seen, and what they wrote elsewhere. Someone who keeps coming back, especially with replies or quotes, is paying attention and is a warmer lead: raise the score for a person who already fits, and say so briefly in the reason (e.g. "engaged with 5 of your posts since March"). Repeat engagement alone never makes someone "qualified": a loyal fan with no business fit stays "not", and a thin profile with heavy engagement is at most "maybe". No history means this is their first engagement; do not penalise that.
 
 Rules: judge the role and company, not the person. Do not infer sensitive characteristics. Unknown stays unknown: an empty bio is "maybe" or "not", never "qualified". A reply or quote that shows the problem the company solves counts as strong evidence. Return one entry per input ref.`;
 
@@ -164,12 +193,24 @@ interface Row {
   wrote: string | null;
 }
 
+interface TrailRow {
+  account_id: string;
+  trail_posts: number;
+  trail_likes: number;
+  trail_replies: number;
+  trail_reposts: number;
+  trail_quotes: number;
+  first_seen: string | null;
+  last_seen: string | null;
+}
+
 const ROW_SQL = `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.followers, a.verified, a.protected, a.source,
     string_agg(DISTINCT e.type, ',') AS types,
     string_agg(DISTINCT e.content, E'\\n---\\n') AS wrote
   FROM accounts a JOIN engagements e ON e.account_id = a.id`;
 
-const toInput = (r: Row, ref: string): ScoreInput => ({
+const toInput = (r: Row, ref: string, history?: History): ScoreInput => ({
+  ...(history ? { history } : {}),
   ref,
   username: r.username,
   name: r.name,
@@ -196,22 +237,64 @@ async function feedbackExamples(businessId: number, limit = 20): Promise<Example
 }
 
 /**
+ * True when a person has no score yet, or has engaged with more of the owner's posts than when they were scored.
+ * Scores from before trails existed (trail_posts NULL) count as one post.
+ */
+const NEEDS_SCORE = `(s.account_id IS NULL OR COALESCE(s.trail_posts, 1) < COALESCE(t.trail_posts, 1))`;
+
+/** Each person's engagement trail across the owner's posts, with what they wrote on posts other than this one. */
+async function trailFor(owner: string, postId: string, accountIds: string[]): Promise<Map<string, History>> {
+  if (!accountIds.length) return new Map();
+  const totals = await q<TrailRow>(`SELECT * FROM (${TRAIL_SQL("$1")}) t WHERE t.account_id = ANY($2::text[])`, [owner, accountIds]);
+  const writes = await q<{ account_id: string; content: string }>(
+    `SELECT e.account_id, e.content FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $1
+     WHERE e.account_id = ANY($2::text[]) AND e.post_id <> $3 AND e.content IS NOT NULL
+     ORDER BY COALESCE(e.occurred_at, p.created_at) DESC`,
+    [owner, accountIds, postId],
+  );
+  const out = new Map<string, History>();
+  for (const t of totals) {
+    out.set(t.account_id, {
+      posts_engaged: t.trail_posts,
+      likes: t.trail_likes,
+      replies: t.trail_replies,
+      reposts: t.trail_reposts,
+      quotes: t.trail_quotes,
+      first_seen: t.first_seen,
+      last_seen: t.last_seen,
+      earlier_writes: [],
+    });
+  }
+  for (const w of writes) {
+    const h = out.get(w.account_id);
+    if (h && h.earlier_writes.length < 3) h.earlier_writes.push(w.content.slice(0, 300));
+  }
+  return out;
+}
+
+/**
  * Scores every account that engaged with a post and has no score yet for this business
  * (pass rescore to redo them all). Protected accounts are skipped: we store no profile for them.
  */
 export async function scorePost(postId: string, business: Business, opts: { rescore?: boolean } = {}) {
   const scorer = scorerOverride ?? (gates.autoQualification() ? claudeScorer : null);
   if (!scorer) throw new Error("AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY.");
+  const post = await one<{ owner_id: string | null }>("SELECT owner_id FROM posts WHERE id = $1", [postId]);
+  const owner = post?.owner_id ?? "";
+  // New people, plus anyone who has engaged with more of the owner's posts since they were last scored.
   const rows = await q<Row>(
-    `${ROW_SQL}
+    `WITH trail AS (${TRAIL_SQL("$3")})
+     ${ROW_SQL}
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
-     WHERE e.post_id = $1 AND a.protected = 0 ${opts.rescore ? "" : "AND s.account_id IS NULL"}
+     LEFT JOIN trail t ON t.account_id = a.id
+     WHERE e.post_id = $1 AND a.protected = 0 ${opts.rescore ? "" : `AND ${NEEDS_SCORE}`}
      GROUP BY a.id`,
-    [postId, business.id],
+    [postId, business.id, owner],
   );
   if (!rows.length) return { scored: 0, costUsd: 0 };
   const mode = rows[0].source;
   const examples = await feedbackExamples(business.id);
+  const trails = await trailFor(owner, postId, rows.map((r) => r.account_id));
 
   const batches: Row[][] = [];
   for (let i = 0; i < rows.length; i += BATCH) batches.push(rows.slice(i, i + BATCH));
@@ -222,7 +305,7 @@ export async function scorePost(postId: string, business: Business, opts: { resc
   for (let i = 0; i < batches.length; i += 4) {
     await Promise.all(
       batches.slice(i, i + 4).map(async (batch) => {
-        const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`));
+        const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`, trails.get(r.account_id)));
         const byRef = new Map(inputs.map((inp, j) => [inp.ref, batch[j]]));
         const { results, costUsd, model } = await scorer({ business, people: inputs, examples });
         total += costUsd;
@@ -241,11 +324,11 @@ export async function scorePost(postId: string, business: Business, opts: { resc
             const row = byRef.get(r.ref);
             if (!row) continue;
             await t.query(
-              `INSERT INTO ai_scores (account_id, business_id, verdict, score, role, company, reason, model, scored_at)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,${SQL_NOW})
+              `INSERT INTO ai_scores (account_id, business_id, verdict, score, role, company, reason, model, trail_posts, scored_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,${SQL_NOW})
                ON CONFLICT (account_id, business_id) DO UPDATE SET verdict=excluded.verdict, score=excluded.score, role=excluded.role,
-                 company=excluded.company, reason=excluded.reason, model=excluded.model, scored_at=excluded.scored_at`,
-              [row.account_id, business.id, r.verdict, Math.round(r.score), r.role, r.company, r.reason, model],
+                 company=excluded.company, reason=excluded.reason, model=excluded.model, trail_posts=excluded.trail_posts, scored_at=excluded.scored_at`,
+              [row.account_id, business.id, r.verdict, Math.round(r.score), r.role, r.company, r.reason, model, trails.get(row.account_id)?.posts_engaged ?? 1],
             );
             scored++;
           }
@@ -266,16 +349,19 @@ export async function setUserVerdict(accountId: string, businessId: number, verd
 }
 
 export async function scoreSummary(postId: string, businessId: number) {
-  const r = await one<{ qualified: number; maybe: number; not: number; unscored: number }>(
-    `SELECT
+  const r = await one<{ qualified: number; maybe: number; not: number; unscored: number; returning: number }>(
+    `WITH trail AS (${TRAIL_SQL("(SELECT owner_id FROM posts WHERE id = $1)")})
+     SELECT
        COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'qualified')::int AS qualified,
        COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'maybe')::int AS maybe,
        COUNT(DISTINCT a.id) FILTER (WHERE COALESCE(s.user_verdict, s.verdict) = 'not')::int AS not,
-       COUNT(DISTINCT a.id) FILTER (WHERE s.account_id IS NULL AND a.protected = 0)::int AS unscored
+       COUNT(DISTINCT a.id) FILTER (WHERE s.account_id IS NULL AND a.protected = 0)::int AS unscored,
+       COUNT(DISTINCT a.id) FILTER (WHERE s.account_id IS NOT NULL AND a.protected = 0 AND ${NEEDS_SCORE})::int AS returning
      FROM engagements e JOIN accounts a ON a.id = e.account_id
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
+     LEFT JOIN trail t ON t.account_id = a.id
      WHERE e.post_id = $1`,
     [postId, businessId],
   );
-  return r ?? { qualified: 0, maybe: 0, not: 0, unscored: 0 };
+  return r ?? { qualified: 0, maybe: 0, not: 0, unscored: 0, returning: 0 };
 }
