@@ -25,7 +25,7 @@ export const POST_SORTS = [
 ] as const;
 
 /** Date range + sort for the posts list. State lives in the URL so it survives reloads and can be shared. */
-export function PostsFilter({ range, from, to, sort, shown, total }: { range: string; from: string; to: string; sort: string; shown: number; total: number }) {
+export function PostsFilter({ range, from, to, sort, shown, total, bare }: { range: string; from: string; to: string; sort: string; shown: number; total: number; /** Inside another toolbar row: no margin, fills the rest of it. */ bare?: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
@@ -40,7 +40,7 @@ export function PostsFilter({ range, from, to, sort, shown, total }: { range: st
   const [picking, setPicking] = useState(false);
   const close = useCallback(() => setPicking(false), []);
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2">
+    <div className={bare ? "flex min-w-0 flex-1 flex-wrap items-center gap-2" : "mb-3 flex flex-wrap items-center gap-2"}>
       <div className="relative">
         <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-[13px] whitespace-nowrap">
           {DATE_PRESETS.map((p) =>
