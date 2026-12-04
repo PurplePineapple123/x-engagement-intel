@@ -419,6 +419,8 @@ export interface Enrichment {
   domain_checked?: boolean;
   /** Hunter's company list and their website were both checked, so "Try company inbox" has nothing left. */
   inbox_checked?: boolean;
+  /** The company domain that inbox check ran on: a different domain later is worth one more lookup. */
+  inbox_domain?: string | null;
   /** "person" when the address is theirs, "inbox" for a company address like hello@. */
   email_kind?: "person" | "inbox" | null;
   steps: string[];
@@ -746,7 +748,7 @@ async function lookupEmail(e: Enrichment, opts: { inboxOnly?: boolean } = {}) {
     // Last resort: an address the company prints on its own site.
     if (await fromSite(e, first, last)) return;
     e.email_outcome = first && last ? "not_found" : "no_name";
-    e.inbox_checked = true;
+    Object.assign(e, { inbox_checked: true, inbox_domain: e.domain });
     return;
   }
   Object.assign(e, { email: pick.email, email_score: pick.confidence, email_status: null, email_kind: mine ? "person" : "inbox", email_outcome: mine ? "found" : "inbox" });
@@ -770,7 +772,7 @@ async function fromSite(e: Enrichment, first?: string, last?: string): Promise<b
     return false;
   }
   const kind = mine ? "person" : "inbox";
-  Object.assign(e, { email: pick, email_score: null, email_status: null, email_kind: kind, email_outcome: mine ? "found" : "inbox", inbox_checked: true });
+  Object.assign(e, { email: pick, email_score: null, email_status: null, email_kind: kind, email_outcome: mine ? "found" : "inbox", inbox_checked: true, inbox_domain: e.domain });
   e.steps.push(`Found ${pick} on ${e.domain}'s website${kind === "inbox" ? " (company inbox)" : ""}.`);
   return true;
 }
@@ -873,7 +875,9 @@ export async function lookupFields(accountId: string, business: Business, fields
     await assertWithinBudget(fieldsCost);
   }
 
-  if (want.includes("email") && !e.email) {
+  if (want.includes("email") && !e.email && emailLookupDone(e)) {
+    e.steps.push(`Email already looked up at ${e.domain}: not searched again (nothing charged).`);
+  } else if (want.includes("email") && !e.email) {
     if (!e.domain && e.website) e.domain = domainOf(e.website);
     if (!e.first_name || !e.last_name) {
       const parts = (acc.name ?? "").replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
@@ -891,6 +895,16 @@ export async function lookupFields(accountId: string, business: Business, fields
     await lookupLinkedIn(e, { username: acc.username, name: acc.name, freeText: [acc.bio, acc.website] }, opts);
   }
   return await saveEnrichment(e);
+}
+
+/**
+ * A paid email lookup already ran to the end for this lead (their address, Hunter's company list and their
+ * website), so asking again would only spend money. A different company domain since then reopens it.
+ */
+export function emailLookupDone(e: Pick<Enrichment, "email" | "domain" | "inbox_checked" | "inbox_domain">) {
+  if (e.email) return true;
+  if (!e.inbox_checked) return false;
+  return !e.inbox_domain || !e.domain || rootDomain(e.inbox_domain) === rootDomain(e.domain);
 }
 
 /** "Find email" for one lead. */
