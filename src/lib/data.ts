@@ -8,6 +8,7 @@ import { LiveXSource } from "./platforms/x/live";
 import { SyntheticXSource, SYNTHETIC_POSTS } from "./platforms/x/synthetic";
 import { getConnection } from "./platforms/x/oauth";
 import { requireUser } from "./session";
+import { bioHandles } from "./web";
 import { parsePostId } from "./platforms/x/map";
 import type { EngagedProfile, EngagementSource, EngagementType, PlatformPost, PlatformProfile } from "./platforms/types";
 import type { Queryable } from "./db";
@@ -1089,6 +1090,7 @@ export async function addCompetitor(input: string, company: string | null) {
   const u = await s.userByUsername(handle);
   if (!u) throw new Error(`@${handle} wasn't found on X.`);
   if (u.protected) throw new Error(`@${u.username} is protected, so X doesn't share their posts or engagement.`);
+  company = company?.trim() || (await guessCompany(owner.id, mode, u));
   const row = await one<{ id: number }>(
     `INSERT INTO competitors (owner_id, platform_user_id, username, name, bio, avatar_url, followers, company, source)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -1096,8 +1098,47 @@ export async function addCompetitor(input: string, company: string | null) {
      RETURNING id`,
     [owner.id, u.platformUserId, u.username, u.name, u.bio, u.avatarUrl, u.followers, company?.trim() || null, mode],
   );
+  await adoptFounders(owner.id, mode, u.username, company ?? u.name ?? u.username, row!.id);
   const n = await syncCompetitorPosts(row!.id);
   return { id: row!.id, username: u.username, posts: n };
+}
+
+/**
+ * The company an account belongs to, so brands and founders group without typing it: the AI suggestion's
+ * company if it came from one, else the company of a tracked account it tags in its bio ("CEO @eightsleep").
+ * Null when neither applies: the group then shows the account's own name.
+ */
+async function guessCompany(owner: string, mode: DataMode, u: PlatformProfile): Promise<string | null> {
+  const sug = await one<{ company: string }>(
+    "SELECT company FROM competitor_suggestions WHERE owner_id = $1 AND source = $2 AND LOWER(username) = LOWER($3) ORDER BY id DESC LIMIT 1",
+    [owner, mode, u.username],
+  );
+  if (sug?.company) return sug.company;
+  const tags = bioHandles({ bio: u.bio, username: u.username }, 5).map((h) => h.toLowerCase());
+  if (!tags.length) return null;
+  const brand = await one<{ company: string | null; name: string | null; username: string }>(
+    "SELECT company, name, username FROM competitors WHERE owner_id = $1 AND source = $2 AND LOWER(username) = ANY($3::text[]) ORDER BY id LIMIT 1",
+    [owner, mode, tags],
+  );
+  return brand ? brand.company?.trim() || brand.name || brand.username : null;
+}
+
+/** A brand added after its founders: founders without a company of their own who tag it in their bio join its group. */
+async function adoptFounders(owner: string, mode: DataMode, handle: string, company: string, brandId: number) {
+  const loose = await q<{ id: number; username: string; bio: string | null }>(
+    "SELECT id, username, bio FROM competitors WHERE owner_id = $1 AND source = $2 AND id <> $3 AND (company IS NULL OR company = '') AND bio ILIKE $4",
+    [owner, mode, brandId, `%@${handle}%`],
+  );
+  for (const c of loose) {
+    if (bioHandles(c, 5).some((h) => h.toLowerCase() === handle.toLowerCase())) await q("UPDATE competitors SET company = $1 WHERE id = $2", [company, c.id]);
+  }
+}
+
+/** Renames a group (or merges it into another by giving that one's name): sets the company on each account in it. */
+export async function renameCompetitorGroup(ids: number[], company: string) {
+  const name = company.trim().slice(0, 120);
+  if (!name) throw new Error("Give the group a name.");
+  await q("UPDATE competitors SET company = $1 WHERE owner_id = $2 AND id = ANY($3::int[])", [name, await me(), ids.filter(Number.isInteger)]);
 }
 
 /** Reads the competitor's newest original posts, or (older) the page before the oldest one already loaded. */

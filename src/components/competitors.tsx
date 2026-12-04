@@ -3,36 +3,34 @@
 import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { History, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { History, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { addCompetitorAction, removeCompetitorAction, syncCompetitorPostsAction, type ActionResult } from "@/app/actions";
+import { addCompetitorAction, removeCompetitorAction, renameCompetitorGroupAction, syncCompetitorPostsAction, type ActionResult } from "@/app/actions";
 import { cn, compact } from "@/lib/utils";
 import { Avatar } from "./avatar";
 import { AccountSearch } from "./account-search";
 
-/** Handle + optional company, with the cost of the lookup and first page of posts shown up front. */
+/** Account search + Track, with the cost of the lookup and first page of posts shown under it. Company is worked out on the server. */
 export function AddCompetitor({ estimate, live }: { estimate: string; live: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [handle, setHandle] = useState("");
-  const [company, setCompany] = useState("");
   const [msg, setMsg] = useState<ActionResult | null>(null);
-  const companyRef = useRef<HTMLInputElement>(null);
+  const trackRef = useRef<HTMLButtonElement>(null);
   // Bumped after each Track so the search forgets cached results (their "Tracked" marks are stale).
   const [round, setRound] = useState(0);
   return (
-    <div className="flex w-full flex-col items-end gap-1 sm:w-auto">
+    <div className="flex w-full flex-col gap-1 sm:w-[22rem]">
       <form
-        className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap"
+        className="flex w-full gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
-            const r = await addCompetitorAction(handle, company);
+            const r = await addCompetitorAction(handle, "");
             setMsg(r);
             if (r.ok) {
               setHandle("");
-              setCompany("");
               setRound((n) => n + 1);
               router.push(r.id ? `/competitors?c=${r.id}` : "/competitors", { scroll: false });
             }
@@ -46,25 +44,17 @@ export function AddCompetitor({ estimate, live }: { estimate: string; live: bool
             setHandle(v);
             setMsg(null);
           }}
-          onPick={() => companyRef.current?.focus()}
+          onPick={() => trackRef.current?.focus()}
           placeholder="Search accounts or @handle"
           live={live}
-          className="h-9 w-full sm:w-60"
+          className="h-9 min-w-0 flex-1"
         />
-        <Input
-          ref={companyRef}
-          value={company}
-          onChange={(e) => setCompany(e.target.value)}
-          placeholder="Company (optional)"
-          title="Groups a brand with its founders, e.g. Eight Sleep for @eightsleep and its founders"
-          className="h-9 min-w-0 flex-1 bg-card text-sm sm:w-40 sm:flex-none"
-        />
-        <Button size="sm" disabled={pending || !handle.trim()}>
+        <Button ref={trackRef} size="sm" className="h-9" disabled={pending || !handle.trim()}>
           {pending ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
           {pending ? "Adding…" : "Track"}
         </Button>
       </form>
-      <div className="text-[11px] text-muted-foreground">
+      <div className="text-[11px] leading-snug text-muted-foreground">
         {msg ? (msg.ok ? msg.message : <span className="text-rose-600">{msg.error}</span>) : live ? estimate : "Synthetic mode: no X API calls are made."}
       </div>
     </div>
@@ -90,7 +80,7 @@ export function CompetitorGroups({ groups, selected, loadEstimate }: { groups: {
     <div className="mb-4 flex flex-wrap gap-3">
       {groups.map((g) => (
         <section key={g.company} className="min-w-0 rounded-xl border border-border bg-card px-3 py-2.5">
-          <div className="mb-1.5 text-xs font-medium text-muted-foreground">{g.company}</div>
+          <GroupName name={g.company} ids={g.items.map((c) => c.id)} others={groups.filter((o) => o !== g).map((o) => o.company)} />
           <div className="flex flex-wrap gap-1.5">
             {g.items.map((c) => (
               <CompetitorChip key={c.id} c={c} active={selected === c.id} loadEstimate={loadEstimate} />
@@ -99,6 +89,78 @@ export function CompetitorGroups({ groups, selected, loadEstimate }: { groups: {
         </section>
       ))}
     </div>
+  );
+}
+
+/**
+ * The group's label, editable in place. Typing another group's name moves these accounts into it, which is how a
+ * founder joins their company's group when the app couldn't tell from their bio.
+ */
+function GroupName({ name, ids, others }: { name: string; ids: number[]; others: string[] }) {
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(name);
+  const [err, setErr] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const listId = `groups-${ids[0]}`;
+  const save = () => {
+    const v = value.trim();
+    if (!v || v === name) {
+      setEditing(false);
+      setValue(name);
+      return;
+    }
+    start(async () => {
+      const r = await renameCompetitorGroupAction(ids, v);
+      if (!r.ok) return setErr(r.error);
+      setErr(null);
+      setEditing(false);
+      router.refresh();
+    });
+  };
+  if (!editing)
+    return (
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        title={others.length ? "Rename this group, or type another group's name to merge into it" : "Rename this group"}
+        className="group/name mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+      >
+        {name}
+        <Pencil className="size-3 opacity-0 transition-opacity group-hover/name:opacity-100" />
+      </button>
+    );
+  return (
+    <form
+      className="mb-1.5 flex items-center gap-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <Input
+        autoFocus
+        value={value}
+        list={listId}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setValue(name);
+            setEditing(false);
+          }
+        }}
+        className="h-6 w-44 px-1.5 text-xs"
+        aria-label="Group name"
+      />
+      <datalist id={listId}>
+        {others.map((o) => (
+          <option key={o} value={o} />
+        ))}
+      </datalist>
+      {pending && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
+      {err && <span className="text-[11px] text-rose-600">{err}</span>}
+    </form>
   );
 }
 
