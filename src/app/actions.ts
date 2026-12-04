@@ -291,11 +291,11 @@ export async function resetSyntheticAction(): Promise<ActionResult> {
   });
 }
 
-// ---------- team (admins only) ----------
+// ---------- users (admins only) ----------
 
 async function requireAdmin() {
   const u = await requireUser();
-  if (!u.is_admin) throw new Error("Only admins can manage the team.");
+  if (!u.is_admin) throw new Error("Only admins can manage users.");
   return u;
 }
 

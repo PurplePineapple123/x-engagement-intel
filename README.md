@@ -103,10 +103,10 @@ Set in `.env.local`; restart after changes.
 ## Multi-user
 
 - Sign-in is "Sign in with X" (the same OAuth app). The X user id is the app user id; tokens are stored per user, encrypted.
-- Open sign-up (default): anyone who signs in with X gets an account right away, with a `NEW_USER_BUDGET_USD` cap (default $2). Admins can change caps or block people on the **Team** page. `OPEN_SIGNUP=off` switches back to invite-only, where an admin adds X handles on the Team page and anyone else is refused without anything stored.
+- Open sign-up (default): anyone who signs in with X gets an account right away, with a `NEW_USER_BUDGET_USD` cap (default $2). Admins can change caps or block people on the admin-only **Users** page (sign-up dates, website, setup status, usage). `OPEN_SIGNUP=off` switches back to invite-only, where an admin adds X handles on the Users page and anyone else is refused without anything stored.
 - `GLOBAL_BUDGET_USD` (default $50) caps live spend across all users together, since everyone runs on the same X, Claude, Firecrawl and Hunter accounts. Past it, live work is refused for everyone with a clear message.
 - The account that was connected before multi-user becomes the first admin and keeps all existing data. `ADMIN_X_USERNAMES` can name more admins.
-- Posts, leads, AI scores, business/ICP and spend are per user. Each user has their own live spend cap (`APP_BUDGET_USD`, default $10, editable per user on the Team page).
+- Posts, leads, AI scores, business/ICP and spend are per user. Each user has their own live spend cap (`APP_BUDGET_USD`, default $10, editable per user on the Users page).
 - Engaged-account profiles (public data) are shared storage, but a user only ever sees accounts that engaged with their own posts.
 
 ## Enrichment waterfall

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Bot, Building2, Crosshair, FileText, Loader2, LogOut, Plug, UserCheck, UserPlus, Users } from "lucide-react";
+import { BarChart3, Bot, Building2, Crosshair, FileText, Loader2, LogOut, Plug, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
 import { CheckPostButton } from "./check-post";
@@ -32,7 +32,7 @@ export function Sidebar(props: {
   checkCost: number;
 }) {
   const { run } = useFollowerRun(props.followerRun);
-  const nav = props.user.admin ? [...NAV, { href: "/team", label: "Team", icon: UserPlus }] : NAV;
+  const nav = props.user.admin ? [...NAV, { href: "/users", label: "Users (admin)", icon: ShieldCheck }] : NAV;
   const path = usePathname();
   const pct = Math.min(100, (props.budget.spent / props.budget.limit) * 100);
   return (
