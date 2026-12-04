@@ -1,9 +1,10 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { recordCall } from "@/lib/costs";
 import { X_API, USER_FIELDS } from "@/lib/platforms/x/fields";
 import { consumeState, exchangeCode, maySignIn, saveUser } from "@/lib/platforms/x/oauth";
 import { mapUser, type XUser } from "@/lib/platforms/x/map";
-import { startSession } from "@/lib/session";
+import { NEXT_COOKIE, safeNext, startSession } from "@/lib/session";
 
 /** "Sign in with X": the OAuth callback both signs the person in and stores their X tokens. */
 export async function GET(req: Request) {
@@ -34,7 +35,10 @@ export async function GET(req: Request) {
     if (!access.ok) return back(`error=${access.reason ?? "not_invited"}&handle=${encodeURIComponent(who.username)}`);
     await saveUser(token, who, access.admin);
     await startSession(who.id);
-    return NextResponse.redirect(new URL("/", req.url));
+    const next = safeNext((await cookies()).get(NEXT_COOKIE)?.value);
+    const done = NextResponse.redirect(new URL(next ?? "/", req.url));
+    done.cookies.delete(NEXT_COOKIE);
+    return done;
   } catch (e) {
     console.error("[x oauth] callback failed:", e instanceof Error ? e.message : e);
     return back("error=token_exchange_failed");
