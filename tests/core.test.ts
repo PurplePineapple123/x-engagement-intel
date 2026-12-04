@@ -88,7 +88,7 @@ test("webhook signature verification", () => {
 test("OAuth state is single-use and the authorize URL uses PKCE S256", async () => {
   const url = new URL(await m.oauth.buildAuthorizeUrl());
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(url.searchParams.get("scope"), "tweet.read users.read like.read offline.access");
+  assert.equal(url.searchParams.get("scope"), "tweet.read users.read like.read follows.read offline.access");
   const state = url.searchParams.get("state")!;
   assert.ok(await m.oauth.consumeState(state));
   assert.equal(await m.oauth.consumeState(state), null);
@@ -327,6 +327,100 @@ test("engagement trail: repeat engagers are totalled across posts and re-scored 
   } finally {
     scoring.setScorerForTests(null);
   }
+});
+
+test("ICP with AI: proposals drop no-ops, recalibration learns from overrules, preview saves nothing, re-score covers every post once", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const icp = await import("../src/lib/icp-ai");
+  const fieldsMod = await import("../src/lib/icp-fields");
+  const biz = await m.data.activeBusiness();
+  const owner = "42";
+  const current = icp.fieldsOf(biz);
+
+  const prompts: string[] = [];
+  icp.setIcpAskerForTests(async ({ user }) => {
+    prompts.push(user);
+    return {
+      model: "test-model",
+      costUsd: 0.02,
+      parsed: {
+        summary: "Include B2B SaaS that bills subscriptions.",
+        changes: [
+          { field: "icp", value: `${current.icp} B2B SaaS companies that bill their own customers monthly also qualify.`, why: "Rivo-style buyers" },
+          { field: "industries", value: `${current.industries}\nB2B SaaS with recurring billing`, why: "new segment" },
+          { field: "buyer_roles", value: current.buyer_roles, why: "unchanged" },
+        ],
+      },
+    };
+  });
+  const seen: { business: string | null; examples: number; people: string[] }[] = [];
+  scoring.setScorerForTests(async ({ business, people, examples }) => {
+    seen.push({ business: business.icp, examples: examples.length, people: people.map((p) => p.username) });
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "qualified" as const, score: 80, role: null, company: null, reason: "fits" })) };
+  });
+  try {
+    const edit = await icp.proposeEdit(biz, current, "include B2B SaaS on Stripe");
+    assert.deepEqual(edit.changes.map((c) => c.field), ["icp", "industries"], "unchanged fields are dropped");
+    assert.match(prompts[0], /include B2B SaaS on Stripe/);
+    await assert.rejects(icp.proposeEdit(biz, current, "  "), /Describe the change/);
+
+    // Draft from website: reads the site (plain fetch when enrichment is off) and hands it to the AI.
+    const enrichment = await import("../src/lib/enrichment");
+    const fetched: string[] = [];
+    enrichment.setEnrichmentProvidersForTests({
+      crawl: async () => { throw new Error("no crawl"); },
+      judge: async () => { throw new Error("unused"); },
+      posts: async () => [],
+      email: async () => ({ email: null, score: null, status: null, charged: false }),
+      fetchPage: async (url) => (fetched.push(url), { markdown: "Acme recovers failed card payments for subscription apps.", finalUrl: url, title: "Acme" }),
+    });
+    try {
+      await icp.proposeFromWebsite({ name: "Acme", website: "acme.com" }, current);
+      assert.deepEqual(fetched, ["https://acme.com"]);
+      assert.match(prompts.at(-1)!, /Acme recovers failed card payments/);
+      await assert.rejects(icp.proposeFromWebsite({ name: "Acme", website: null }, current), /Add the company website/);
+    } finally {
+      enrichment.setEnrichmentProvidersForTests(null);
+    }
+
+    // Recalibration: the first scoring test overruled one person ("not"); make one more agree.
+    const stats = await scoring.icpStats(biz.id, owner);
+    assert.ok(stats.scored > 0 && stats.reviewed >= 1);
+    await icp.proposeRecalibration(biz, owner, current);
+    assert.match(prompts.at(-1)!, /overruled the AI on these/);
+    assert.match(prompts.at(-1)!, /"founder_said":"not"/);
+
+    // Preview: scores without examples, compares, saves nothing.
+    const snapshot = await m.db.q("SELECT account_id, verdict FROM ai_scores WHERE business_id = $1 ORDER BY account_id", [biz.id]);
+    const draft = { ...biz, icp: "DRAFT ICP" };
+    const pv = await scoring.previewIcp(draft, owner);
+    assert.ok(seen.every((s) => s.business === "DRAFT ICP" && s.examples === 0), "preview judges the draft ICP alone");
+    assert.equal(pv.tested, stats.previewPeople);
+    assert.ok(pv.reviewed >= 1);
+    assert.ok(pv.flips.length > 0);
+    assert.ok(pv.flips.every((f) => f.after === "qualified" && ["maybe", "not"].includes(f.before)), "flips carry the stored verdict");
+    const notQualified = await count(`SELECT COUNT(*)::int AS n FROM ai_scores WHERE business_id = ${biz.id} AND verdict <> 'qualified'`);
+    assert.equal(pv.flips.length, Math.min(notQualified, pv.tested));
+    assert.deepEqual(await m.db.q("SELECT account_id, verdict FROM ai_scores WHERE business_id = $1 ORDER BY account_id", [biz.id]), snapshot, "preview saved nothing");
+
+    // Re-score everyone across posts, each person once.
+    seen.length = 0;
+    const r = await scoring.rescoreBusiness(biz, owner);
+    assert.equal(r.scored, stats.scored);
+    const sent = seen.flatMap((s) => s.people);
+    assert.equal(sent.length, new Set(sent).size, "a person on two posts is scored once");
+    assert.ok(sent.includes("demo_replier"));
+    assert.equal(await count(`SELECT COUNT(*)::int AS n FROM ai_scores WHERE business_id = ${biz.id} AND verdict <> 'qualified'`), 0);
+  } finally {
+    icp.setIcpAskerForTests(null);
+    scoring.setScorerForTests(null);
+  }
+
+  // The diff shown in the form.
+  const d = fieldsMod.diff("a b c", "a x c", false);
+  assert.deepEqual(d.filter((p) => p.kind !== "same").map((p) => `${p.kind}:${p.text}`), ["del:b", "add:x"]);
+  const l = fieldsMod.diff("one\ntwo", "one\nthree", true);
+  assert.deepEqual(l.map((p) => p.kind), ["same", "del", "add"]);
 });
 
 test("removed leads: hidden everywhere, skipped by AI scoring, flagged when they reply again, restorable", async () => {
@@ -621,4 +715,138 @@ test("reconciliation: balance drops vs the app's estimate, top-ups left out of t
   assert.equal(r.windows[1].topUp, true);
   assert.ok(Math.abs(r.charged - 0.8) < 1e-9);
   assert.ok(Math.abs(r.estimated - 0.75) < 1e-9);
+});
+
+test("followers: first check is a capped baseline, later checks find new followers and stop early, and they're scored with the follow", async () => {
+  await connect("77", "fol", false);
+  const scoring = await import("../src/lib/scoring");
+  const followers = await import("../src/lib/followers");
+  const synthetic = await import("../src/lib/platforms/x/synthetic");
+  synthetic.resetSyntheticFollowersForTests();
+  const biz = await m.data.activeBusiness();
+  const seen: { followed?: { on: string | null }; engagement: string[] }[] = [];
+  scoring.setScorerForTests(async ({ people }) => {
+    seen.push(...people);
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "maybe", score: 50, role: null, company: null, reason: "r" })) };
+  });
+  try {
+    const first = await followers.checkFollowers({ limit: 50 });
+    assert.equal(first.first, true);
+    assert.equal(first.read, 50, "first check reads only the newest N");
+    assert.equal(first.newFollowers, 0, "people already following aren't 'new'");
+    const base = await m.data.audience({ businessId: biz.id, mode: "synthetic", followersOnly: true });
+    assert.equal(base.length, 50);
+    assert.ok(base.every((r) => r.types.split(",").includes("follow") && r.follow_baseline === 1));
+
+    // Scoring follows the check when a scorer is available; everyone sent knows they follow.
+    const scored = seen.length;
+    assert.ok(scored > 0 && seen.every((p) => p.followed && p.followed.on === null));
+
+    const second = await followers.checkFollowers();
+    assert.equal(second.newFollowers, 6, "six people followed since the last check");
+    assert.equal(second.read, 20, "a quiet check reads one small page and stops at known followers");
+    const fresh = (await m.data.audience({ businessId: biz.id, mode: "synthetic", followersOnly: true })).filter((r) => !r.follow_baseline);
+    assert.equal(fresh.length, 6);
+    assert.ok(seen.slice(scored).every((p) => p.followed?.on), "new followers are scored as new follows");
+
+    const st = await followers.followerStatus(biz.id);
+    assert.equal(st.newThisWeek, 6);
+    assert.equal(st.total, 56);
+    assert.equal(st.unscored, 0);
+
+    // Followers who never engaged still show up in All leads and on their person page.
+    const all = await m.data.audience({ businessId: biz.id, mode: "synthetic" });
+    assert.ok(all.some((r) => r.account_id === fresh[0].account_id));
+    const person = await m.data.getPerson(fresh[0].account_id, biz.id);
+    assert.ok(person && person.followed_at && person.events.length === 0);
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
+test("followers: daily check is scheduled, runs from the cron and stops on budget errors", async () => {
+  await connect("77", "fol", false);
+  const followers = await import("../src/lib/followers");
+  const next = await followers.setFollowerDaily(true);
+  assert.ok(next);
+  await m.db.q("UPDATE follower_sync SET next_at = $1 WHERE owner_id = '77'", [new Date(Date.now() - 1000).toISOString()]);
+  const ran = await followers.runDueFollowerChecks();
+  assert.equal(ran.length, 1);
+  assert.ok(ran[0].ok);
+  const row = await m.db.one<{ daily: number; next_at: string }>("SELECT daily, next_at FROM follower_sync WHERE owner_id = '77'");
+  assert.equal(row!.daily, 1);
+  assert.ok(new Date(row!.next_at).getTime() > Date.now() + 23 * 3_600_000, "next run is a day later");
+  assert.equal((await followers.runDueFollowerChecks()).length, 0, "nothing else due");
+  await followers.setFollowerDaily(false);
+});
+
+test("followers: a background run holds one slot per user, records progress, and keeps its error", async () => {
+  await connect("77", "fol", false);
+  const followers = await import("../src/lib/followers");
+  assert.equal(await followers.claimFollowerRun("77"), true);
+  assert.equal(await followers.claimFollowerRun("77"), false, "a second run waits for the first");
+  assert.equal((await followers.followerRun("77")).running, true);
+  const later = new Date(Date.now() + 11 * 60_000);
+  assert.equal((await followers.followerRun("77", later)).running, false, "a run stuck past 10 minutes counts as dead");
+  // The cron skips a user whose own check is running.
+  await followers.setFollowerDaily(true);
+  await m.db.q("UPDATE follower_sync SET next_at = $1 WHERE owner_id = '77'", [new Date(Date.now() - 1000).toISOString()]);
+  assert.equal((await followers.runDueFollowerChecks()).length, 0);
+  await followers.setFollowerDaily(false);
+
+  await followers.runFollowerJob("77", "check");
+  const done = await followers.followerRun("77");
+  assert.equal(done.running, false);
+  assert.equal(done.error, null);
+  const row = await m.db.one<{ run_phase: string | null; run_done: number; last_at: string | null }>("SELECT run_phase, run_done, last_at FROM follower_sync WHERE owner_id = '77'");
+  assert.ok(row!.last_at && row!.run_done > 0, "the check ran and reported how many it read");
+
+  // A failure frees the slot and is kept for the panel.
+  const scoring = await import("../src/lib/scoring");
+  scoring.setScorerForTests(async () => {
+    throw new Error("scorer down");
+  });
+  try {
+    await m.db.q("DELETE FROM ai_scores WHERE account_id IN (SELECT account_id FROM follows WHERE owner_id = '77')");
+    assert.equal(await followers.claimFollowerRun("77", "scoring"), true);
+    await followers.runFollowerJob("77", "score");
+    const failed = await followers.followerRun("77");
+    assert.equal(failed.running, false);
+    assert.match(failed.error ?? "", /scorer down/);
+    assert.equal(await followers.claimFollowerRun("77"), true, "a new run can start after a failure");
+    assert.equal((await followers.followerRun("77")).error, null, "starting again clears the old error");
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
+test("live followers: need follows.read, use /users/{id}/followers, and bill owned reads for the app owner", async () => {
+  await connect();
+  process.env.X_LIVE_OWN_READS = "on";
+  process.env.X_LIVE_ENGAGEMENT = "on";
+  const src = new m.live.LiveXSource();
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    calls.push(String(url));
+    const users = Array.from({ length: 20 }, (_, i) => ({ id: String(9000 + i), username: `f${i}` }));
+    return new Response(JSON.stringify({ data: users, meta: { result_count: 20, next_token: "NEXTTOKEN1234567" } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(src.followers(20), /follows\.read/, "old tokens without follows.read are refused before any call");
+    assert.equal(calls.length, 0);
+    await m.db.q("UPDATE users SET scopes = 'tweet.read users.read like.read follows.read offline.access' WHERE id = '42'");
+    const page = await src.followers(20);
+    assert.equal(page.profiles.length, 20);
+    assert.equal(page.nextToken, "NEXTTOKEN1234567");
+    assert.match(calls[0], /\/2\/users\/42\/followers\?max_results=20&user\.fields=/);
+    const logged = (await m.db.one<{ owned_reads: number; user_reads: number }>(
+      "SELECT owned_reads, user_reads FROM api_calls WHERE endpoint LIKE '%followers' AND mode='live' ORDER BY id DESC LIMIT 1",
+    ))!;
+    assert.deepEqual(logged, { owned_reads: 20, user_reads: 0 });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.X_LIVE_OWN_READS = "off";
+    process.env.X_LIVE_ENGAGEMENT = "off";
+  }
 });

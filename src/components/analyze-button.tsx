@@ -90,9 +90,15 @@ export function AnalyzeButton(props: {
             View leads
           </Button>
         )}
-        <Button size="sm" variant={props.prominent ? "default" : "ghost"} onClick={() => setOpen(true)} title="Re-fetch engagement">
+        <Button
+          size="sm"
+          variant={props.prominent ? "default" : "ghost"}
+          className={props.prominent ? "h-8 rounded-lg px-3 text-[13px]" : undefined}
+          onClick={() => setOpen(true)}
+          title="Re-fetch engagement"
+        >
           {props.prominent && <RefreshCw className="size-3.5" />}
-          {props.prominent ? "Refresh now" : "Refresh"}
+          Refresh
         </Button>
       </div>
     );

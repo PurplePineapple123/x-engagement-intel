@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Sidebar } from "@/components/sidebar";
+import { NavTracker } from "@/components/back-link";
 import { activeBusiness, dataMode } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { currentUser } from "@/lib/session";
+import { followerRun } from "@/lib/followers";
 
 export const metadata: Metadata = {
   title: "Engagement Intelligence",
@@ -22,7 +24,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       </html>
     );
   }
-  const [mode, b, biz] = await Promise.all([dataMode(), budget(), activeBusiness()]);
+  const [mode, b, biz, run] = await Promise.all([dataMode(), budget(), activeBusiness(), followerRun(user.id)]);
   return (
     <html lang="en" className="h-full antialiased">
       <body className="flex min-h-full">
@@ -30,8 +32,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           mode={mode}
           businessName={biz.name}
           budget={b}
+          followerRun={run}
           user={{ username: user.username, avatar: user.avatar_url, admin: Boolean(user.is_admin), connected: user.connected }}
         />
+        <NavTracker />
         <main className="min-w-0 flex-1">{children}</main>
       </body>
     </html>
