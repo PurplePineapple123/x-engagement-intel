@@ -7,6 +7,8 @@ import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
+import { bioHandles, domainOf, websiteFor } from "@/lib/web";
+import { LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, type EnrichConfig, type EnrichmentView } from "./enrich";
 
 type Verdict = "qualified" | "maybe" | "not";
@@ -84,6 +86,25 @@ const SORTS = {
 } as const;
 type SortKey = keyof typeof SORTS;
 
+/** The extra filters from the Filters panel. */
+function passes(r: AudienceItem, f: LeadFilterState) {
+  if (f.minFollowers > 0 && (r.followers ?? 0) < f.minFollowers) return false;
+  if (f.maxFollowers != null && (r.followers == null || r.followers > f.maxFollowers)) return false;
+  if (f.minScore > 0 && (r.ai_score ?? -1) < f.minScore) return false;
+  const types = r.types ? r.types.split(",") : [];
+  if (f.signals.length && !f.signals.some((s) => types.includes(s))) return false;
+  const posts = r.post_ids ? r.post_ids.split(",") : [];
+  if (f.multiPost && posts.length < 2) return false;
+  if (f.post && !posts.includes(f.post)) return false;
+  if (f.website && !websiteFor(r)) return false;
+  const e = enrichmentOf(r);
+  if (f.email && !e?.email) return false;
+  if (f.enrichment === "enriched" && !e) return false;
+  if (f.enrichment === "not" && e) return false;
+  if (f.enrichment === "passed" && e?.status !== "passed") return false;
+  return true;
+}
+
 export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[]; postLabels?: Record<string, string>; enrich?: EnrichConfig }) {
   const [, start] = useTransition();
   const [rows, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
@@ -106,6 +127,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
       return next;
     });
   const [q, setQ] = useState("");
+  const [filters, setFilters] = useState<LeadFilterState>(NO_FILTERS);
   const [sort, setSort] = useState<SortKey>("fit");
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
@@ -116,11 +138,12 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
     return rows
       .filter((r) => {
         if (!shown.has(verdictOf(r) ?? "unscored")) return false;
+        if (!passes(r, filters)) return false;
         if (!needle) return true;
         return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
       })
       .sort((a, b) => cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b));
-  }, [rows, shown, q, sort]);
+  }, [rows, shown, q, sort, filters]);
 
   const correct = (r: AudienceItem, value: Verdict) =>
     start(async () => {
@@ -160,7 +183,15 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             />
           </div>
         )}
-        <label className={cn("relative inline-flex items-center", !enrich && "ml-auto")}>
+        <div className={cn(!enrich && "ml-auto")}>
+          <LeadFilters
+            value={filters}
+            onChange={setFilters}
+            posts={postLabels ? Object.entries(postLabels).map(([id, label]) => ({ id, label })) : undefined}
+            showEnrichment={Boolean(enrich) || hasEnrichment}
+          />
+        </div>
+        <label className="relative inline-flex items-center">
           <ArrowDownUp className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
           <select
             value={sort}
@@ -206,9 +237,38 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                     </Link>
                     <span className="text-sm text-muted-foreground">@{r.username}</span>
                     {r.followers != null && <span className="text-xs text-muted-foreground">· {compact(r.followers)} followers</span>}
+                    {(() => {
+                      const site = websiteFor(r);
+                      const host = site && domainOf(site);
+                      return host ? (
+                        <a
+                          href={site}
+                          target="_blank"
+                          rel="noreferrer nofollow"
+                          className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"
+                          title={site}
+                        >
+                          · {host} <ExternalLink className="size-3" />
+                        </a>
+                      ) : null;
+                    })()}
                   </div>
-                  {(r.ai_role || r.ai_company) && (
-                    <div className="mt-0.5 text-sm font-medium text-foreground/80">{[r.ai_role, r.ai_company].filter(Boolean).join(" at ")}</div>
+                  {(r.ai_role || r.ai_company || bioHandles(r).length > 0) && (
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-sm font-medium text-foreground/80">
+                      {(r.ai_role || r.ai_company) && <span>{[r.ai_role, r.ai_company].filter(Boolean).join(" at ")}</span>}
+                      {bioHandles(r).map((h) => (
+                        <a
+                          key={h}
+                          href={`https://x.com/${h}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sky-700 hover:underline"
+                          title={`Mentioned in their bio: open @${h} on X`}
+                        >
+                          @{h}
+                        </a>
+                      ))}
+                    </div>
                   )}
                   <p className="mt-1 text-sm text-muted-foreground">
                     {r.ai_reason ?? (r.protected ? "Protected account: not scored." : (r.bio ?? "No bio."))}

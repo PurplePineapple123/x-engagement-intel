@@ -158,19 +158,19 @@ export async function setActiveBusiness(id: number) {
 
 async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId: string, category: string | null = null) {
   await t.query(
-    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, fetched_at)
-     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, ${SQL_NOW})
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW})
      ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
-       reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at,
+       reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at, media=COALESCE(excluded.media, posts.media),
        category=COALESCE(posts.category, excluded.category), owner_id=COALESCE(posts.owner_id, excluded.owner_id)`,
-    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId],
+    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId, p.media?.length ? JSON.stringify(p.media) : null],
   );
 }
 
-export async function syncRecentPosts(limit = 20) {
+export async function syncRecentPosts(limit = 20, since?: Date) {
   const owner = await me();
   const s = await source();
-  const posts = await s.recentPosts(limit);
+  const posts = await s.recentPosts(limit, since);
   await tx(async (t) => {
     for (const p of posts) {
       const cat = s.mode === "synthetic" ? (SYNTHETIC_POSTS.find((x) => x.platformPostId === p.platformPostId)?.category ?? null) : null;
@@ -210,6 +210,7 @@ export interface PostRow {
   source: DataMode;
   engagement_fetched_at: string | null;
   coverage: string | null;
+  media: string | null;
   accessible: number;
   reviewed: number;
   relevant: number;

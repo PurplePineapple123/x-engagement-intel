@@ -18,6 +18,7 @@ import {
   syncRecentPosts,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
+import { SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
 import { gates } from "@/lib/config";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
@@ -36,8 +37,13 @@ async function run(fn: () => Promise<string | void> | string | void): Promise<Ac
   }
 }
 
-export async function syncPostsAction(): Promise<ActionResult> {
-  return run(async () => `Synced ${await syncRecentPosts(20)} posts.`);
+export async function syncPostsAction(range: SyncRange = "latest"): Promise<ActionResult> {
+  return run(async () => {
+    const r = SYNC_RANGES[range] ?? SYNC_RANGES.latest;
+    const since = r.days ? new Date(Date.now() - r.days * 86_400_000) : undefined;
+    const n = await syncRecentPosts(r.limit, since);
+    return `Synced ${n} post${n === 1 ? "" : "s"}${r.days ? ` from the ${r.label.toLowerCase()}` : ""}.`;
+  });
 }
 
 export async function addPostAction(url: string): Promise<ActionResult> {

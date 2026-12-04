@@ -1,9 +1,9 @@
 import "server-only";
 import { env, gates } from "@/lib/config";
 import { ENGAGER_USER_UNIT, X_PRICING } from "./pricing";
-import { POST_FIELDS, USER_FIELDS } from "./fields";
+import { MEDIA_PARAMS, POST_FIELDS, USER_FIELDS } from "./fields";
 import { countIncludes, len, xGet, type XResponse } from "./client";
-import { mapPost, mapUser, type XPost, type XUser } from "./map";
+import { mapPost, mapUser, type XMedia, type XPost, type XUser } from "./map";
 import { getConnection } from "./oauth";
 import type { EngagedProfile, EngagementFetchResult, EngagementSource, PlatformPost, PlatformProfile } from "../types";
 
@@ -34,29 +34,44 @@ export class LiveXSource implements EngagementSource {
     return mapUser(r.data!);
   }
 
-  async recentPosts(limit: number): Promise<PlatformPost[]> {
+  async recentPosts(limit: number, since?: Date): Promise<PlatformPost[]> {
     requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
     const c = await this.conn();
-    const max = Math.min(Math.max(limit, 5), 100);
     // Owned-read pricing applies only to the X app owner (the admin), not to invited users.
     const owned = env.appOwner() && Boolean(c.is_admin);
     const unit = owned ? X_PRICING.ownedRead : X_PRICING.postRead;
-    const r = await xGet<XPost[]>(
-      `/users/${c.platform_user_id}/tweets`,
-      { max_results: String(max), exclude: "retweets,replies", "post.fields": POST_FIELDS },
-      {
-        maxCostUsd: max * unit,
-        usage: (res) => (owned ? { ownedReads: len(res.data) } : { postReads: len(res.data) }),
-        note: owned ? "owned read" : "post read (not app owner)",
-      },
-    );
-    return (r.data ?? []).map((p) => mapPost(p, c.username));
+    const out: PlatformPost[] = [];
+    let token: string | undefined;
+    // Pages of up to 100 until `limit` posts (or the date range) is covered.
+    do {
+      const max = Math.min(Math.max(limit - out.length, 5), 100);
+      const r = await xGet<XPost[]>(
+        `/users/${c.platform_user_id}/tweets`,
+        {
+          max_results: String(max),
+          exclude: "retweets,replies",
+          "post.fields": POST_FIELDS,
+          ...MEDIA_PARAMS,
+          start_time: since?.toISOString(),
+          pagination_token: token,
+        },
+        {
+          maxCostUsd: max * unit,
+          usage: (res) => (owned ? { ownedReads: len(res.data) } : { postReads: len(res.data) }),
+          note: owned ? "owned read" : "post read (not app owner)",
+        },
+      );
+      const media = (r.includes?.media ?? []) as XMedia[];
+      out.push(...(r.data ?? []).map((p) => mapPost(p, c.username, media)));
+      token = r.meta?.next_token;
+    } while (token && out.length < limit);
+    return out.slice(0, limit);
   }
 
   async post(id: string): Promise<PlatformPost | null> {
     requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
     const c = await this.conn();
-    const r = await xGet<XPost>(`/tweets/${id}`, { "post.fields": POST_FIELDS }, {
+    const r = await xGet<XPost>(`/tweets/${id}`, { "post.fields": POST_FIELDS, ...MEDIA_PARAMS }, {
       maxCostUsd: X_PRICING.postRead,
       usage: (res) => ({ postReads: len(res.data) }),
     });
@@ -65,7 +80,7 @@ export class LiveXSource implements EngagementSource {
     if (r.data.author_id !== c.platform_user_id) {
       throw new GateError("That post belongs to another account. This tool only analyses your own posts.");
     }
-    return mapPost(r.data, c.username);
+    return mapPost(r.data, c.username, (r.includes?.media ?? []) as XMedia[]);
   }
 
   async engagement(post: PlatformPost): Promise<EngagementFetchResult> {

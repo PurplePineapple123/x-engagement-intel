@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink, Heart, MessageCircle, Quote, Repeat2 } from "lucide-react";
+import { ArrowLeft, Heart, MessageCircle, Quote, Repeat2 } from "lucide-react";
 import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { ScoreButton } from "@/components/score-button";
@@ -9,7 +9,11 @@ import { activeBusiness, audience, getPost, previewEngagementImport } from "@/li
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
-import { cn, compact, fmtDate } from "@/lib/utils";
+import { decodeEntities } from "@/lib/web";
+import { parseMedia } from "@/components/post-media";
+import { XPostCard } from "@/components/x-post-card";
+import { currentUser } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
 export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) {
   const { id } = await props.params;
@@ -25,6 +29,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const estimate = previewEngagementImport(post);
   const expectedPeople = estimate.lines.reduce((n, l) => n + l.userReads, 0);
   const analysed = Boolean(post.engagement_fetched_at);
+  const me = await currentUser();
 
   const signals = [
     { key: "like", icon: Heart, total: post.likes },
@@ -45,30 +50,22 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
         <ArrowLeft className="size-4" /> Posts
       </Link>
 
-      <section className="rounded-xl border border-border bg-card p-5">
+      <section className="rounded-xl border border-border bg-card px-6 py-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <p className="text-[15px] leading-relaxed whitespace-pre-line">{post.text}</p>
-            <div className="mt-3 flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
-              <span>{fmtDate(post.created_at)}</span>
-              <span>{compact(post.impressions)} views</span>
-              {signals.map((s) => (
-                <span
-                  key={s.key}
-                  className="inline-flex items-center gap-1"
-                  title={coverage?.[s.key] ? `${coverage[s.key].accessible} of ${s.total} readable. ${coverage[s.key].note}` : undefined}
-                >
-                  <s.icon className="size-4" />
-                  {compact(s.total)}
-                </span>
-              ))}
-              {post.source === "live" && (
-                <a href={post.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-foreground">
-                  View on X <ExternalLink className="size-3.5" />
-                </a>
-              )}
-            </div>
-          </div>
+          <XPostCard
+            author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
+            text={decodeEntities(post.text)}
+            media={parseMedia(post.media)}
+            createdAt={post.created_at}
+            url={post.url}
+            live={post.source === "live"}
+            views={post.impressions}
+            stats={signals.map((s) => ({
+              key: s.key,
+              total: s.total,
+              title: coverage?.[s.key] ? `${coverage[s.key].accessible} of ${s.total} readable. ${coverage[s.key].note}` : undefined,
+            }))}
+          />
           <div className="flex flex-col items-end gap-2">
             <AnalyzeButton
               postId={post.id}

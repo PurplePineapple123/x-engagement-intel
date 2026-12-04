@@ -1,0 +1,97 @@
+"use client";
+
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ArrowDownUp, CalendarRange } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export const DATE_PRESETS = [
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+  { value: "all", label: "All time" },
+  { value: "custom", label: "Custom" },
+] as const;
+
+export const POST_SORTS = [
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "engagement", label: "Most engagement" },
+  { value: "likes", label: "Most likes" },
+  { value: "replies", label: "Most replies" },
+  { value: "views", label: "Most views" },
+  { value: "qualified", label: "Most qualified leads" },
+] as const;
+
+/** Date range + sort for the posts list. State lives in the URL so it survives reloads and can be shared. */
+export function PostsFilter({ range, from, to, sort, shown, total }: { range: string; from: string; to: string; sort: string; shown: number; total: number }) {
+  const router = useRouter();
+  const path = usePathname();
+  const params = useSearchParams();
+  const set = (patch: Record<string, string | null>) => {
+    const next = new URLSearchParams(params.toString());
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null || v === "") next.delete(k);
+      else next.set(k, v);
+    }
+    router.replace(`${path}?${next.toString()}`, { scroll: false });
+  };
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-sm">
+        {DATE_PRESETS.map((p) => (
+          <button
+            key={p.value}
+            type="button"
+            onClick={() => set({ range: p.value, ...(p.value === "custom" ? {} : { from: null, to: null }) })}
+            className={cn(
+              "border-r border-border px-3 py-1.5 last:border-r-0",
+              range === p.value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {range === "custom" && (
+        <div className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+          <CalendarRange className="size-4" />
+          <input
+            type="date"
+            value={from}
+            max={to || undefined}
+            onChange={(e) => set({ from: e.target.value })}
+            className="h-8 rounded-md border border-border bg-card px-2 text-sm text-foreground"
+            aria-label="From date"
+          />
+          to
+          <input
+            type="date"
+            value={to}
+            min={from || undefined}
+            onChange={(e) => set({ to: e.target.value })}
+            className="h-8 rounded-md border border-border bg-card px-2 text-sm text-foreground"
+            aria-label="To date"
+          />
+        </div>
+      )}
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {shown === total ? `${total} posts` : `${shown} of ${total} posts`}
+      </span>
+      <label className="relative ml-auto inline-flex items-center">
+        <ArrowDownUp className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
+        <select
+          value={sort}
+          onChange={(e) => set({ sort: e.target.value === "newest" ? null : e.target.value })}
+          aria-label="Sort posts"
+          className="h-9 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
+        >
+          {POST_SORTS.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
