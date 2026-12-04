@@ -203,8 +203,19 @@ export async function removeUserAction(userId: string): Promise<ActionResult> {
   return run(async () => {
     const me = await requireAdmin();
     if (userId === me.id) throw new Error("You can't remove yourself.");
-    const row = await q<{ username: string }>("DELETE FROM users WHERE id = $1 AND is_admin = 0 RETURNING username", [userId]);
+    // Block rather than delete: with open sign-up a deleted account could simply sign up again.
+    const row = await q<{ username: string }>(
+      "UPDATE users SET blocked = 1, access_token_enc = NULL, refresh_token_enc = NULL WHERE id = $1 AND is_admin = 0 RETURNING username",
+      [userId],
+    );
     if (row[0]) await q("DELETE FROM invites WHERE username = $1", [row[0].username.toLowerCase()]);
+  });
+}
+
+export async function unblockUserAction(userId: string): Promise<ActionResult> {
+  return run(async () => {
+    await requireAdmin();
+    await q("UPDATE users SET blocked = 0 WHERE id = $1", [userId]);
   });
 }
 

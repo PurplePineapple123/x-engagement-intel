@@ -2,19 +2,20 @@
 
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
-import { inviteAction, removeUserAction, setUserBudgetAction, uninviteAction, type ActionResult } from "@/app/actions";
+import { inviteAction, removeUserAction, setUserBudgetAction, unblockUserAction, uninviteAction, type ActionResult } from "@/app/actions";
 
 interface TeamUser {
   id: string;
   username: string;
   name: string | null;
   is_admin: number;
+  blocked: number;
   budget_usd: number | null;
   spent: number;
   last_login_at: string | null;
 }
 
-export function TeamManager(props: { users: TeamUser[]; invites: { username: string; invited_by: string | null }[]; meId: string; defaultBudget: number }) {
+export function TeamManager(props: { users: TeamUser[]; invites: { username: string; invited_by: string | null }[]; meId: string; defaultBudget: number; showInvites: boolean }) {
   const [handle, setHandle] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
@@ -27,6 +28,7 @@ export function TeamManager(props: { users: TeamUser[]; invites: { username: str
 
   return (
     <div className="flex flex-col gap-6">
+      {props.showInvites && (
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -44,6 +46,7 @@ export function TeamManager(props: { users: TeamUser[]; invites: { username: str
           Invite
         </Button>
       </form>
+      )}
       {msg && <div className={msg.ok ? "text-sm text-emerald-700" : "text-sm text-rose-600"}>{msg.text}</div>}
 
       <section>
@@ -54,6 +57,7 @@ export function TeamManager(props: { users: TeamUser[]; invites: { username: str
               <div className="min-w-0 flex-1">
                 <span className="font-medium">@{u.username}</span>
                 {u.is_admin ? <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">admin</span> : null}
+                {u.blocked ? <span className="ml-2 rounded bg-rose-500/10 px-1.5 py-0.5 text-xs text-rose-700">blocked</span> : null}
                 <div className="text-xs text-muted-foreground">{u.last_login_at ? `Last sign-in ${u.last_login_at.slice(0, 10)}` : "Never signed in"}</div>
               </div>
               <div className="text-right text-xs text-muted-foreground tabular-nums">
@@ -72,8 +76,13 @@ export function TeamManager(props: { users: TeamUser[]; invites: { username: str
                 />
               </div>
               {u.id !== props.meId && !u.is_admin && (
-                <Button size="sm" variant="ghost" disabled={pending} onClick={() => act(() => removeUserAction(u.id))}>
-                  Remove
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={pending}
+                  onClick={() => act(() => (u.blocked ? unblockUserAction(u.id) : removeUserAction(u.id)))}
+                >
+                  {u.blocked ? "Unblock" : "Block"}
                 </Button>
               )}
             </li>

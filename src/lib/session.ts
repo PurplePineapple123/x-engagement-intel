@@ -87,7 +87,7 @@ export async function loadUser(id: string): Promise<User | null> {
     (await one<User>(
       `SELECT id, username, name, avatar_url, is_admin, budget_usd::float8 AS budget_usd, scopes, created_at,
               expires_at::float8 AS expires_at, (access_token_enc IS NOT NULL) AS connected
-       FROM users WHERE id = $1`,
+       FROM users WHERE id = $1 AND blocked = 0`,
       [id],
     )) ?? null
   );
