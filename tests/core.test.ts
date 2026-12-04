@@ -483,6 +483,64 @@ test("removed leads: hidden everywhere, skipped by AI scoring, flagged when they
   }
 });
 
+test("competitors: track an account, scan its post into labelled leads, keep own posts and trails separate", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const biz = await m.data.activeBusiness();
+  const ownBefore = (await m.data.listPosts(biz.id, "synthetic")).length;
+  const added = await m.data.addCompetitor("https://x.com/EightSleep", "Eight Sleep");
+  assert.equal(added.username, "eightsleep");
+  assert.equal(added.posts, m.data.COMPETITOR_PAGE);
+  await assert.rejects(m.data.addCompetitor("@eightsleep", null), /already track/);
+  await assert.rejects(m.data.addCompetitor("@me", null), /your own account/);
+  assert.equal((await m.data.listPosts(biz.id, "synthetic")).length, ownBefore, "competitor posts stay off the Posts page");
+
+  const posts = await m.data.listCompetitorPosts(biz.id, { mode: "synthetic" });
+  assert.equal(posts.length, m.data.COMPETITOR_PAGE);
+  const post = posts.find((p) => p.replies > 0 && Date.now() - Date.parse(p.created_at) < 6 * 86_400_000) ?? posts[0];
+  assert.match(post.id, /^cx:42:/);
+  assert.equal(post.comp_username, "eightsleep");
+  const est = m.data.previewEngagementImport(post, false);
+  assert.equal(est.lines[0].userReads, 0, "likers left out of the estimate once X has shown it doesn't share them");
+
+  const n = await m.data.importEngagement(post.id);
+  assert.ok(n > 0);
+  const scanned = (await m.data.getPost(post.id, biz.id))!;
+  assert.ok(scanned.cost > 0, "scan costs are attributed to the competitor post");
+  const rows = await m.data.audience({ businessId: biz.id, postId: post.id, mode: "synthetic" });
+  assert.equal(rows.length, n);
+  assert.ok(rows.every((r) => r.via === "eightsleep"));
+  const fresh = rows.find((r) => r.trail_posts === 0)!;
+  assert.ok(fresh, "a competitor-only engager has no trail on your posts");
+  assert.equal((await m.data.getPerson(fresh.account_id, biz.id))!.events[0].comp_username, "eightsleep");
+  assert.ok((await m.data.audience({ businessId: biz.id, mode: "synthetic" })).some((r) => r.account_id === fresh.account_id), "shows in All leads");
+
+  let context: string | undefined;
+  scoring.setScorerForTests(async ({ people, context: c }) => {
+    context = c;
+    return { model: "t", costUsd: 0, results: people.map((p) => ({ ref: p.ref, verdict: "maybe" as const, score: 50, role: null, company: null, reason: "r" })) };
+  });
+  try {
+    await scoring.scorePost(post.id, biz);
+    assert.match(context ?? "", /@eightsleep \(Eight Sleep\)/);
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+
+  // Another user tracking the same account gets their own copies.
+  await connect("44", "other", false);
+  try {
+    await m.data.addCompetitor("eightsleep", null);
+    const theirs = await m.data.listCompetitorPosts((await m.data.activeBusiness()).id, { mode: "synthetic" });
+    assert.ok(theirs.every((p) => p.id.startsWith("cx:44:") && !p.engagement_fetched_at));
+  } finally {
+    m.session.setUserForTests("42");
+  }
+
+  await m.data.removeCompetitor(added.id);
+  assert.equal((await m.data.listCompetitors(biz.id, "synthetic")).length, 0);
+  assert.equal(await count(`SELECT COUNT(*)::int AS n FROM posts WHERE id LIKE 'cx:42:%'`), 0);
+});
+
 test("AI scoring refuses to run when the gate is off and no test scorer is set", async () => {
   const scoring = await import("../src/lib/scoring");
   delete process.env.AI_SCORING;

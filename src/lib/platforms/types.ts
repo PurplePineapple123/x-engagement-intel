@@ -70,7 +70,15 @@ export interface EngagementSource {
   /** Your newest posts, up to `limit`; with `since`, only posts created after it. */
   recentPosts(limit: number, since?: Date, until?: Date): Promise<PlatformPost[]>;
   post(id: string): Promise<PlatformPost | null>;
-  engagement(post: PlatformPost): Promise<EngagementFetchResult>;
+  /**
+   * Everyone who engaged with a post. `dbPostId` is the app's id for the post (used to attribute costs);
+   * it defaults to "x:<id>" for the user's own posts.
+   */
+  engagement(post: PlatformPost, dbPostId?: string): Promise<EngagementFetchResult>;
+  /** A public account by handle (competitor tracking). Null if it doesn't exist. */
+  userByUsername(username: string): Promise<PlatformProfile | null>;
+  /** Another account's newest original posts (no reposts or replies), optionally older than `until`. */
+  userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]>;
   /** One page of the connected account's followers (X lists them newest first). */
   followers(maxResults: number, paginationToken?: string): Promise<FollowerPage>;
 }
