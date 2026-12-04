@@ -314,3 +314,58 @@ test("users are isolated: posts, leads, business and spend are per user", async 
   }
   assert.equal((await m.data.activeBusiness()).id, adminBiz.id);
 });
+
+test("enrichment waterfall: discard rules stop early, posts only checked when they can matter, email only for passes", async () => {
+  const en = await import("../src/lib/enrichment");
+  const biz = await m.data.activeBusiness();
+  assert.match(biz.enrich_rules ?? "", /mobile app .*=> 8.5/, "Redux ships with starter rules");
+  const leads = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).filter((r) => !r.protected);
+  const calls: string[] = [];
+  const page = { competitor: "We recover failed payments", app: "Our iOS app", nothing: "A blog" } as const;
+  let kind: keyof typeof page = "competitor";
+  en.setEnrichmentProvidersForTests({
+    crawl: async (url) => (calls.push(`crawl ${url}`), { markdown: page[kind], finalUrl: "https://www.acme.com/", title: "Acme" }),
+    judge: async ({ rules, page: text }) => (calls.push("judge"), {
+      company_name: "Acme",
+      summary: "Sells things.",
+      rules: rules.map((r, i) => ({ n: i + 1, matched: (r.discard && /failed payments/.test(text)) || (/mobile app/i.test(r.when) && /app/.test(text)), evidence: null })),
+      first_name: "Ada",
+      last_name: "Lovelace",
+      costUsd: 0.001,
+      model: "test",
+    }),
+    posts: async () => (calls.push("posts"), ["We just moved our billing to Stripe"]),
+    email: async ({ domain, first }) => (calls.push(`email ${first}@${domain}`), { email: "ada@acme.com", score: 91, status: "valid", charged: true }),
+  });
+  await m.db.q("UPDATE accounts SET website = 'acme.com' WHERE id = $1", [leads[0].account_id]);
+  try {
+    const d = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    assert.equal(d.status, "discarded");
+    assert.deepEqual(calls, ["crawl https://acme.com", "judge"], "no post or email lookups after a discard");
+
+    calls.length = 0;
+    kind = "app"; // 8.5 >= 8: passes on the website alone, so the post check is skipped
+    const p = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    assert.equal(p.status, "passed");
+    assert.equal(p.domain, "acme.com");
+    assert.equal(p.email, "ada@acme.com");
+    assert.deepEqual(calls, ["crawl https://acme.com", "judge", "email Ada@acme.com"]);
+
+    calls.length = 0;
+    kind = "nothing"; // 0 + 3 bonus can't reach 8: posts skipped, stops below threshold
+    const b = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    assert.equal(b.status, "below_threshold");
+    assert.ok(!calls.includes("posts") && !calls.some((c) => c.startsWith("email")));
+
+    const row = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === leads[0].account_id)!;
+    assert.equal(JSON.parse(row.enrichment!).status, "below_threshold");
+
+    assert.equal(en.websiteFor({ website: null, bio: "Founder of getacme.io, ex-Stripe" }), "https://getacme.io");
+    assert.deepEqual(en.parseRules("Has app => 8.5\nCompetitor => discard\n# note"), [
+      { when: "Has app", points: 8.5, discard: false },
+      { when: "Competitor", points: 0, discard: true },
+    ]);
+  } finally {
+    en.setEnrichmentProvidersForTests(null);
+  }
+});

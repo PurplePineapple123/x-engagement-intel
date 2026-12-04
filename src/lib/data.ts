@@ -49,6 +49,11 @@ export interface Business {
   secondary_relationships: string[];
   exclusions: string | null;
   is_active: number;
+  /** Enrichment rules, one per line: `condition => points` or `condition => discard`. */
+  enrich_rules: string | null;
+  enrich_threshold: number | null;
+  enrich_keywords: string | null;
+  enrich_keyword_points: number | null;
 }
 
 type BusinessRow = Omit<Business, "industries" | "buyer_roles" | "secondary_relationships"> & {
@@ -59,6 +64,8 @@ type BusinessRow = Omit<Business, "industries" | "buyer_roles" | "secondary_rela
 
 const parseBiz = (r: BusinessRow): Business => ({
   ...r,
+  enrich_threshold: r.enrich_threshold == null ? null : Number(r.enrich_threshold),
+  enrich_keyword_points: r.enrich_keyword_points == null ? null : Number(r.enrich_keyword_points),
   industries: JSON.parse(r.industries),
   buyer_roles: JSON.parse(r.buyer_roles),
   secondary_relationships: JSON.parse(r.secondary_relationships),
@@ -102,6 +109,15 @@ export async function listBusinesses(): Promise<Business[]> {
     await ensureSeedBusinesses(u.id, Boolean(u.is_admin));
     rows = await q<BusinessRow>(sql, [u.id]);
   }
+  // The Redux example ships with starter enrichment rules; other businesses write their own.
+  const redux = rows.filter((r) => r.name === REDUX_DEFAULT.name && r.enrich_rules == null);
+  if (redux.length) {
+    const { DEFAULT_RULES, DEFAULT_KEYWORDS } = await import("./enrichment");
+    for (const r of redux) {
+      await q("UPDATE businesses SET enrich_rules=$1, enrich_keywords=$2, enrich_threshold=8, enrich_keyword_points=3 WHERE id=$3", [DEFAULT_RULES, DEFAULT_KEYWORDS, r.id]);
+      Object.assign(r, { enrich_rules: DEFAULT_RULES, enrich_keywords: DEFAULT_KEYWORDS, enrich_threshold: 8, enrich_keyword_points: 3 });
+    }
+  }
   return rows.map(parseBiz);
 }
 
@@ -111,16 +127,19 @@ export async function activeBusiness(): Promise<Business> {
 }
 
 export async function saveBusiness(b: Omit<Business, "is_active" | "id"> & { id: number | null }) {
-  const vals = [b.name, b.website, b.product_description, b.icp, JSON.stringify(b.industries), JSON.stringify(b.buyer_roles), JSON.stringify(b.secondary_relationships), b.exclusions];
+  const vals = [b.name, b.website, b.product_description, b.icp, JSON.stringify(b.industries), JSON.stringify(b.buyer_roles), JSON.stringify(b.secondary_relationships), b.exclusions,
+    b.enrich_rules, b.enrich_threshold, b.enrich_keywords, b.enrich_keyword_points];
   if (b.id) {
     await q(
-      `UPDATE businesses SET name=$1, website=$2, product_description=$3, icp=$4, industries=$5, buyer_roles=$6, secondary_relationships=$7, exclusions=$8, updated_at=${SQL_NOW} WHERE id=$9 AND owner_id=$10`,
+      `UPDATE businesses SET name=$1, website=$2, product_description=$3, icp=$4, industries=$5, buyer_roles=$6, secondary_relationships=$7, exclusions=$8,
+         enrich_rules=$9, enrich_threshold=$10, enrich_keywords=$11, enrich_keyword_points=$12, updated_at=${SQL_NOW} WHERE id=$13 AND owner_id=$14`,
       [...vals, b.id, await me()],
     );
     return b.id;
   }
   const r = await one<{ id: number }>(
-    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    `INSERT INTO businesses (name, website, product_description, icp, industries, buyer_roles, secondary_relationships, exclusions,
+       enrich_rules, enrich_threshold, enrich_keywords, enrich_keyword_points, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
     [...vals, await me()],
   );
   return r!.id;
@@ -319,6 +338,8 @@ export interface AudienceRow {
   wrote: string | null;
   /** Each reply / quote they wrote, with the id of that post so the UI can link to it. */
   writes: Write[] | null;
+  /** Latest enrichment result (JSON text of src/lib/enrichment.ts Enrichment), if any. */
+  enrichment: string | null;
 }
 
 export interface Write {
@@ -347,6 +368,7 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        string_agg(DISTINCT e.content, E'\\n---\\n') AS wrote,
        jsonb_agg(DISTINCT jsonb_build_object('type', e.type, 'text', e.content, 'id', e.ref_post_id, 'post', e.post_id))
          FILTER (WHERE e.content IS NOT NULL) AS writes,
+       en.data AS enrichment,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
      FROM accounts a
@@ -354,8 +376,9 @@ export async function audience(opts: { businessId: number; postId?: string; mode
      JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4
      LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
+     LEFT JOIN enrichments en ON en.account_id = a.id AND en.business_id = $2
      WHERE ${where}
-     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict
+     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );

@@ -8,6 +8,7 @@ import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
 import { activeBusiness, audience, getPost, previewEngagementImport } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
+import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
 import { cn, compact, fmtDate } from "@/lib/utils";
 
 export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) {
@@ -99,7 +100,10 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               {aiOn ? "Nobody on this post has been scored yet. Use the button above to score them." : "AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY to sort people automatically."}
             </p>
           )}
-          <LeadList items={rows} />
+          <LeadList
+            items={rows}
+            enrich={post.source === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), remaining: (await budget()).remaining } : undefined}
+          />
           {coverageNote && <p className="mt-3 text-xs text-muted-foreground">{coverageNote}</p>}
         </>
       ) : (

@@ -180,6 +180,22 @@ CREATE INDEX IF NOT EXISTS idx_posts_owner ON posts(owner_id);
 CREATE INDEX IF NOT EXISTS idx_biz_owner ON businesses(owner_id);
 CREATE INDEX IF NOT EXISTS idx_calls_owner ON api_calls(owner_id);
 
+-- Enrichment waterfall (src/lib/enrichment.ts): per-business scoring rules and one result per lead.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_rules TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_threshold DOUBLE PRECISION;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_keywords TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS enrich_keyword_points DOUBLE PRECISION;
+CREATE TABLE IF NOT EXISTS enrichments (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  data TEXT NOT NULL,
+  status TEXT NOT NULL,
+  total_score DOUBLE PRECISION,
+  email TEXT,
+  updated_at TEXT NOT NULL DEFAULT ${NOW},
+  PRIMARY KEY (account_id, business_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

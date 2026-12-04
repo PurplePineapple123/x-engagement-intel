@@ -11,6 +11,7 @@ import { cn, compact } from "@/lib/utils";
 import { outcomeAction, setReviewAction, userVerdictAction } from "@/app/actions";
 
 export interface AudienceItem {
+  enrichment?: string | null;
   writes?: { type: string; text: string; id: string | null; post: string }[] | null;
   account_id: string;
   username: string;

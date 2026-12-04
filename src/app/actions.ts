@@ -5,6 +5,7 @@ import {
   activeBusiness,
   addOutcome,
   addPostByUrl,
+  audience,
   assertOwnPost,
   importEngagement,
   purgeXData,
@@ -21,6 +22,7 @@ import { gates } from "@/lib/config";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { scorePost, setUserVerdict, type Verdict } from "@/lib/scoring";
+import { enrichLead, type Enrichment } from "@/lib/enrichment";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -90,6 +92,32 @@ const list = (v: FormDataEntryValue | null) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+const num = (v: FormDataEntryValue | null) => {
+  const s = String(v ?? "").trim();
+  return s === "" || !Number.isFinite(Number(s)) ? null : Number(s);
+};
+
+/** Runs the enrichment waterfall for up to 25 leads (4 at a time). Each lead's cost is checked against the budget first. */
+export async function enrichAction(accountIds: string[]): Promise<ActionResult & { results?: Enrichment[] }> {
+  const ids = [...new Set(accountIds)].slice(0, 25);
+  let results: Enrichment[] = [];
+  const r = await run(async () => {
+    const biz = await activeBusiness();
+    // Only leads that engaged with this user's own posts.
+    const mine = await audience({ businessId: biz.id });
+    const allowed = new Set(mine.map((m) => m.account_id));
+    const todo = ids.filter((id) => allowed.has(id));
+    for (let i = 0; i < todo.length; i += 4) results = results.concat(await Promise.all(todo.slice(i, i + 4).map((id) => enrichLead(id, biz))));
+    const passed = results.filter((x) => x.status === "passed").length;
+    const emails = results.filter((x) => x.email).length;
+    const cost = results.reduce((s, x) => s + x.cost_usd, 0);
+    const errors = results.filter((x) => x.status === "error");
+    if (errors.length === results.length && errors.length) throw new Error(errors[0].error ?? "Enrichment failed.");
+    return `Enriched ${results.length}: ${passed} passed, ${emails} emails found ($${cost.toFixed(3)}).`;
+  });
+  return { ...r, results };
+}
+
 export async function saveBusinessAction(form: FormData): Promise<ActionResult> {
   return run(async () => {
     const id = Number(form.get("id")) || null;
@@ -105,6 +133,10 @@ export async function saveBusinessAction(form: FormData): Promise<ActionResult> 
       buyer_roles: list(form.get("buyer_roles")),
       secondary_relationships: list(form.get("secondary_relationships")),
       exclusions: String(form.get("exclusions") ?? "").trim() || null,
+      enrich_rules: String(form.get("enrich_rules") ?? "").trim() || null,
+      enrich_threshold: num(form.get("enrich_threshold")),
+      enrich_keywords: String(form.get("enrich_keywords") ?? "").trim() || null,
+      enrich_keyword_points: num(form.get("enrich_keyword_points")),
     });
     if (!id) await setActiveBusiness(newId);
     return "Saved.";

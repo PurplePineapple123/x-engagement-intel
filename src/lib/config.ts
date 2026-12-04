@@ -21,6 +21,12 @@ export const gates = {
    * it sends public profile fields and reply/quote text to the Anthropic API.
    */
   autoQualification: () => flag("AI_SCORING") && Boolean(process.env.ANTHROPIC_API_KEY),
+  /**
+   * Enrichment waterfall (src/lib/enrichment.ts): crawls a lead's website with Firecrawl and checks it with Claude.
+   * The email lookup step has its own switch, EMAIL_LOOKUP (+ HUNTER_API_KEY). Philip accepted the X-terms risk
+   * of matching X users to emails on 2026-12-03.
+   */
+  enrichment: () => flag("ENRICHMENT") && Boolean(process.env.FIRECRAWL_API_KEY) && Boolean(process.env.ANTHROPIC_API_KEY),
 };
 
 export const env = {

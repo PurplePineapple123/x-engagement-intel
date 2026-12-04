@@ -6,6 +6,7 @@ import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
+import { EnrichButton, EnrichmentResult, type EnrichConfig, type EnrichmentView } from "./enrich";
 
 type Verdict = "qualified" | "maybe" | "not";
 
@@ -41,7 +42,15 @@ function writeHref(username: string, w: { type: string; id: string | null; post:
 const verdictOf = (r: AudienceItem) => (r.user_verdict ?? r.ai_verdict) as Verdict | null;
 
 /** The lead list: one card per person, sorted by score, filtered by verdict tab. */
-export function LeadList({ items, postLabels }: { items: AudienceItem[]; postLabels?: Record<string, string> }) {
+const enrichmentOf = (r: AudienceItem): EnrichmentView | null => {
+  try {
+    return r.enrichment ? (JSON.parse(r.enrichment) as EnrichmentView) : null;
+  } catch {
+    return null;
+  }
+};
+
+export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[]; postLabels?: Record<string, string>; enrich?: EnrichConfig }) {
   const [, start] = useTransition();
   const [rows, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
     state.map((r) => (r.account_id === p.id ? { ...r, user_verdict: p.verdict } : r)),
@@ -102,7 +111,16 @@ export function LeadList({ items, postLabels }: { items: AudienceItem[]; postLab
             );
           })}
         </div>
-        <label className="relative ml-auto">
+        {enrich && (
+          <div className="ml-auto">
+            <EnrichButton
+              ids={visible.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id)}
+              config={enrich}
+              label="Enrich shown"
+            />
+          </div>
+        )}
+        <label className={cn("relative", !enrich && "ml-auto")}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
@@ -175,6 +193,7 @@ export function LeadList({ items, postLabels }: { items: AudienceItem[]; postLab
                     )}
                     {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
                   </div>
+                  {enrichmentOf(r) && <EnrichmentResult e={enrichmentOf(r)!} />}
                 </div>
               </div>
 
@@ -203,6 +222,9 @@ export function LeadList({ items, postLabels }: { items: AudienceItem[]; postLab
                       </button>
                     ))}
                   </div>
+                )}
+                {enrich && r.source === "live" && !r.protected && (
+                  <EnrichButton ids={[r.account_id]} config={enrich} label={r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
                 )}
                 {r.source === "live" && (
                   <a
