@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { BarChart3, Bot, Building2, Crosshair, FileText, Loader2, LogOut, Plug, UserCheck, UserPlus, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
+import { CheckPostButton } from "./check-post";
 import { runLabel, useFollowerRun } from "./follower-run";
 import type { FollowerRun } from "@/lib/followers";
 
@@ -27,6 +28,8 @@ export function Sidebar(props: {
   newLeads?: number;
   user: { username: string; avatar: string | null; admin: boolean; connected: boolean };
   followerRun?: FollowerRun;
+  /** Worst-case X cost of reading one post by URL (the post plus its image). */
+  checkCost: number;
 }) {
   const { run } = useFollowerRun(props.followerRun);
   const nav = props.user.admin ? [...NAV, { href: "/team", label: "Team", icon: UserPlus }] : NAV;
@@ -34,9 +37,12 @@ export function Sidebar(props: {
   const pct = Math.min(100, (props.budget.spent / props.budget.limit) * 100);
   return (
     <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-border bg-sidebar px-3 py-4">
-      <div className="px-2 pb-4">
+      <div className="px-2 pb-3">
         <div className="text-sm font-semibold">Engagement Intel</div>
         <div className="text-xs text-muted-foreground">{props.businessName}</div>
+      </div>
+      <div className="pb-3">
+        <CheckPostButton mode={props.mode} cost={props.checkCost} />
       </div>
       <nav className="flex flex-col gap-0.5">
         {nav.map(({ href, label, icon: Icon }) => {

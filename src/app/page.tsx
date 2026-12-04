@@ -106,7 +106,7 @@ export default async function PostsPage(props: PageProps<"/">) {
           author={author}
           remaining={b.remaining}
           initialQuery={q}
-          emptyText={total === 0 ? "No posts yet. Sync your recent posts or paste a post URL." : "No posts in this date range. Try a wider range, or sync older posts."}
+          emptyText={total === 0 ? "No posts yet. Sync your recent posts, or use Check a post to add one by link." : "No posts in this date range. Try a wider range, or sync older posts."}
           footer={total > 0 ? <SyncOlderButton label={`Sync ${OLDER_PAGE} older posts · ≈ $${(OLDER_PAGE * (unit + X_PRICING.mediaRead)).toFixed(2)} max`} /> : null}
         />
       </div>
