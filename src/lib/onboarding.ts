@@ -97,6 +97,26 @@ export async function saveDraft(name: string, website: string, f: IcpFields) {
   await saveBusiness(next);
 }
 
+const STOP = new Set(
+  "about above after again against also among because been before being below between both could does doing down during each even every from further have having here into itself just like make many more most much only other ours over same should some such than that their theirs them then there these they this those through under until very want were what when where which while whom will with within without would your yours company companies customer customers business businesses people team teams product products using used based work works help helps need needs".split(" "),
+);
+/** Rough word stem so "subscriptions", "subscription" and "subscribing" match. */
+const stem = (w: string) => w.replace(/(ings|ing|ed|es|s)$/, "").slice(0, 10);
+const words = (t: string) =>
+  (t.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? []).filter((w) => !STOP.has(w)).map(stem).filter((w) => w.length >= 4);
+
+/** The words that say what this business is about: its name, product, ICP, industries, roles and post keywords. */
+export function topicTerms(b: Pick<Business, "name" | "product_description" | "icp" | "industries" | "buyer_roles" | "enrich_keywords">): Set<string> {
+  return new Set(words([b.name === "My business" ? "" : b.name, b.product_description, b.icp, b.industries.join(" "), b.buyer_roles.join(" "), b.enrich_keywords].filter(Boolean).join(" ")));
+}
+
+/** 0 (off topic) to 1: how many distinct business words the post uses, saturating at three. */
+export function topicRelevance(text: string, terms: Set<string>): number {
+  if (!terms.size) return 0;
+  const hits = new Set(words(text).filter((w) => terms.has(w)));
+  return Math.min(1, hits.size / 3);
+}
+
 export interface FirstPost {
   id: string;
   text: string;
@@ -112,14 +132,16 @@ export interface FirstPost {
 }
 
 /**
- * Up to three posts worth scanning first: the most engagement that still fits the remaining budget
- * (a new account starts with $2), with replies counting extra since they say the most about a person.
+ * Up to three posts worth scanning first: posts about the business (judged against its ICP fields,
+ * no AI call) with the most engagement that still fits the remaining budget (a new account starts
+ * with $2). Replies count extra since they say the most about a person.
  */
 export async function suggestFirstPosts(): Promise<{ posts: FirstPost[]; total: number; remaining: number }> {
   const biz = await activeBusiness();
   const rows = await listPosts(biz.id, await dataMode());
   const { remaining } = await budget();
   const ai = aiAvailable();
+  const terms = topicTerms(biz);
   const scored = rows.map((p) => {
     const est = previewEngagementImport(p);
     const people = est.lines.reduce((s, l) => s + l.userReads, 0);
@@ -138,10 +160,18 @@ export async function suggestFirstPosts(): Promise<{ posts: FirstPost[]; total: 
         fits: scanUsd <= remaining,
       } satisfies FirstPost,
       weight: p.likes + 3 * p.replies + 2 * (p.reposts + p.quotes),
+      relevance: topicRelevance(p.text, terms),
     };
   });
   const engaged = scored.filter((s) => s.weight > 0);
-  engaged.sort((a, b) => Number(b.post.fits) - Number(a.post.fits) || b.weight - a.weight);
+  // Affordable first, then on-topic before off-topic (a sunset photo shouldn't beat a post about the
+  // business), then engagement, boosted by how on-topic the post is.
+  engaged.sort(
+    (a, b) =>
+      Number(b.post.fits) - Number(a.post.fits) ||
+      Number(b.relevance > 0) - Number(a.relevance > 0) ||
+      b.weight * (1 + b.relevance) - a.weight * (1 + a.relevance),
+  );
   return { posts: engaged.slice(0, 3).map((s) => s.post), total: rows.length, remaining };
 }
 
