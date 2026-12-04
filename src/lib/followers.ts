@@ -61,16 +61,22 @@ export interface FollowerStatus {
   /** Followers still waiting for a verdict. */
   unscored: number;
   aiOn: boolean;
+  /** A check or scoring pass running in the background. */
+  run: FollowerRun;
 }
 
 export async function followerStatus(businessId: number): Promise<FollowerStatus> {
   const owner = await me();
   const mode = await dataMode();
   const conn = await getConnection();
-  const sync = await one<{ daily: number; next_at: string | null; last_at: string | null; last_new: number | null; last_note: string | null; started_at: string | null }>(
-    "SELECT * FROM follower_sync WHERE owner_id = $1",
-    [owner],
-  );
+  const sync = await one<{
+    daily: number;
+    next_at: string | null;
+    last_at: string | null;
+    last_new: number | null;
+    last_note: string | null;
+    started_at: string | null;
+  }>("SELECT * FROM follower_sync WHERE owner_id = $1", [owner]);
   const weekAgo = new Date(Date.now() - 7 * 24 * H).toISOString();
   const c = await one<{ total: number; new_week: number; q_week: number }>(
     `SELECT COUNT(*)::int AS total,
@@ -98,6 +104,7 @@ export async function followerStatus(businessId: number): Promise<FollowerStatus
     unit: mode === "live" ? await followerUnit() : X_PRICING.ownedRead,
     unscored: aiOn || mode === "synthetic" ? (await followersToScore(owner, businessId, mode)).length : 0,
     aiOn,
+    run: await followerRun(owner),
   };
 }
 
@@ -109,11 +116,18 @@ export function estimateFollowerCheck(args: { first: boolean; limit: number; uni
   const scoring = (n: number) => (args.ai ? estimateScoringCost(n) : 0);
   if (args.first) {
     const x = args.limit * args.unit;
-    return { typical: x + scoring(args.limit), worst: x + scoring(args.limit), reads: args.limit };
+    const ai = scoring(args.limit);
+    return { typical: x + ai, worst: x + ai, reads: args.limit, x, ai };
   }
   const typical = FOLLOWERS.firstPage * args.unit + scoring(5);
   const worst = FOLLOWERS.maxPerCheck * args.unit + scoring(FOLLOWERS.maxPerCheck);
-  return { typical, worst, reads: FOLLOWERS.firstPage };
+  return {
+    typical,
+    worst,
+    reads: FOLLOWERS.firstPage,
+    x: FOLLOWERS.firstPage * args.unit,
+    ai: scoring(5),
+  };
 }
 
 export interface CheckResult {
@@ -125,7 +139,8 @@ export interface CheckResult {
 }
 
 /** Lists followers, stores anyone new, then scores whoever needs a verdict. */
-export async function checkFollowers(opts: { limit?: number } = {}): Promise<CheckResult> {
+export async function checkFollowers(opts: { limit?: number; onProgress?: Progress } = {}): Promise<CheckResult> {
+  const progress = opts.onProgress ?? (async () => {});
   const owner = await me();
   const mode = await dataMode();
   const src = await source();
@@ -141,12 +156,14 @@ export async function checkFollowers(opts: { limit?: number } = {}): Promise<Che
   let added = 0;
   let token: string | undefined;
   let size = first ? Math.min(cap, FOLLOWERS.page) : FOLLOWERS.firstPage;
+  await progress("reading", 0, first ? cap : 0);
   try {
     while (read < cap) {
       const page = await src.followers(Math.min(size, cap - read), token);
       read += page.profiles.length;
       const { fresh, sawKnown } = await storeFollowers(owner, page.profiles, mode, first);
       added += fresh;
+      await progress("reading", read, first ? cap : 0);
       token = page.nextToken;
       // Later checks stop at the first page that reaches people already seen: everyone after them is older.
       if (!token || (!first && sawKnown) || !page.profiles.length) break;
@@ -159,7 +176,9 @@ export async function checkFollowers(opts: { limit?: number } = {}): Promise<Che
   let scored = 0;
   let aiCost = 0;
   if (scoringAvailable()) {
-    const s = await scoreFollowers(owner, await activeBusiness(), mode);
+    const biz = await activeBusiness();
+    await progress("scoring", 0, (await followersToScore(owner, biz.id, mode)).length);
+    const s = await scoreFollowers(owner, biz, mode);
     scored = s.scored;
     aiCost = s.costUsd;
   }
@@ -173,22 +192,100 @@ export async function checkFollowers(opts: { limit?: number } = {}): Promise<Che
   return { read, newFollowers: first ? 0 : added, first, scored, aiCost };
 }
 
+export type RunPhase = "reading" | "scoring";
+type Progress = (phase: RunPhase, done: number, target: number) => Promise<void>;
+
+/**
+ * Background runs. A check or a scoring pass runs after the request that started it has answered, so the
+ * page stays usable; follower_sync holds its progress for the panel to poll. One run per user at a time.
+ */
+export interface FollowerRun {
+  running: boolean;
+  phase: RunPhase | null;
+  done: number;
+  /** 0 when the size isn't known up front (a later check reads until it reaches known followers). */
+  target: number;
+  error: string | null;
+}
+
+/** A run that hasn't finished after this long died with its server (deploy, timeout); a new one may start. */
+const RUN_STALE_MS = 10 * 60_000;
+
+/** Marks a run as started. False when one is already going. */
+export async function claimFollowerRun(owner: string, phase: RunPhase = "reading", now = new Date()) {
+  const r = await one<{ owner_id: string }>(
+    `INSERT INTO follower_sync (owner_id, running_at, run_phase, run_done, run_target, run_error) VALUES ($1, $2, $3, 0, 0, NULL)
+     ON CONFLICT (owner_id) DO UPDATE SET running_at = excluded.running_at, run_phase = excluded.run_phase, run_done = 0, run_target = 0, run_error = NULL
+     WHERE follower_sync.running_at IS NULL OR follower_sync.running_at < $4
+     RETURNING owner_id`,
+    [owner, now.toISOString(), phase, new Date(now.getTime() - RUN_STALE_MS).toISOString()],
+  );
+  return Boolean(r);
+}
+
+const runProgress =
+  (owner: string): Progress =>
+  async (phase, done, target) => {
+    await q("UPDATE follower_sync SET run_phase = $2, run_done = $3, run_target = $4 WHERE owner_id = $1", [owner, phase, done, target]);
+  };
+
+async function finishFollowerRun(owner: string, error: string | null) {
+  await q("UPDATE follower_sync SET running_at = NULL, run_phase = NULL, run_error = $2 WHERE owner_id = $1", [owner, error?.slice(0, 500) ?? null]);
+}
+
+export async function followerRun(owner: string, now = new Date()): Promise<FollowerRun> {
+  const r = await one<{
+    running_at: string | null;
+    run_phase: RunPhase | null;
+    run_done: number | null;
+    run_target: number | null;
+    run_error: string | null;
+  }>("SELECT running_at, run_phase, run_done, run_target, run_error FROM follower_sync WHERE owner_id = $1", [owner]);
+  const running = Boolean(r?.running_at && r.running_at >= new Date(now.getTime() - RUN_STALE_MS).toISOString());
+  return {
+    running,
+    phase: running ? (r?.run_phase ?? "reading") : null,
+    done: r?.run_done ?? 0,
+    target: r?.run_target ?? 0,
+    error: running ? null : (r?.run_error ?? null),
+  };
+}
+
+/** The body of a background run, once claimed: a follower check, or scoring whoever still needs a verdict. */
+export async function runFollowerJob(owner: string, kind: "check" | "score", limit?: number) {
+  try {
+    if (kind === "check") await checkFollowers({ limit, onProgress: runProgress(owner) });
+    else {
+      const mode = await dataMode();
+      const biz = await activeBusiness();
+      await runProgress(owner)("scoring", 0, (await followersToScore(owner, biz.id, mode)).length);
+      await scoreFollowers(owner, biz, mode);
+    }
+    await finishFollowerRun(owner, null);
+  } catch (err) {
+    await finishFollowerRun(owner, err instanceof Error ? err.message : String(err));
+  }
+}
+
 /** Stores one page. Returns how many were new and whether the page reached someone already seen. */
 async function storeFollowers(owner: string, profiles: PlatformProfile[], mode: DataMode, baseline: boolean) {
   if (!profiles.length) return { fresh: 0, sawKnown: false };
   const ids = profiles.map((p) => `x:${p.platformUserId}`);
   const seen = new Set(
-    (await q<{ account_id: string }>("SELECT account_id FROM follows WHERE owner_id = $1 AND account_id = ANY($2::text[])", [owner, ids])).map((r) => r.account_id),
+    (await q<{ account_id: string }>("SELECT account_id FROM follows WHERE owner_id = $1 AND account_id = ANY($2::text[])", [owner, ids])).map(
+      (r) => r.account_id,
+    ),
   );
   let fresh = 0;
   await tx(async (t) => {
     for (const p of profiles) {
       await upsertAccount(t, p, mode);
       if (seen.has(`x:${p.platformUserId}`)) continue;
-      await t.query(
-        `INSERT INTO follows (owner_id, account_id, first_seen_at, baseline) VALUES ($1, $2, ${SQL_NOW}, $3) ON CONFLICT DO NOTHING`,
-        [owner, `x:${p.platformUserId}`, baseline ? 1 : 0],
-      );
+      await t.query(`INSERT INTO follows (owner_id, account_id, first_seen_at, baseline) VALUES ($1, $2, ${SQL_NOW}, $3) ON CONFLICT DO NOTHING`, [
+        owner,
+        `x:${p.platformUserId}`,
+        baseline ? 1 : 0,
+      ]);
       fresh++;
     }
   });
@@ -216,17 +313,19 @@ export function nextCheck(lastAt: string | null, now = new Date()) {
 
 /** Runs every user's daily follower check that is due. Called by the hourly cron. */
 export async function runDueFollowerChecks(now = new Date(), limit = 20) {
-  const due = await q<{ owner_id: string }>(
-    "SELECT owner_id FROM follower_sync WHERE daily = 1 AND next_at <= $1 ORDER BY next_at LIMIT $2",
-    [now.toISOString(), limit],
-  );
+  const due = await q<{ owner_id: string }>("SELECT owner_id FROM follower_sync WHERE daily = 1 AND next_at <= $1 ORDER BY next_at LIMIT $2", [
+    now.toISOString(),
+    limit,
+  ]);
   const results: { owner: string; ok: boolean; note: string }[] = [];
   for (const { owner_id } of due) {
     let ok = true;
     let keepOn = true;
     let note: string;
+    // Someone's own check is already running: try again next hour.
+    if (!(await claimFollowerRun(owner_id, "reading", now))) continue;
     try {
-      const r = await runAsUser(owner_id, () => checkFollowers());
+      const r = await runAsUser(owner_id, () => checkFollowers({ onProgress: runProgress(owner_id) }));
       note = `${r.newFollowers} new, scored ${r.scored}.`;
     } catch (err) {
       ok = false;
@@ -235,6 +334,8 @@ export async function runDueFollowerChecks(now = new Date(), limit = 20) {
       if (/budget|spending limit|follows\.read|not connected|disabled/i.test(note)) keepOn = false;
       await q("UPDATE follower_sync SET last_note = $2 WHERE owner_id = $1", [owner_id, note.slice(0, 500)]);
     }
+    // The cron's own failures show as the last check's note, not as an error under the panel.
+    await finishFollowerRun(owner_id, null);
     await q("UPDATE follower_sync SET daily = $2, next_at = $3 WHERE owner_id = $1", [
       owner_id,
       keepOn ? 1 : 0,

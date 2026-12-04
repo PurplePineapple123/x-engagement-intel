@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, Loader2, RefreshCw, Sparkles, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { checkFollowersAction, scoreFollowersAction, setFollowerDailyAction, type ActionResult } from "@/app/actions";
+import { setFollowerDailyAction, type ActionResult } from "@/app/actions";
+import type { FollowerRun } from "@/lib/followers";
+import { followerRuns, runLabel, useFollowerRun } from "./follower-run";
 import { cn } from "@/lib/utils";
 
 export interface FollowerPanelProps {
@@ -22,11 +24,12 @@ export interface FollowerPanelProps {
   unscored: number;
   aiOn: boolean;
   remaining: number;
-  /** Cost of the first check for each size on offer. */
-  firstRun: { size: number; cost: number }[];
+  /** Cost of the first check for each size on offer: total, X reads and AI scoring. */
+  firstRun: { size: number; cost: number; x: number; ai: number }[];
   /** A later check: a quiet day vs. the hard cap of one check. */
   check: { typical: number; worst: number };
   scoreCost: number;
+  run: FollowerRun;
 }
 
 const ago = (iso: string) => {
@@ -36,24 +39,47 @@ const ago = (iso: string) => {
   const h = Math.round(m / 60);
   return h < 48 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
 };
-const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
+const when = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 const money = (n: number) => (n < 0.01 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
 
 /** Follower tracking controls: start, check now, daily check, with the cost shown before anything runs. */
 export function FollowerPanel(p: FollowerPanelProps) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [busy, setBusy] = useState<string | null>(null);
+
   const [msg, setMsg] = useState<ActionResult | null>(null);
   const [size, setSize] = useState(p.firstRun[0]?.size ?? 100);
-  const act = (key: string, fn: () => Promise<ActionResult>) =>
+  const act = (fn: () => Promise<ActionResult>) =>
     start(async () => {
-      setBusy(key);
       const r = await fn();
       setMsg(r);
-      setBusy(null);
       if (r.ok) router.refresh();
     });
+
+  // Checks and scoring run in the background (a server action would hold up every link until it finished).
+  const { run, finished } = useFollowerRun(p.run);
+  const [startErr, setStartErr] = useState<string | null>(null);
+  const last = useRef<{ kind: "check" | "score"; limit?: number }>({
+    kind: "check",
+  });
+  const begin = async (kind: "check" | "score", limit?: number) => {
+    last.current = { kind, limit };
+    setMsg(null);
+    setStartErr(await followerRuns.start(kind, limit));
+  };
+  useEffect(() => {
+    if (followerRuns.takeFinished()) router.refresh();
+  }, [finished, router]);
+  const error = startErr ?? run.error;
+  const retry = () => {
+    followerRuns.clearError();
+    void begin(last.current.kind, last.current.limit);
+  };
 
   if (!p.scopeOk) {
     return (
@@ -77,31 +103,43 @@ export function FollowerPanel(p: FollowerPanelProps) {
           <div className="min-w-0 flex-1">
             <div className="text-sm font-medium">Start tracking your followers</div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Reads your newest followers{p.aiOn ? " and scores them for fit" : ""}. After that, each check only reads until it reaches people it has already seen, so
-              anyone who follows you later shows up as a new follower.
+              Reads your newest followers
+              {p.aiOn ? " and scores them for fit" : ""}. After that, each check only reads until it reaches people it has already seen, so anyone who follows
+              you later shows up as a new follower.
             </p>
           </div>
-          <div className="flex">
-            <select
-              value={size}
-              onChange={(e) => setSize(Number(e.target.value))}
-              aria-label="How many followers to read first"
-              className="h-8 rounded-l-lg border border-r-0 border-border bg-card px-2 text-sm"
-            >
-              {p.firstRun.map((f) => (
-                <option key={f.size} value={f.size}>
-                  Newest {f.size} · ≈ {money(f.cost)}
-                </option>
-              ))}
-            </select>
-            <Button size="sm" className="rounded-l-none" disabled={pending || tooMuch(first.cost)} onClick={() => act("start", () => checkFollowersAction(size))}>
-              {busy === "start" ? <Loader2 className="animate-spin" /> : <UserPlus />}
-              Start tracking
-            </Button>
-          </div>
+          {run.running ? (
+            <Progress run={run} />
+          ) : (
+            <div className="flex flex-col items-end gap-1">
+              <div className="flex">
+                <select
+                  value={size}
+                  onChange={(e) => setSize(Number(e.target.value))}
+                  aria-label="How many followers to read first"
+                  className="h-8 rounded-l-lg border border-r-0 border-border bg-card px-2 text-sm"
+                >
+                  {p.firstRun.map((f) => (
+                    <option key={f.size} value={f.size}>
+                      Newest {f.size} · ≈ {money(f.cost)}
+                    </option>
+                  ))}
+                </select>
+                <Button size="sm" className="rounded-l-none" disabled={tooMuch(first.cost)} onClick={() => begin("check", size)}>
+                  <UserPlus />
+                  Start tracking
+                </Button>
+              </div>
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                {first.ai > 0 ? `${money(first.x)} X reads + ${money(first.ai)} AI scoring` : `${money(first.x)} in X reads`}
+              </span>
+            </div>
+          )}
         </div>
-        {tooMuch(first.cost) && <p className="mt-2 text-xs text-rose-600">That’s more than the {money(p.remaining)} left in your spending cap.</p>}
-        {msg && <Note r={msg} />}
+        {tooMuch(first.cost) && !run.running && (
+          <p className="mt-2 text-xs text-rose-600">That’s more than the {money(p.remaining)} left in your spending cap.</p>
+        )}
+        {error && !run.running && <ErrorNote text={error} onRetry={retry} />}
       </div>
     );
   }
@@ -111,14 +149,21 @@ export function FollowerPanel(p: FollowerPanelProps) {
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <Stat n={p.newThisWeek} label="new this week" strong />
         {p.aiOn && <Stat n={p.newQualifiedThisWeek} label="qualified" dot="bg-emerald-500" />}
-        <Stat n={p.total} label={`tracked${p.startedAt ? ` since ${new Date(p.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}`} />
-        <span className="max-w-xs min-w-0 truncate text-xs text-muted-foreground" title={p.lastNote ?? undefined}>
-          {p.lastAt ? `Last check ${ago(p.lastAt)}${p.lastNote ? `: ${p.lastNote}` : ""}` : null}
-        </span>
+        <Stat
+          n={p.total}
+          label={`tracked${p.startedAt ? ` since ${new Date(p.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}`}
+        />
+        {run.running ? (
+          <Progress run={run} inline />
+        ) : (
+          <span className="max-w-xs min-w-0 truncate text-xs text-muted-foreground" title={p.lastNote ?? undefined}>
+            {p.lastAt ? `Last check ${ago(p.lastAt)}${p.lastNote ? `: ${p.lastNote}` : ""}` : null}
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-2">
-          {p.aiOn && p.unscored > 0 && (
-            <Button size="sm" variant="outline" disabled={pending || tooMuch(p.scoreCost)} onClick={() => act("score", scoreFollowersAction)} title={`≈ ${money(p.scoreCost)} AI`}>
-              {busy === "score" ? <Loader2 className="animate-spin" /> : <Sparkles />}
+          {p.aiOn && p.unscored > 0 && !run.running && (
+            <Button size="sm" variant="outline" disabled={tooMuch(p.scoreCost)} onClick={() => begin("score")} title={`≈ ${money(p.scoreCost)} AI`}>
+              <Sparkles />
               Score {p.unscored}
             </Button>
           )}
@@ -127,7 +172,7 @@ export function FollowerPanel(p: FollowerPanelProps) {
             role="switch"
             aria-checked={p.daily}
             disabled={pending}
-            onClick={() => act("daily", () => setFollowerDailyAction(!p.daily))}
+            onClick={() => act(() => setFollowerDailyAction(!p.daily))}
             title={`Checks once a day on its own. A quiet day costs about ${money(p.check.typical)}; it stops by itself at your spending cap.`}
             className={cn(
               "inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-sm transition-colors disabled:opacity-50",
@@ -142,17 +187,56 @@ export function FollowerPanel(p: FollowerPanelProps) {
           </button>
           <Button
             size="sm"
-            disabled={pending}
-            onClick={() => act("check", () => checkFollowersAction())}
+            disabled={run.running}
+            onClick={() => begin("check")}
             title={`Usually ≈ ${money(p.check.typical)}. Reads more only when many people followed you; never more than ${money(p.check.worst)}.`}
           >
-            {busy === "check" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            Check now
+            {run.running ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            {run.running ? "Checking…" : "Check now"}
           </Button>
         </div>
       </div>
       {msg && <Note r={msg} />}
+      {error && !run.running && <ErrorNote text={error} onRetry={retry} />}
     </div>
+  );
+}
+
+/** Quiet progress for a background run. It keeps going if the person leaves the page. */
+function Progress({ run, inline }: { run: FollowerRun; inline?: boolean }) {
+  const pct = run.target && run.phase === "reading" ? Math.min(100, (run.done / run.target) * 100) : null;
+  return (
+    <div
+      className={cn("flex min-w-0 items-center gap-2 text-xs text-muted-foreground", !inline && "w-64")}
+      title="Runs in the background. You can leave this page."
+    >
+      <Loader2 className="size-3.5 shrink-0 animate-spin" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-foreground tabular-nums">{runLabel(run)}…</div>
+        {!inline && (
+          <>
+            <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full bg-foreground/60 transition-all", pct === null && "w-1/3 animate-pulse")}
+                style={pct === null ? undefined : { width: `${Math.max(4, pct)}%` }}
+              />
+            </div>
+            <div className="mt-1 text-[11px]">Runs in the background. You can leave this page.</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ErrorNote({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <p className="mt-2 flex items-center gap-2 text-xs text-rose-600">
+      <span className="min-w-0 truncate">{text}</span>
+      <button type="button" onClick={onRetry} className="shrink-0 font-medium underline underline-offset-2 hover:text-rose-800">
+        Retry
+      </button>
+    </p>
   );
 }
 
