@@ -3,6 +3,10 @@ import { Lightbulb } from "lucide-react";
 import { LeadResults, PostRowBody } from "@/components/post-row";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { AddCompetitor, CompetitorGroups, LoadOlderCompetitorPosts } from "@/components/competitors";
+import { CompetitorFollowers } from "@/components/competitor-followers";
+import { COMPETITOR_FOLLOWERS, competitorFollowerStatus, estimateCompetitorFollowers } from "@/lib/competitor-followers";
+import { getConnection } from "@/lib/platforms/x/oauth";
+import { hasFollowsScope } from "@/lib/platforms/x/live";
 import { CompetitorSuggestions } from "@/components/competitor-picker";
 import { competitorEstimate, competitorFinderOn, listSuggestions } from "@/lib/competitor-ai";
 import { PostsFilter } from "@/components/posts-filter";
@@ -48,6 +52,9 @@ function highSignal(p: PostRow) {
   return (fresh ? p.replies : 0) + p.quotes >= 10;
 }
 
+/** Live estimates count AI scoring only when it's on; synthetic mode isn't billed. */
+const scoringAvailableHere = (aiOn: boolean, mode: string) => aiOn && mode === "live";
+
 export default async function CompetitorsPage(props: PageProps<"/competitors">) {
   const sp = await props.searchParams;
   const range = typeof sp.range === "string" && ["7", "30", "90", "all", "custom"].includes(sp.range) ? sp.range : "all";
@@ -69,6 +76,13 @@ export default async function CompetitorsPage(props: PageProps<"/competitors">) 
   const pageCost = COMPETITOR_PAGE * (X_PRICING.postRead + X_PRICING.mediaRead);
   const addEstimate = `Track reads the account's ${COMPETITOR_PAGE} newest posts: ≤ $${(X_PRICING.userRead + pageCost).toFixed(2)}. Founders who tag their company in their bio join its group.`;
   const loadEstimate = `Reads up to ${COMPETITOR_PAGE} posts: ≤ $${pageCost.toFixed(2)}.`;
+
+  // New followers of the selected account: status and costs, shown before anything is read.
+  const fw = selected ? await competitorFollowerStatus(selected.id, biz.id) : null;
+  const fwUnit = mode === "live" ? X_PRICING.followerRead : 0;
+  const fwAi = scoringAvailableHere(aiOn, mode);
+  const fwDaily = estimateCompetitorFollowers({ cap: COMPETITOR_FOLLOWERS.capDefault, unit: fwUnit, ai: fwAi });
+  const fwScopeOk = mode !== "live" || hasFollowsScope((await getConnection())?.scopes);
 
   const suggestions = await listSuggestions(biz.id, mode);
   const findNote = competitorFinderOn()
@@ -129,6 +143,41 @@ export default async function CompetitorsPage(props: PageProps<"/competitors">) 
                   : ". X may not share who liked another account's post; an empty list costs nothing."}
             </span>
           </p>
+
+          {selected && fw && (
+            <CompetitorFollowers
+              key={selected.id}
+              competitorId={selected.id}
+              username={selected.username}
+              followers={selected.followers}
+              scopeOk={fwScopeOk}
+              started={fw.started}
+              startedAt={fw.startedAt}
+              total={fw.total}
+              newThisWeek={fw.newThisWeek}
+              newQualifiedThisWeek={fw.newQualifiedThisWeek}
+              daily={fw.daily}
+              cap={fw.cap}
+              capOptions={[...COMPETITOR_FOLLOWERS.capOptions]}
+              nextAt={fw.nextAt}
+              lastAt={fw.lastAt}
+              lastNote={fw.lastNote}
+              aiOn={fw.aiOn}
+              running={fw.running}
+              runDone={fw.runDone}
+              runError={fw.runError}
+              remaining={b.remaining}
+              live={mode === "live"}
+              starts={COMPETITOR_FOLLOWERS.startOptions.map((size) => ({ size, cost: estimateCompetitorFollowers({ start: size, cap: size, unit: fwUnit, ai: fwAi }).worst }))}
+              check={{
+                typical: fwDaily.typical,
+                perMonth: fwDaily.perMonth ?? 0,
+                worstByCap: Object.fromEntries(
+                  COMPETITOR_FOLLOWERS.capOptions.map((c) => [c, estimateCompetitorFollowers({ cap: c, unit: fwUnit, ai: fwAi }).worst]),
+                ),
+              }}
+            />
+          )}
 
           <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
 

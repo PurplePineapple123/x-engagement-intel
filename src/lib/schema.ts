@@ -299,6 +299,26 @@ CREATE TABLE IF NOT EXISTS competitors (
   UNIQUE (owner_id, platform_user_id, source)
 );
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS competitor_id INTEGER REFERENCES competitors(id) ON DELETE CASCADE;
+-- Competitor followers: people seen following a tracked competitor. They become leads "via @handle".
+-- baseline = 1 for the newest followers read when tracking started (their follow date is unknown).
+CREATE TABLE IF NOT EXISTS competitor_follows (
+  competitor_id INTEGER NOT NULL REFERENCES competitors(id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  first_seen_at TEXT NOT NULL DEFAULT ${NOW},
+  baseline INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (competitor_id, account_id)
+);
+CREATE INDEX IF NOT EXISTS idx_competitor_follows_account ON competitor_follows(account_id);
+-- Per competitor follower tracking: started when, daily check, cap per check, the last result, and a background run.
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_started_at TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_daily INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_cap INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_next_at TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_last_at TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_last_note TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_running_at TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_run_done INTEGER;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS fw_run_error TEXT;
 CREATE INDEX IF NOT EXISTS idx_posts_competitor ON posts(competitor_id);
 
 -- MCP server (src/lib/mcp): OAuth 2.1 for AI clients (Claude, ChatGPT, Cursor...). Clients either register

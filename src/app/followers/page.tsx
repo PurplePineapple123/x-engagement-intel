@@ -14,14 +14,9 @@ export default async function FollowersPage() {
   const b = await budget();
   const est = (first: boolean, limit = 0) => estimateFollowerCheck({ first, limit, unit: st.unit, ai: st.aiOn });
   return (
-    <div className="mx-auto max-w-6xl px-8 py-6">
-      <div className="mb-4">
-        <h1 className="text-xl font-semibold">Followers</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          People who follow you, scored for {biz.name}. A new follow is a warm signal: they chose to keep seeing your posts.
-        </p>
-      </div>
-      <div className="mb-5">
+    <div>
+      <div className={st.started ? "border-b border-border bg-white px-5 py-4" : "mx-auto max-w-3xl px-5 py-8"}>
+        <h1 className="mb-3 text-lg font-semibold tracking-tight">Followers</h1>
         <FollowerPanel
           mode={st.mode}
           scopeOk={st.scopeOk}
@@ -49,6 +44,7 @@ export default async function FollowersPage() {
       {st.started && (
         <LeadList
           items={rows}
+          views={false}
           initialSort="followed"
           enrich={st.mode === "live" ? { blocked: enrichmentReady(), estimate: estimateEnrichment(), emailLookup: emailLookupOn(), emailCost: hunterUsd(), linkedinLookup: linkedinLookupOn(), linkedinCost: pdlUsd(), remaining: b.remaining } : undefined}
         />

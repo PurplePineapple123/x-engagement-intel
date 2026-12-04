@@ -98,6 +98,8 @@ export interface EngagementSource {
   userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]>;
   /** One page of the connected account's followers (X lists them newest first). */
   followers(maxResults: number, paginationToken?: string): Promise<FollowerPage>;
+  /** One page of another account's followers (a tracked competitor), newest first. Billed per user returned. */
+  followersOf(user: { platformUserId: string; username: string }, maxResults: number, paginationToken?: string): Promise<FollowerPage>;
 }
 
 export interface FollowerPage {

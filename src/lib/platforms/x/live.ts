@@ -165,6 +165,23 @@ export class LiveXSource implements EngagementSource {
     return { profiles: (r.data ?? []).map(mapUser), nextToken: r.meta?.next_token };
   }
 
+  /**
+   * One page of another account's followers (a tracked competitor). Same endpoint as your own, billed at the
+   * follower rate ($0.010 per user returned). X lists followers newest first.
+   */
+  async followersOf(user: { platformUserId: string; username: string }, maxResults: number, paginationToken?: string): Promise<FollowerPage> {
+    requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
+    const c = await this.conn();
+    if (!hasFollowsScope(c.scopes)) throw new GateError(FOLLOWS_SCOPE_MESSAGE);
+    const max = Math.max(1, Math.min(1000, Math.round(maxResults)));
+    const r = await xGet<XUser[]>(
+      `/users/${user.platformUserId}/followers`,
+      { max_results: String(max), pagination_token: paginationToken, "user.fields": USER_FIELDS },
+      { maxCostUsd: max * X_PRICING.followerRead, bill: "user", note: `followers of @${user.username}` },
+    );
+    return { profiles: (r.data ?? []).map(mapUser), nextToken: r.meta?.next_token };
+  }
+
   async metrics(id: string, dbPostId?: string): Promise<PostCounts | null> {
     requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
     await this.conn();

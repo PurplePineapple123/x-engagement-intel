@@ -302,6 +302,13 @@ export const REENGAGED_SQL = (account: string, owner: string, since: string) => 
 export const REMOVED_SQL = (account: string, owner: string) =>
   `EXISTS (SELECT 1 FROM removed_leads rl WHERE rl.account_id = ${account} AND rl.owner_id = ${owner})`;
 
+/** The person follows a competitor this owner tracks (seen by a competitor follower check). */
+export const COMP_FOLLOW_SQL = (account: string, owner: string) =>
+  `EXISTS (SELECT 1 FROM competitor_follows cf JOIN competitors cc ON cc.id = cf.competitor_id AND cc.owner_id = ${owner} WHERE cf.account_id = ${account})`;
+/** When a check first saw them newly follow one of the owner's competitors (people from the first read don't count). */
+const COMP_FOLLOW_FOUND = (account: string, owner: string, agg: "MIN" | "MAX") =>
+  `(SELECT ${agg}(cf.first_seen_at) FROM competitor_follows cf JOIN competitors cc ON cc.id = cf.competitor_id AND cc.owner_id = ${owner} WHERE cf.account_id = ${account} AND cf.baseline = 0)`;
+
 const REL_SQL = RELEVANT.map((r) => `'${r}'`).join(",");
 /** A person counts as reviewed once you or the AI gave a verdict; your own call wins over the AI's. */
 const VERDICT_JOIN = (biz: string) => `engagements e
@@ -541,6 +548,8 @@ export interface Person {
   follow_baseline: number | null;
   /** Every engagement on the signed-in user's posts, newest first. */
   events: TrailEvent[];
+  /** Competitors they were seen following, newest first. */
+  competitorFollows: CompetitorFollow[];
 }
 
 /** One person's engagement trail with the signed-in user. Null if they never engaged with this user's posts. */
@@ -556,7 +565,7 @@ export async function getPerson(accountId: string, businessId: number): Promise<
        CASE e.type WHEN 'reply' THEN 0 WHEN 'quote' THEN 1 WHEN 'repost' THEN 2 ELSE 3 END`,
     [accountId, owner],
   );
-  const row = await one<Omit<Person, "events">>(
+  const row = await one<Omit<Person, "events" | "competitorFollows">>(
     `WITH trail AS (${TRAIL_SQL("$3")})
      SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.source,
        s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict, s.scored_at,
@@ -568,11 +577,27 @@ export async function getPerson(accountId: string, businessId: number): Promise<
      FROM accounts a LEFT JOIN trail t ON t.account_id = a.id
      LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $3
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
-     WHERE a.id = $1 AND (t.account_id IS NOT NULL OR f.account_id IS NOT NULL
+     WHERE a.id = $1 AND (t.account_id IS NOT NULL OR f.account_id IS NOT NULL OR ${COMP_FOLLOW_SQL("a.id", "$3")}
        OR EXISTS (SELECT 1 FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $3 WHERE e.account_id = a.id))`,
     [accountId, businessId, owner],
   );
-  return row ? { ...row, events } : null;
+  if (!row) return null;
+  const competitorFollows = await q<CompetitorFollow>(
+    `SELECT c.username, c.name, c.avatar_url, cf.first_seen_at, cf.baseline
+     FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $2
+     WHERE cf.account_id = $1 ORDER BY cf.first_seen_at DESC`,
+    [accountId, owner],
+  );
+  return { ...row, events, competitorFollows };
+}
+
+/** A competitor the person was seen following. baseline = 1: already following when tracking started. */
+export interface CompetitorFollow {
+  username: string;
+  name: string | null;
+  avatar_url: string | null;
+  first_seen_at: string;
+  baseline: number;
 }
 
 // ---------- audience review ----------
@@ -655,7 +680,8 @@ export async function audience(opts: {
   const mode = opts.mode ?? (await dataMode());
   const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode, await me()];
   // Everyone who engaged with your posts or follows you. A follow shows up as the "follow" signal.
-  let where = "a.source = $3 AND (e.account_id IS NOT NULL OR f.account_id IS NOT NULL)";
+  // Also everyone seen following a competitor you track: they show "via @handle" like competitor post engagers.
+  let where = `a.source = $3 AND (e.account_id IS NOT NULL OR f.account_id IS NOT NULL OR ${COMP_FOLLOW_SQL("a.id", "$4")})`;
   if (opts.followersOnly) where += " AND f.account_id IS NOT NULL";
   const removed = opts.removed ?? "hide";
   if (removed === "hide") where += " AND rl.account_id IS NULL";
@@ -677,13 +703,16 @@ export async function audience(opts: {
        jsonb_agg(DISTINCT jsonb_build_object('type', e.type, 'text', e.content, 'id', e.ref_post_id, 'post', e.post_id))
          FILTER (WHERE e.content IS NOT NULL) AS writes,
        en.data AS enrichment,
-       string_agg(DISTINCT comp.username, ',') AS via,
+       NULLIF(array_to_string(ARRAY(SELECT DISTINCT x FROM unnest(array_agg(comp.username) || ARRAY(
+         SELECT c2.username FROM competitor_follows cf2 JOIN competitors c2 ON c2.id = cf2.competitor_id AND c2.owner_id = $4 WHERE cf2.account_id = a.id
+       )) x WHERE x IS NOT NULL ORDER BY x), ','), '') AS via,
        COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
        COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
        -- A new follower (not one from the first follower check) counts as found when the check saw them.
        -- found_at: when a scan (own post or competitor post) first found them, per engagement.
-       LEAST(MIN(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS found_at,
-       GREATEST(MAX(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS last_found_at,
+       -- So does a new follower of a competitor you track.
+       LEAST(MIN(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END, ${COMP_FOLLOW_FOUND("a.id", "$4", "MIN")}) AS found_at,
+       GREATEST(MAX(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END, ${COMP_FOLLOW_FOUND("a.id", "$4", "MAX")}) AS last_found_at,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
        rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged
@@ -709,15 +738,18 @@ export async function audience(opts: {
 /**
  * Removes leads for the signed-in user: they leave every list, stay out of rescans and auto-monitor,
  * and aren't sent to AI scoring again. Nothing is deleted, so Restore brings them back as they were.
- * Only people who engaged with this user's posts can be removed. Returns how many were newly removed.
+ * Only people who engaged with this user's posts or follow a competitor they track can be removed. Returns how many were newly removed.
  */
 export async function removeLeads(accountIds: string[]) {
   const ids = [...new Set(accountIds)];
   if (!ids.length) return 0;
   const rows = await q<{ account_id: string }>(
     `INSERT INTO removed_leads (owner_id, account_id)
-       SELECT DISTINCT $1, e.account_id FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $1
-       WHERE e.account_id = ANY($2::text[])
+       SELECT DISTINCT $1, x.account_id FROM (
+         SELECT e.account_id FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $1
+         UNION
+         SELECT cf.account_id FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1
+       ) x WHERE x.account_id = ANY($2::text[])
      ON CONFLICT (owner_id, account_id) DO NOTHING RETURNING account_id`,
     [await me(), ids],
   );
@@ -817,6 +849,9 @@ export async function newLeadCount(since: string, mode?: DataMode, businessId?: 
        UNION
        SELECT f.account_id FROM follows f JOIN accounts a ON a.id = f.account_id AND a.source = $2
        WHERE f.owner_id = $1 AND f.baseline = 0 AND f.first_seen_at > $3
+       UNION
+       SELECT cf.account_id FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1 AND c.source = $2
+       WHERE cf.baseline = 0 AND cf.first_seen_at > $3
      )
      SELECT COUNT(*)::int AS n FROM found x
      LEFT JOIN ai_scores s ON s.account_id = x.account_id AND s.business_id = $4
@@ -992,6 +1027,9 @@ export interface Competitor {
   scanned: number;
   people: number;
   qualified: number;
+  /** People seen newly following this account since follower tracking started. */
+  new_followers: number;
+  fw_started_at: string | null;
 }
 
 export async function listCompetitors(businessId: number, mode?: DataMode): Promise<Competitor[]> {
@@ -1000,9 +1038,12 @@ export async function listCompetitors(businessId: number, mode?: DataMode): Prom
        (SELECT COUNT(*)::int FROM posts p WHERE p.competitor_id = c.id) AS posts,
        (SELECT COUNT(*)::int FROM posts p WHERE p.competitor_id = c.id AND p.engagement_fetched_at IS NOT NULL) AS scanned,
        (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN posts p ON p.id = e.post_id WHERE p.competitor_id = c.id) AS people,
-       (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN posts p ON p.id = e.post_id
-          JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
-          WHERE p.competitor_id = c.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified
+       (SELECT COUNT(DISTINCT x.account_id)::int FROM (
+          SELECT e.account_id FROM engagements e JOIN posts p ON p.id = e.post_id WHERE p.competitor_id = c.id
+          UNION SELECT cf.account_id FROM competitor_follows cf WHERE cf.competitor_id = c.id
+        ) x JOIN ai_scores s ON s.account_id = x.account_id AND s.business_id = $1
+          WHERE COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified,
+       (SELECT COUNT(*)::int FROM competitor_follows cf WHERE cf.competitor_id = c.id AND cf.baseline = 0) AS new_followers
      FROM competitors c WHERE c.owner_id = $2 AND c.source = $3
      ORDER BY LOWER(COALESCE(c.company, c.username)), c.added_at`,
     [businessId, await me(), mode ?? (await dataMode())],

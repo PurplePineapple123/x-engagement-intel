@@ -988,6 +988,80 @@ test("contact fields are separate clicks: LinkedIn free sources first, then Peop
   }
 });
 
+test("finding contacts: company site from a tagged account or the company name, root domains, inbox from the website", async () => {
+  const en = await import("../src/lib/enrichment");
+  assert.equal(en.rootDomain("go.synthesys.app"), "synthesys.app");
+  assert.equal(en.rootDomain("shop.acme.co.uk"), "acme.co.uk");
+  assert.equal(en.rootDomain("www.acme.com"), "acme.com");
+  // Cloudflare hides addresses as data-cfemail: key 0x42 XOR "hi@acme.io"
+  const cf = [..."hi@acme.io"].map((c) => (c.charCodeAt(0) ^ 0x42).toString(16).padStart(2, "0")).join("");
+  assert.deepEqual(
+    en.emailsInHtml(`<a href="mailto:Hello@Acme.io">x</a> logo@2x.png team&#64;acme.io <span data-cfemail="42${cf}"></span> you@example.com`).sort(),
+    ["hello@acme.io", "hi@acme.io", "team@acme.io"],
+  );
+
+  const biz = await m.data.activeBusiness();
+  const leads = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).filter((r) => !r.protected);
+  const id = leads[2].account_id;
+  const calls: string[] = [];
+  let siteList: string[] = [];
+  let hunterDomain: string | null = null;
+  en.setEnrichmentProvidersForTests({
+    crawl: async (url) => (calls.push(`crawl ${url}`), { markdown: "Our iOS app", finalUrl: url, title: "Orion" }),
+    judge: async ({ rules }) => ({ company_name: null, summary: "s", rules: rules.map((r, i) => ({ n: i + 1, matched: /mobile app/i.test(r.when), evidence: null })), first_name: "Jon", last_name: null, costUsd: 0.001, model: "t" }),
+    posts: async () => [],
+    email: async () => (calls.push("finder"), { email: null, score: null, status: null, charged: false }),
+    domainEmails: async (d) => (calls.push(`domain ${d}`), { emails: [], charged: false }),
+    siteEmails: async (d) => (calls.push(`site ${d}`), { emails: siteList, costUsd: 0 }),
+    xProfile: async (h) => (calls.push(`x @${h}`), h === "OrionSleep" ? { name: "Orion Sleep", bio: "Sleep better", website: "https://go.orionsleep.com" } : null),
+    companyDomain: async (n) => (calls.push(`hunter co ${n}`), { domain: hunterDomain, charged: Boolean(hunterDomain) }),
+  });
+  try {
+    // A founder whose bio tags the company: its X profile gives the site; the email uses the root domain.
+    await m.db.q("UPDATE accounts SET website = NULL, bio = 'Founder & CTO @OrionSleep' WHERE id = $1", [id]);
+    siteList = ["press@orionsleep.com", "hello@orionsleep.com", "someone@gmail.com"];
+    const a = await en.findEmailFor(id, biz, { testing: true });
+    assert.equal(a.website_source, "@OrionSleep's X profile");
+    assert.equal(a.domain, "orionsleep.com");
+    assert.ok(calls.includes("x @OrionSleep"));
+    assert.ok(calls.includes("domain orionsleep.com"), "Hunter gets the root domain, not go.orionsleep.com");
+    assert.equal(a.email, "hello@orionsleep.com", "falls back to the company inbox on their own site, hello@ before press@");
+    assert.equal(a.email_kind, "inbox");
+    assert.equal(a.email_outcome, "inbox");
+
+    // No site anywhere, but the AI knows the company: another lead at it, else Hunter by name.
+    await m.db.q("DELETE FROM enrichments WHERE account_id = $1", [id]);
+    await m.db.q("UPDATE accounts SET bio = 'Building things' WHERE id = $1", [id]);
+    await m.db.q(
+      `INSERT INTO ai_scores (account_id, business_id, verdict, score, company, model) VALUES ($1, $2, 'maybe', 50, 'Blog2Video', 't')
+       ON CONFLICT (account_id, business_id) DO UPDATE SET company = excluded.company`,
+      [id, biz.id],
+    );
+    calls.length = 0;
+    hunterDomain = "blog2video.ai";
+    siteList = [];
+    const b = await en.findEmailFor(id, biz, { testing: true });
+    assert.equal(b.website_source, `Hunter's lookup of "Blog2Video"`);
+    assert.equal(b.domain, "blog2video.ai");
+    assert.equal(b.email, null);
+    assert.equal(b.inbox_checked, true, "Hunter's list and the website were both checked");
+    assert.ok(calls.includes("site blog2video.ai"));
+    const again = await en.findEmailFor(id, biz, { testing: true });
+    assert.ok(again.steps.filter((st) => /Hunter has no emails/.test(st)).length >= 2);
+
+    // Nothing anywhere: says so, and the search is marked done so the button doesn't loop.
+    await m.db.q("DELETE FROM enrichments WHERE account_id = $1", [id]);
+    await m.db.q("DELETE FROM ai_scores WHERE account_id = $1", [id]);
+    hunterDomain = null;
+    const c = await en.enrichLead(id, biz, { testing: true });
+    assert.equal(c.status, "no_website");
+    assert.equal(c.domain_checked, true);
+    assert.equal(c.email_outcome, "no_domain");
+  } finally {
+    en.setEnrichmentProvidersForTests(null);
+  }
+});
+
 test("bio handles and websites: company @s are found, own handle and emails ignored", async () => {
   const web = await import("../src/lib/web");
   assert.deepEqual(web.bioHandles({ username: "me", bio: "Founder @Acme (prev @stripe). Ping @me or me@mail.com" }), ["Acme", "stripe"]);
@@ -1324,5 +1398,97 @@ test("checking someone else's post gives each user their own copy, and the autho
     await m.db.q("DELETE FROM posts WHERE owner_id = '88'");
     await m.db.q("DELETE FROM users WHERE id = '88'");
     m.session.setUserForTests("42");
+  }
+});
+
+test("competitor followers: start reads the newest N, later checks find new followers, stop early, respect the cap, and become leads via @handle", async () => {
+  await connect("88", "cfw", false);
+  const scoring = await import("../src/lib/scoring");
+  const cf = await import("../src/lib/competitor-followers");
+  const synthetic = await import("../src/lib/platforms/x/synthetic");
+  synthetic.resetSyntheticFollowersForTests();
+  const biz = await m.data.activeBusiness();
+  const comp = await m.data.addCompetitor("@rivalhq", "Rival");
+  const contexts: (string | undefined)[] = [];
+  let sent = 0;
+  scoring.setScorerForTests(async ({ people, context }) => {
+    contexts.push(context);
+    sent += people.length;
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "qualified", score: 80, role: null, company: null, reason: "r" })) };
+  });
+  try {
+    const before = await cf.competitorFollowerStatus(comp.id, biz.id);
+    assert.equal(before.started, false);
+
+    const first = await cf.checkCompetitorFollowers(comp.id, { start: 20 });
+    assert.equal(first.first, true);
+    assert.equal(first.read, 20, "starting reads only the newest N");
+    assert.equal(first.newFollowers, 0);
+    const visible = await count(
+      `SELECT COUNT(*)::int AS n FROM competitor_follows cf JOIN accounts a ON a.id = cf.account_id WHERE cf.competitor_id = ${comp.id} AND a.protected = 0`,
+    );
+    assert.equal(sent, visible, "everyone read is scored, except protected accounts");
+    assert.ok(contexts.every((c) => c?.includes("follow @rivalhq")), "scored with the follows-a-competitor context");
+
+    const second = await cf.checkCompetitorFollowers(comp.id);
+    assert.equal(second.newFollowers, 4, "four people followed since the last check");
+    assert.equal(second.read, 20, "a quiet check reads one small page and stops at known followers");
+
+    const st = await cf.competitorFollowerStatus(comp.id, biz.id);
+    assert.equal(st.total, 24);
+    assert.equal(st.newThisWeek, 4);
+    assert.ok(st.newQualifiedThisWeek <= 4);
+    assert.equal(st.unscored, 0);
+
+    // They're leads, labelled with the competitor, and count as new leads.
+    const leads = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).filter((r) => r.via?.split(",").includes("rivalhq"));
+    assert.equal(leads.length, 24);
+    const fresh = leads.filter((r) => r.found_at);
+    assert.equal(fresh.length, 4, "only followers seen after tracking started count as found");
+    assert.ok((await m.data.newLeadCount(new Date(Date.now() - 60_000).toISOString(), "synthetic")) >= 4);
+    const person = await m.data.getPerson(fresh[0].account_id, biz.id);
+    assert.ok(person && person.competitorFollows.length === 1 && person.competitorFollows[0].username === "rivalhq" && !person.competitorFollows[0].baseline);
+    const listed = (await m.data.listCompetitors(biz.id, "synthetic")).find((c) => c.id === comp.id)!;
+    assert.equal(listed.new_followers, 4);
+    assert.ok(listed.qualified >= visible);
+
+    // They can be removed like any lead.
+    assert.equal(await m.data.removeLeads([fresh[0].account_id]), 1);
+    await m.data.restoreLeads([fresh[0].account_id]);
+
+    // The cap stops a burst: lower it to 1 and the check stops after one read.
+    await cf.setCompetitorFollowerDaily(comp.id, false);
+    await m.db.q("UPDATE competitors SET fw_cap = 1 WHERE id = $1", [comp.id]);
+    const capped = await cf.checkCompetitorFollowers(comp.id);
+    assert.equal(capped.read, 1);
+    assert.equal(capped.capped, true);
+
+    // The daily check runs from the cron and schedules the next one a day later.
+    await cf.setCompetitorFollowerDaily(comp.id, true, 100);
+    await m.db.q("UPDATE competitors SET fw_next_at = $1 WHERE id = $2", [new Date(Date.now() - 1000).toISOString(), comp.id]);
+    const ran = await cf.runDueCompetitorFollowerChecks();
+    assert.equal(ran.length, 1);
+    assert.ok(ran[0].ok, ran[0].note);
+    const row = await m.db.one<{ fw_daily: number; fw_next_at: string; fw_running_at: string | null }>(
+      "SELECT fw_daily, fw_next_at, fw_running_at FROM competitors WHERE id = $1",
+      [comp.id],
+    );
+    assert.equal(row!.fw_daily, 1);
+    assert.equal(row!.fw_running_at, null);
+    assert.ok(new Date(row!.fw_next_at).getTime() > Date.now() + 23 * 3_600_000);
+    await cf.setCompetitorFollowerDaily(comp.id, false);
+
+    // One background run at a time per competitor.
+    assert.equal(await cf.claimCompetitorFollowerRun(comp.id, "88"), true);
+    assert.equal(await cf.claimCompetitorFollowerRun(comp.id, "88"), false);
+    await cf.runCompetitorFollowerJob(comp.id);
+    assert.equal((await cf.competitorFollowerStatus(comp.id, biz.id)).running, false);
+
+    // Estimates: a quiet daily check is one page of 20 reads at the follower rate.
+    const est = cf.estimateCompetitorFollowers({ cap: 100, unit: 0.01, ai: false });
+    assert.ok(Math.abs(est.typical - 0.2) < 1e-9);
+    assert.ok(Math.abs(est.worst - 1) < 1e-9);
+  } finally {
+    scoring.setScorerForTests(null);
   }
 });

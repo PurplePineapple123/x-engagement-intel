@@ -283,8 +283,21 @@ const FOLLOWER_ORDER = (() => {
   return xs;
 })();
 let followerChecks = 0;
+/** Per competitor: how many checks have started from the first page. */
+const competitorFollowerChecks = new Map<string, number>();
 export function resetSyntheticFollowersForTests() {
   followerChecks = 0;
+  competitorFollowerChecks.clear();
+}
+/** A competitor's followers: its own shuffle of the pool (seeded by its id), oldest at the end. */
+function competitorFollowerOrder(platformUserId: string) {
+  const r = rng(Number(BigInt(platformUserId) % 100000n) + 11);
+  const xs = POOL.filter((p) => p.archetype !== "consumer" || r() > 0.5);
+  for (let i = xs.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [xs[i], xs[j]] = [xs[j], xs[i]];
+  }
+  return xs;
 }
 
 export class SyntheticXSource implements EngagementSource {
@@ -391,6 +404,20 @@ export class SyntheticXSource implements EngagementSource {
     const start = Number(paginationToken ?? 0);
     const page = list.slice(start, start + maxResults).map(({ archetype, ...p }) => (void archetype, p));
     await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/followers", status: 200, usage: { ownedReads: page.length } });
+    const next = start + maxResults;
+    return { profiles: page, nextToken: next < list.length ? String(next) : undefined };
+  }
+
+  async followersOf(user: { platformUserId: string; username: string }, maxResults: number, paginationToken?: string): Promise<FollowerPage> {
+    const checks = (competitorFollowerChecks.get(user.platformUserId) ?? 0) + (paginationToken ? 0 : 1);
+    competitorFollowerChecks.set(user.platformUserId, checks);
+    // Each check that starts from the first page reveals 4 more followers at the front.
+    const order = competitorFollowerOrder(user.platformUserId);
+    const total = Math.min(order.length, 120 + (checks - 1) * 4);
+    const list = order.slice(order.length - total);
+    const start = Number(paginationToken ?? 0);
+    const page = list.slice(start, start + maxResults).map(({ archetype, ...p }) => (void archetype, p));
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/followers", status: 200, usage: { userReads: page.length } });
     const next = start + maxResults;
     return { profiles: page, nextToken: next < list.length ? String(next) : undefined };
   }

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
-import { Sidebar } from "@/components/sidebar";
+import { Inter } from "next/font/google";
+import { AppShell } from "@/components/sidebar";
 import { NavTracker } from "@/components/back-link";
 import { activeBusiness, dataMode, leadsSeenAt, newLeadCount } from "@/lib/data";
 import { budget } from "@/lib/costs";
@@ -21,6 +22,8 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: "Find customers in your X posts", description },
 };
 
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+
 export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
@@ -29,7 +32,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   // The OAuth consent page for AI apps also renders on its own, without the sidebar.
   if (!user || (await headers()).get("x-xei-bare")) {
     return (
-      <html lang="en" className="h-full antialiased">
+      <html lang="en" className={`h-full antialiased ${inter.variable}`}>
         <body className="min-h-full">{children}</body>
       </html>
     );
@@ -38,9 +41,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const newLeads = await newLeadCount(seen, mode, biz.id);
   const checkCost = (env.appOwner() && user.is_admin ? X_PRICING.ownedRead : X_PRICING.postRead) + X_PRICING.mediaRead;
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="flex min-h-full flex-col md:flex-row">
-        <Sidebar
+    <html lang="en" className={`h-full antialiased ${inter.variable}`}>
+      <body className="min-h-full">
+        <AppShell
           mode={mode}
           businessName={biz.name}
           budget={b}
@@ -48,9 +51,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           followerRun={run}
           checkCost={checkCost}
           user={{ username: user.username, avatar: user.avatar_url, admin: Boolean(user.is_admin), connected: user.connected }}
-        />
+        >
+          {children}
+        </AppShell>
         <NavTracker />
-        <main className="min-w-0 flex-1">{children}</main>
       </body>
     </html>
   );

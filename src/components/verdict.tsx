@@ -51,7 +51,7 @@ export function VerdictMenu({
         aria-expanded={open}
         title={corrected ? "You corrected the AI. Click to change." : "AI verdict and fit score. Click to change."}
         className={cn(
-          "inline-flex h-7 items-center gap-1.5 rounded-full pr-1.5 pl-2.5 text-xs font-medium whitespace-nowrap ring-1 transition-colors ring-inset",
+          "inline-flex h-7 items-center gap-1.5 rounded-md pr-1.5 pl-2 text-xs font-medium whitespace-nowrap ring-1 transition-colors ring-inset",
           s.pill,
         )}
       >
