@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Info } from "lucide-react";
 import { redirect } from "next/navigation";
 import { demoAiOn } from "@/lib/demo-ai";
 import { MediaBackfill, PostsToolbar, SyncOlderButton } from "@/components/posts-toolbar";
@@ -67,7 +68,7 @@ export default async function PostsPage(props: PageProps<"/">) {
   const missingMedia = mode === "live" ? await postsMissingMedia() : 0;
 
   const u = await currentUser();
-  const author = { name: u?.name ?? null, username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
+  const author = { username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
   const q = typeof sp.q === "string" ? sp.q : "";
   const feed: FeedPost[] = posts.map((p) => {
     const est = previewEngagementImport(p);
@@ -92,38 +93,40 @@ export default async function PostsPage(props: PageProps<"/">) {
       estimate: est,
       aiEstimate: aiOn ? estimateScoringCost(people) : null,
       blockedReason: p.source === "live" ? blocked : null,
+      author,
     };
   });
 
   return (
-    <div className="mx-auto max-w-[680px] px-4 py-6">
-      <div className="mb-4">
-        <h1 className="text-xl font-semibold">Your posts</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Pick a post to find the people who engaged with it, sorted by fit for {biz.name}.</p>
-        <div className="mt-3">
+    <div className="pb-10">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-5 py-3 md:px-6">
+        <h1 className="text-[17px] font-semibold">Your posts</h1>
+        <span className="text-[13px] text-muted-foreground tabular-nums">{total} synced</span>
+        <span className="inline-flex cursor-help text-muted-foreground" data-tip={`Pick a post to find the people who liked, replied, reposted or quoted it, sorted by fit for ${biz.name}.`}>
+          <Info className="size-3.5" />
+        </span>
+        <div className="ml-auto">
           <PostsToolbar mode={mode} syncOptions={syncOptions} />
         </div>
-      </div>
+      </header>
 
-      {!biz.icp?.trim() && (
-        <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
-          <p className="text-[13px] text-muted-foreground">
-            <span className="font-medium text-foreground">Leads are scored against your ideal customer,</span> and yours isn&apos;t set yet.
-          </p>
-          <Link href="/welcome?again=1" className="shrink-0 rounded-full bg-foreground px-3 py-1.5 text-[13px] font-medium text-background hover:opacity-90">
-            Set it up
-          </Link>
-        </div>
-      )}
-      {missingMedia > 0 && <MediaBackfill count={missingMedia} />}
-      <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
-
-      <div className="rounded-xl border border-border bg-card">
+      <div className="px-5 pt-4 md:px-6">
+        {!biz.icp?.trim() && (
+          <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5">
+            <p className="text-[13px] text-muted-foreground">
+              <span className="font-medium text-foreground">Leads are scored against your ideal customer,</span> and yours isn&apos;t set yet.
+            </p>
+            <Link href="/welcome?again=1" className="shrink-0 rounded-lg bg-foreground px-3 py-1.5 text-[13px] font-medium text-background hover:opacity-90">
+              Set it up
+            </Link>
+          </div>
+        )}
+        {missingMedia > 0 && <MediaBackfill count={missingMedia} />}
         <PostsFeed
           posts={feed}
-          author={author}
           remaining={b.remaining}
           initialQuery={q}
+          controls={<PostsFilter bare range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />}
           emptyText={total === 0 ? "No posts yet. Sync your recent posts, or use Check a post to add one by link." : "No posts in this date range. Try a wider range, or sync older posts."}
           footer={total > 0 ? <SyncOlderButton label={`Sync ${OLDER_PAGE} older posts · ≈ $${(OLDER_PAGE * (unit + X_PRICING.mediaRead)).toFixed(2)} max`} /> : null}
         />

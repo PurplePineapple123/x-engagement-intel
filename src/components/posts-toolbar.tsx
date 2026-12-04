@@ -15,7 +15,7 @@ export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"
   const syncEstimate = syncOptions.find((o) => o.value === range)?.estimate ?? "";
   const [msg, setMsg] = useState<ActionResult | null>(null);
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <div className="flex flex-row-reverse flex-wrap items-center gap-x-3 gap-y-1">
       <div className="flex">
         <select
           value={range}
@@ -37,15 +37,13 @@ export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"
           className={`${control} rounded-l-none`}
           disabled={pending}
           onClick={() => start(async () => setMsg(await syncPostsAction(range as SyncRange)))}
-          title={syncEstimate}
+          data-tip={mode === "live" ? syncEstimate : "Synthetic mode: no X API calls are made."}
         >
           <RefreshCw className={pending ? "animate-spin" : ""} />
           {pending ? "Syncing…" : "Sync posts"}
         </button>
       </div>
-      <div className="text-[11px] text-muted-foreground">
-        {msg ? (msg.ok ? msg.message : <span className="text-rose-600">{msg.error}</span>) : mode === "live" ? syncEstimate : "Synthetic mode: no X API calls are made."}
-      </div>
+      {msg && <div className="max-w-80 truncate text-[12px] text-muted-foreground">{msg.ok ? msg.message : <span className="text-rose-600">{msg.error}</span>}</div>}
     </div>
   );
 }
