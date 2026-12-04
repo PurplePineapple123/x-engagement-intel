@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useOptimistic, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
+import { usePathname } from "next/navigation";
 import { ArrowDownUp, Check, ChevronDown, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search, Sparkles } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
-import { decodeEntities, domainOf, websiteFor } from "@/lib/web";
+import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
 import { RichText } from "./x-post-card";
 import { LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
@@ -150,6 +151,68 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
 
+  // Come back to the same spot: opening a person and pressing Back restores the ticked verdicts,
+  // filters, search, sort and the lead you were on (kept per page for this browser tab).
+  const memKey = `leads:${usePathname()}`;
+  const ui = useRef({ shown, q, filters, sort });
+  useEffect(() => {
+    ui.current = { shown, q, filters, sort };
+  });
+  const last = useRef<string | null>(null);
+  const restored = useRef(false);
+  // withSpot: also record where the lead you're opening sits on screen (only on a click, never on
+  // scroll, so the router's scroll reset on navigation can't overwrite it).
+  const remember = useCallback(
+    (withSpot = false) => {
+      if (!restored.current) return;
+      const { shown, q, filters, sort } = ui.current;
+      try {
+        const prev = JSON.parse(sessionStorage.getItem(memKey) ?? "{}");
+        const el = last.current ? document.getElementById(`lead-${last.current}`) : null;
+        const spot = withSpot ? { y: window.scrollY, last: last.current, top: el?.getBoundingClientRect().top } : { y: prev.y, last: prev.last, top: prev.top };
+        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, ...spot }));
+      } catch {}
+    },
+    [memKey],
+  );
+  useEffect(() => {
+    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; y?: number; last?: string | null; top?: number } | null = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(memKey) ?? "null");
+    } catch {}
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let cancelled = false;
+    const stop = () => (cancelled = true);
+    if (saved?.shown) {
+      /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from sessionStorage after hydration */
+      setShown(new Set(saved.shown));
+      setQ(saved.q ?? "");
+      setFiltersRaw({ ...NO_FILTERS, ...saved.filters });
+      if (saved.sort in SORTS) setSort(saved.sort);
+      /* eslint-enable react-hooks/set-state-in-effect */
+      const { y = 0, last: id = null, top = 120 } = saved;
+      last.current = id;
+      // Wait for the restored list to render (and for the router's own scroll reset), then put the
+      // last-opened lead back where it was on screen. Stops as soon as you scroll yourself.
+      window.addEventListener("wheel", stop, { once: true, passive: true });
+      window.addEventListener("touchmove", stop, { once: true, passive: true });
+      const place = () => {
+        if (cancelled) return;
+        const el = id ? document.getElementById(`lead-${id}`) : null;
+        const target = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - top) : y;
+        if (Math.abs(window.scrollY - target) > 40) window.scrollTo(0, target);
+      };
+      for (const ms of [0, 80, 250, 500, 900]) timers.push(setTimeout(place, ms));
+    }
+    restored.current = true;
+    return () => {
+      timers.forEach(clearTimeout);
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchmove", stop);
+    };
+  }, [memKey]);
+  useEffect(() => remember(), [shown, q, filters, sort, remember]);
+
   // How many people (in the ticked verdicts) gave each signal, for the quick chips.
   const signalCounts = useMemo(() => {
     const c: Record<string, number> = { reply: 0, quote: 0, repost: 0, like: 0 };
@@ -268,15 +331,26 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             ? r.writes
             : (r.wrote?.split("\n---\n").map((text) => ({ type: "reply", text, id: null, post: "" })) ?? []);
           return (
-            <li key={r.account_id} className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-4 hover:bg-muted/30">
+            <li
+              key={r.account_id}
+              id={`lead-${r.account_id}`}
+              onClickCapture={() => {
+                last.current = r.account_id;
+                remember(true);
+              }}
+              className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 hover:bg-muted/30">
               <div className="flex min-w-0 gap-3">
-                <Avatar src={r.avatar_url} name={r.username} size={40} />
+                <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="shrink-0 self-start rounded-full hover:opacity-90" title="See their engagement trail">
+                  <Avatar src={r.avatar_url} name={r.username} size={40} />
+                </Link>
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="font-medium hover:underline" title="See their engagement trail">
+                  <div className="flex flex-wrap items-baseline gap-x-2 leading-6">
+                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="text-[15px] font-semibold hover:underline" title="See their engagement trail">
                       {r.name ?? `@${r.username}`}
                     </Link>
-                    <span className="text-sm text-muted-foreground">@{r.username}</span>
+                    <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="text-sm text-muted-foreground hover:text-sky-600 hover:underline" title="Open their X profile">
+                      @{r.username}
+                    </a>
                     {r.followers != null && <span className="text-xs text-muted-foreground">· {compact(r.followers)} followers</span>}
                     {(() => {
                       const site = websiteFor(r);
@@ -295,12 +369,12 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                     })()}
                   </div>
                   {/* Their own X profile, word for word: links and @mentions clickable. */}
-                  <p className="mt-1 text-sm break-words whitespace-pre-line text-foreground/85">
+                  <p className="mt-1 max-w-2xl text-[13.5px] leading-relaxed break-words whitespace-pre-line text-foreground/75">
                     {r.bio ? <RichText text={decodeEntities(r.bio)} /> : <span className="text-muted-foreground">{r.protected ? "Protected account." : "No bio."}</span>}
                   </p>
                   {r.ai_reason && (
-                    <p className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground" title="Why the AI scored them this way">
-                      <Sparkles className="mt-0.5 size-3 shrink-0" />
+                    <p className="mt-3 flex max-w-2xl items-start gap-1.5 rounded-lg bg-violet-50/70 px-2.5 py-1.5 text-xs leading-relaxed text-violet-950/75" title="Why the AI scored them this way">
+                      <Sparkles className="mt-0.5 size-3 shrink-0 text-violet-500" />
                       <span>{r.ai_reason}</span>
                     </p>
                   )}
@@ -312,21 +386,21 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                         target="_blank"
                         rel="noreferrer"
                         title={`Open this ${w.type} on X`}
-                        className="group mt-2 block rounded-md border-l-2 border-border py-0.5 pl-3 text-sm text-foreground/80 hover:border-foreground/40 hover:bg-muted/40"
+                        className="group mt-3 block max-w-2xl rounded-xl border border-border px-3 py-2 text-sm text-foreground/85 hover:bg-muted/40"
                       >
-                        <span className="italic line-clamp-3">{w.text}</span>
+                        <span className="line-clamp-3">{tweetText(w.text)}</span>
                         <span className="mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground group-hover:text-foreground">
                           View {w.type} on X <ExternalLink className="size-3" />
                         </span>
                       </a>
                     ) : (
-                      <blockquote key={i} className="mt-2 border-l-2 border-border pl-3 text-sm text-foreground/80 italic line-clamp-3">
-                        {w.text}
+                      <blockquote key={i} className="mt-3 max-w-2xl rounded-xl border border-border px-3 py-2 text-sm text-foreground/85 line-clamp-3">
+                        {tweetText(w.text)}
                       </blockquote>
                     ),
                   )}
                   {writes.length > 2 && <div className="mt-1 text-xs text-muted-foreground">+{writes.length - 2} more</div>}
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                     {types.map((t) => {
                       const E = ENGAGEMENT[t];
                       return (
@@ -376,7 +450,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                   </div>
                 )}
                 {enrich && r.source === "live" && !r.protected && (
-                  <EnrichButton ids={[r.account_id]} config={enrich} label={r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
+                  <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
                 )}
                 {r.source === "live" && (
                   <a

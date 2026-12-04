@@ -37,3 +37,24 @@ export function decodeEntities(s: string): string {
     return ENTITIES[e.toLowerCase()] ?? m;
   });
 }
+
+/**
+ * Post text the way X shows it: entities decoded and the trailing t.co links dropped
+ * (X appends those for attached media and quoted posts, which we render inline instead).
+ */
+export function tweetText(s: string | null | undefined): string {
+  if (!s) return "";
+  return decodeEntities(s)
+    .replace(/(\s*(https:\/\/t\.co\/\w+|https?:\/\/(www\.)?(x|twitter)\.com\/\w+\/status\/\d+\S*))+\s*$/, "")
+    .trim();
+}
+
+/** "5m", "3h", "Nov 29" or "Nov 29, 2025", the way X dates a post in the timeline. */
+export function tweetDate(iso: string, now = Date.now()): string {
+  const t = new Date(iso);
+  const mins = Math.round((now - t.getTime()) / 60_000);
+  if (mins >= 0 && mins < 60) return `${Math.max(1, mins)}m`;
+  if (mins >= 0 && mins < 24 * 60) return `${Math.round(mins / 60)}h`;
+  const sameYear = t.getFullYear() === new Date(now).getFullYear();
+  return t.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}

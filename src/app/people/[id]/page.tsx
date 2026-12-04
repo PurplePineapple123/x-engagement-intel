@@ -4,13 +4,21 @@ import { ArrowLeft, ExternalLink, Heart, MessageCircle, Quote, Repeat2 } from "l
 import { Avatar } from "@/components/avatar";
 import { activeBusiness, getPerson, type TrailEvent } from "@/lib/data";
 import { cn, compact, fmtDate } from "@/lib/utils";
+import { currentUser } from "@/lib/session";
+import { parseMedia } from "@/components/post-media";
+import { EmbeddedTweet, Tweet } from "@/components/tweet";
 
 const TYPE = {
-  reply: { icon: MessageCircle, label: "Replied" },
-  quote: { icon: Quote, label: "Quoted" },
-  repost: { icon: Repeat2, label: "Reposted" },
-  like: { icon: Heart, label: "Liked" },
+  reply: { icon: MessageCircle, label: "Replied", verb: "replied to" },
+  quote: { icon: Quote, label: "Quoted", verb: "quoted" },
+  repost: { icon: Repeat2, label: "Reposted", verb: "reposted" },
+  like: { icon: Heart, label: "Liked", verb: "liked" },
 } as const;
+
+const joinWords = (w: (string | undefined)[]) => {
+  const xs = w.filter((x): x is string => Boolean(x));
+  return xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+};
 
 const VERDICT: Record<string, { label: string; cls: string }> = {
   qualified: { label: "Qualified", cls: "bg-emerald-600 text-white" },
@@ -39,6 +47,9 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
   const sinceLast = last ? daysSince(last) : null;
   const verdict = p.user_verdict ?? p.ai_verdict;
   const months = monthly(posts.map((evs) => evs[0]));
+  const u = await currentUser();
+  const owner = { name: u?.name ?? null, username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
+  const person = { name: p.name, username: p.username, avatarUrl: p.avatar_url };
 
   return (
     <div className="mx-auto max-w-4xl px-8 py-6">
@@ -125,52 +136,55 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
       )}
 
       <h2 className="mb-2 text-sm font-medium">Engagement trail</h2>
-      <ol className="relative ml-2 border-l border-border">
+      <ol className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
         {posts.map((evs) => {
           const post = evs[0];
-          const when = evs.map((e) => e.occurred_at).find(Boolean) ?? post.post_created_at;
+          const live = post.post_source === "live";
+          const writes = evs.filter((e) => e.content && (e.type === "reply" || e.type === "quote"));
+          const light = evs.filter((e) => !writes.includes(e));
+          const yours = (
+            <EmbeddedTweet
+              author={owner}
+              text={post.post_text}
+              media={parseMedia(post.post_media)}
+              createdAt={post.post_created_at}
+              href={`/posts/${encodeURIComponent(post.post_id)}`}
+            />
+          );
+          const social = light.length ? (
+            <>
+              {light.map((e) => {
+                const T = TYPE[e.type as keyof typeof TYPE];
+                return T ? <T.icon key={e.type} className="size-3.5" /> : null;
+              })}
+              <span>
+                {person.name ?? person.username} {joinWords(light.map((e) => TYPE[e.type as keyof typeof TYPE]?.verb).filter(Boolean))} your post
+              </span>
+            </>
+          ) : null;
           return (
-            <li key={post.post_id} className="relative mb-4 ml-5">
-              <span className="absolute top-2 -left-[25px] size-2.5 rounded-full border-2 border-background bg-foreground/60" />
-              <div className="rounded-xl border border-border bg-card px-4 py-3">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">{fmtDate(when)}</span>
-                  {evs.map((e) => {
-                    const T = TYPE[e.type as keyof typeof TYPE];
-                    return T ? (
-                      <span key={e.type} className="inline-flex items-center gap-1">
-                        <T.icon className="size-3.5" /> {T.label}
-                      </span>
-                    ) : null;
-                  })}
-                  <Link href={`/posts/${encodeURIComponent(post.post_id)}`} className="ml-auto hover:text-foreground">
-                    View post →
-                  </Link>
+            <li key={post.post_id} className="px-4 py-3">
+              {writes.length === 0 ? (
+                <>
+                  <div className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">{social}</div>
+                  {yours}
+                </>
+              ) : (
+                <div className="space-y-4">
+                  {writes.map((e, i) => (
+                    <Tweet
+                      key={e.type}
+                      author={person}
+                      text={e.content}
+                      createdAt={e.occurred_at ?? post.post_created_at}
+                      url={live && e.ref_post_id ? `https://x.com/${p.username}/status/${e.ref_post_id}` : null}
+                      social={i === 0 ? social : null}
+                      replyingTo={e.type === "reply" ? owner.username : null}
+                      quoted={yours}
+                    />
+                  ))}
                 </div>
-                <p className="mt-1.5 line-clamp-2 text-sm text-muted-foreground">“{post.post_text}”</p>
-                {evs
-                  .filter((e) => e.content)
-                  .map((e) =>
-                    e.ref_post_id && post.post_source === "live" ? (
-                      <a
-                        key={e.type}
-                        href={`https://x.com/${p.username}/status/${e.ref_post_id}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="group mt-2 block border-l-2 border-border pl-3 text-sm hover:border-foreground/40"
-                      >
-                        <span className="italic">{e.content}</span>
-                        <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted-foreground group-hover:text-foreground">
-                          View {e.type} <ExternalLink className="size-3" />
-                        </span>
-                      </a>
-                    ) : (
-                      <blockquote key={e.type} className="mt-2 border-l-2 border-border pl-3 text-sm italic">
-                        {e.content}
-                      </blockquote>
-                    ),
-                  )}
-              </div>
+              )}
             </li>
           );
         })}

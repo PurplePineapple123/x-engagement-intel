@@ -9,7 +9,7 @@ import { activeBusiness, audience, getPost, previewEngagementImport } from "@/li
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
-import { decodeEntities } from "@/lib/web";
+import { tweetText } from "@/lib/web";
 import { parseMedia } from "@/components/post-media";
 import { XPostCard } from "@/components/x-post-card";
 import { currentUser } from "@/lib/session";
@@ -111,7 +111,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           <XPostCard
             compact
             author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
-            text={decodeEntities(post.text)}
+            text={tweetText(post.text)}
             media={parseMedia(post.media)}
             createdAt={post.created_at}
             url={post.url}
@@ -147,10 +147,9 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           />
         </div>
       ) : (
-        <div className="mt-6 rounded-xl border border-dashed border-border py-12 text-center">
-          <p className="font-medium">Find out who engaged with this post</p>
-          <p className="mt-1 text-sm text-muted-foreground">Click “Find leads” in the bar above.</p>
-        </div>
+        <p className="mt-4 text-sm text-muted-foreground">
+          Nobody listed yet. Use <span className="font-medium text-foreground">Find leads</span> above to see who replied, quoted, reposted and liked, sorted by fit.
+        </p>
       )}
     </div>
   );

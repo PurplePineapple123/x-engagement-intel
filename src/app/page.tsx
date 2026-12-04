@@ -1,18 +1,18 @@
 import Link from "next/link";
-import { Heart, MessageCircle, Repeat2 } from "lucide-react";
-import { PostsToolbar, SyncOlderButton } from "@/components/posts-toolbar";
+import { BarChart2, Heart, MessageCircle, Repeat2 } from "lucide-react";
+import { Tweet } from "@/components/tweet";
+import { MediaBackfill, PostsToolbar, SyncOlderButton } from "@/components/posts-toolbar";
 import { CategorySelect } from "@/components/category-select";
 import { AnalyzeButton } from "@/components/analyze-button";
-import { activeBusiness, dataMode, listPosts, previewEngagementImport, syncRecentPosts } from "@/lib/data";
+import { activeBusiness, dataMode, listPosts, postsMissingMedia, previewEngagementImport, syncRecentPosts } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates, env } from "@/lib/config";
 import { estimateScoringCost } from "@/lib/scoring";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
-import { compact, fmtDate } from "@/lib/utils";
+import { compact } from "@/lib/utils";
 import { currentUser } from "@/lib/session";
-import { decodeEntities } from "@/lib/web";
 import { PostsFilter } from "@/components/posts-filter";
-import { parseMedia, PostThumbs } from "@/components/post-media";
+import { parseMedia } from "@/components/post-media";
 import { OLDER_PAGE, SYNC_RANGES } from "@/lib/sync-ranges";
 import type { PostRow } from "@/lib/data";
 
@@ -60,6 +60,9 @@ export default async function PostsPage(props: PageProps<"/">) {
   }));
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null;
   const aiOn = gates.autoQualification();
+  const missingMedia = mode === "live" ? await postsMissingMedia() : 0;
+  const u = await currentUser();
+  const author = { name: u?.name ?? null, username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
 
   return (
     <div className="mx-auto max-w-6xl px-8 py-6">
@@ -71,6 +74,7 @@ export default async function PostsPage(props: PageProps<"/">) {
         <PostsToolbar mode={mode} syncOptions={syncOptions} />
       </div>
 
+      {missingMedia > 0 && <MediaBackfill count={missingMedia} />}
       <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
 
       <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
@@ -78,41 +82,36 @@ export default async function PostsPage(props: PageProps<"/">) {
           const est = previewEngagementImport(p);
           const people = est.lines.reduce((n, l) => n + l.userReads, 0);
           return (
-            <li key={p.id} className="flex items-center gap-6 px-5 py-4 hover:bg-muted/30">
-              <PostThumbs media={parseMedia(p.media)} max={2} />
-              <div className="min-w-0 flex-1">
-                <Link href={`/posts/${encodeURIComponent(p.id)}`} className="line-clamp-2 text-[15px] hover:underline">
-                  {decodeEntities(p.text)}
-                </Link>
-                <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-                  <span>{fmtDate(p.created_at)}</span>
-                  <span>{compact(p.impressions)} views</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Heart className="size-3.5" />
-                    {compact(p.likes)}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <MessageCircle className="size-3.5" />
-                    {compact(p.replies)}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Repeat2 className="size-3.5" />
-                    {compact(p.reposts + p.quotes)}
-                  </span>
-                  <CategorySelect postId={p.id} value={p.category} />
-                </div>
+            <li key={p.id} className="relative flex justify-between gap-6 px-4 py-3 hover:bg-muted/30">
+              <div className="pointer-events-none relative z-10 min-w-0 max-w-[600px] flex-1 [&_a]:pointer-events-auto [&_select]:pointer-events-auto">
+                <Tweet
+                  author={author}
+                  text={p.text}
+                  media={parseMedia(p.media)}
+                  createdAt={p.created_at}
+                  url={p.source === "live" ? p.url : null}
+                  clamp
+                  footer={
+                    <div className="mt-2 flex max-w-md items-center justify-between text-[13px] text-muted-foreground">
+                      <Stat icon={MessageCircle} n={p.replies} title="Replies" />
+                      <Stat icon={Repeat2} n={p.reposts + p.quotes} title="Reposts and quotes" />
+                      <Stat icon={Heart} n={p.likes} title="Likes" />
+                      <Stat icon={BarChart2} n={p.impressions} title="Views" />
+                      <CategorySelect postId={p.id} value={p.category} />
+                    </div>
+                  }
+                />
               </div>
-              <div className="w-28 text-right">
+              <Link href={`/posts/${encodeURIComponent(p.id)}`} className="absolute inset-0 z-0" aria-label="Open post" />
+              <div className="relative z-10 flex w-44 shrink-0 flex-col items-end justify-center gap-1.5 text-right">
                 {p.engagement_fetched_at ? (
-                  <>
-                    <div className="text-lg font-semibold text-emerald-600 tabular-nums">{p.qualified}</div>
-                    <div className="text-xs text-muted-foreground">qualified of {p.accessible}</div>
-                  </>
+                  <Link href={`/posts/${encodeURIComponent(p.id)}`} className="leading-tight hover:underline">
+                    <span className="text-lg font-semibold text-emerald-600 tabular-nums">{p.qualified}</span>
+                    <span className="text-xs text-muted-foreground"> qualified of {p.accessible}</span>
+                  </Link>
                 ) : (
-                  <div className="text-xs text-muted-foreground">Not scanned</div>
+                  <span className="text-xs text-muted-foreground">Not scanned</span>
                 )}
-              </div>
-              <div className="w-48 text-right">
                 <AnalyzeButton
                   postId={p.id}
                   analysed={Boolean(p.engagement_fetched_at)}
@@ -138,5 +137,14 @@ export default async function PostsPage(props: PageProps<"/">) {
         </div>
       )}
     </div>
+  );
+}
+
+function Stat({ icon: Icon, n, title }: { icon: typeof Heart; n: number | null; title: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5" title={title}>
+      <Icon className="size-4" />
+      <span className="tabular-nums">{compact(n)}</span>
+    </span>
   );
 }
