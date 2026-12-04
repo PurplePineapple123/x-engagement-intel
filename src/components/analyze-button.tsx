@@ -72,7 +72,7 @@ export function AnalyzeButton(props: {
       <Button
         size="sm"
         variant="outline"
-        className={props.compact ? "w-[104px] rounded-full text-sky-700" : "text-sky-700"}
+        className={props.compact ? "h-8 w-[104px] rounded-lg text-[13px] text-sky-700" : "text-sky-700"}
         onClick={() => router.push(href)}
         title="Finding leads in the background. Open the post to watch them come in."
       >
@@ -85,7 +85,7 @@ export function AnalyzeButton(props: {
   if (props.compact && !open) {
     return props.analysed ? (
       <div className="flex items-center gap-1">
-        <Button size="sm" variant="outline" className="w-[104px] rounded-full" onClick={() => router.push(href)}>
+        <Button size="sm" variant="outline" className="h-8 w-[104px] rounded-lg text-[13px]" onClick={() => router.push(href)}>
           View leads
         </Button>
         <Button size="icon" variant="ghost" className="h-8 w-10 text-muted-foreground" onClick={() => setOpen(true)} title="Refresh: re-fetch new engagement" aria-label="Refresh">
@@ -94,7 +94,7 @@ export function AnalyzeButton(props: {
       </div>
     ) : (
       <div className="flex items-center gap-1">
-        <Button size="sm" className="w-[104px] rounded-full" onClick={() => setOpen(true)} title="See the cost estimate before anything runs">
+        <Button size="sm" variant="outline" className="h-8 w-[104px] rounded-lg text-[13px]" onClick={() => setOpen(true)} title="See the cost estimate before anything runs">
           Find leads
         </Button>
         <span className="w-10 text-center text-[11px] tabular-nums text-muted-foreground" title="Worst-case cost">

@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { Lightbulb } from "lucide-react";
+import { Info, X } from "lucide-react";
 import { LeadResults, PostRowBody } from "@/components/post-row";
 import { AnalyzeButton } from "@/components/analyze-button";
-import { AddCompetitor, CompetitorGroups, LoadOlderCompetitorPosts } from "@/components/competitors";
+import { AddCompetitor, CompetitorTable, LoadOlderCompetitorPosts } from "@/components/competitors";
 import { CompetitorSuggestions } from "@/components/competitor-picker";
 import { competitorEstimate, competitorFinderOn, listSuggestions } from "@/lib/competitor-ai";
 import { PostsFilter } from "@/components/posts-filter";
@@ -89,109 +89,123 @@ export default async function CompetitorsPage(props: PageProps<"/competitors">) 
     groups.set(k, [...(groups.get(k) ?? []), c]);
   }
 
+  const tip =
+    "Scan high-signal posts: ones with plenty of replies and quotes from the last 7 days. Those show what people think and are where buyers surface. Replies older than 7 days can't be read" +
+    (likesReadable === false
+      ? ", and so far X hasn't shared who liked other accounts' posts, so likes aren't counted in estimates."
+      : likesReadable === true
+        ? "."
+        : ". X may not share who liked another account's post; an empty list costs nothing.");
+
   return (
-    <div className="mx-auto max-w-6xl px-8 py-6">
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">Competitors</h1>
-          <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-            Track brands and founders in your space, then scan who engages with their posts. Everyone found is sorted by fit for {biz.name} and
-            joins All leads, marked with the account they came from.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-start gap-3">
+    <div className="pb-10">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-5 py-3 md:px-6">
+        <h1 className="text-[17px] font-semibold">Competitors</h1>
+        {competitors.length > 0 && <span className="text-[13px] text-muted-foreground tabular-nums">{competitors.length} tracked</span>}
+        <span
+          className="inline-flex cursor-help text-muted-foreground"
+          title={`Track brands and founders in your space, then scan who engages with their posts. Everyone found is sorted by fit for ${biz.name} and joins Leads, marked with the account they came from.`}
+        >
+          <Info className="size-3.5" />
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {!hasOpen && suggestBlock}
           <AddCompetitor estimate={addEstimate} live={mode === "live"} />
         </div>
-      </div>
-      {hasOpen && suggestBlock}
+      </header>
 
-      {competitors.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border bg-card px-6 py-12 text-center">
-          <p className="text-sm font-medium">No competitors yet</p>
-          <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-            Search for a competitor&apos;s brand account and its founders. Founders who tag the brand in their bio are grouped with it; click a group&apos;s name to rename it or merge groups.
-          </p>
-        </div>
-      ) : (
-        <>
-          <CompetitorGroups groups={[...groups].map(([company, items]) => ({ company, items }))} selected={selected?.id ?? null} loadEstimate={loadEstimate} />
+      <div className="px-5 pt-4 md:px-6">
+        {hasOpen && suggestBlock}
 
-          <p className="mb-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
-            <Lightbulb className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              Scan high-signal posts: ones with plenty of replies and quotes from the last 7 days. Those show what people think and are where buyers
-              surface. Replies older than 7 days can&apos;t be read
-              {likesReadable === false
-                ? ", and so far X hasn't shared who liked other accounts' posts, so likes aren't counted in estimates."
-                : likesReadable === true
-                  ? "."
-                  : ". X may not share who liked another account's post; an empty list costs nothing."}
-            </span>
-          </p>
+        {competitors.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border bg-card px-6 py-12 text-center">
+            <p className="text-sm font-medium">No competitors yet</p>
+            <p className="mx-auto mt-1 max-w-md text-[13px] text-muted-foreground">
+              Add a rival&apos;s brand account and its founders above, or let Suggest with AI find them. Founders who tag the brand in their bio are grouped with it.
+            </p>
+          </div>
+        ) : (
+          <>
+            <CompetitorTable groups={[...groups].map(([company, items]) => ({ company, items }))} selected={selected?.id ?? null} loadEstimate={loadEstimate} />
 
-          <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
-
-          <ul className="overflow-hidden rounded-xl border border-border bg-card">
-            {posts.length > 0 && (
-              <li className="hidden items-center gap-4 border-b border-border bg-muted/40 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground md:flex">
-                <span className="flex-1">Competitor post</span>
-                <span className="w-40">Leads found</span>
-                <span className="w-[148px]" />
-              </li>
-            )}
-            {posts.map((p) => {
-              const est = previewEngagementImport(p, likesReadable);
-              const people = est.lines.reduce((n, l) => n + l.userReads, 0);
-              const href = `/posts/${encodeURIComponent(p.id)}`;
-              return (
-                <li key={p.id} className="group relative flex items-center gap-4 border-b border-border px-4 py-2.5 transition-colors last:border-b-0 hover:bg-muted/50">
-                  <Link href={href} className="absolute inset-0 z-0" aria-label="Open post" />
-                  <PostRowBody
-                    post={p}
-                    author={{ username: p.comp_username ?? "competitor", avatarUrl: p.comp_avatar }}
-                    extra={
-                      highSignal(p) && !p.engagement_fetched_at ? (
-                        <span
-                          className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200"
-                          title="Plenty of readable replies and quotes: a good post to scan"
-                        >
-                          High signal
-                        </span>
-                      ) : null
-                    }
-                  />
-                  <div className="relative z-10 hidden w-40 shrink-0 md:block">
-                    <LeadResults post={p} href={href} />
-                  </div>
-                  <div className="relative z-10 w-[148px] shrink-0">
-                    <AnalyzeButton
-                      compact
-                      postId={p.id}
-                      analysed={Boolean(p.engagement_fetched_at)}
-                      mode={p.source}
-                      estimate={est}
-                      aiEstimate={aiOn ? estimateScoringCost(people) : null}
-                      remaining={b.remaining}
-                      blockedReason={p.source === "live" ? blocked : null}
-                    />
-                  </div>
-                </li>
-              );
-            })}
-            {posts.length === 0 && (
-              <li className="py-14 text-center text-sm text-muted-foreground">
-                {total === 0 ? "No posts loaded yet. Use the refresh icon on an account to load its newest posts." : "No posts in this date range."}
-              </li>
-            )}
-          </ul>
-          {selected && total > 0 && (
-            <div className="mt-4 flex justify-center">
-              <LoadOlderCompetitorPosts competitorId={selected.id} label={`Load ${COMPETITOR_PAGE} older posts from @${selected.username} · ≤ $${pageCost.toFixed(2)}`} />
+            <div className="mt-6 mb-2 flex items-center gap-2">
+              <h2 className="text-[15px] font-semibold">Posts</h2>
+              {selected && (
+                <Link
+                  href="/competitors"
+                  scroll={false}
+                  className="inline-flex items-center gap-1 rounded-md bg-foreground px-1.5 py-0.5 text-[12px] font-medium text-background hover:bg-foreground/85"
+                  title="Show posts from every account"
+                >
+                  @{selected.username} <X className="size-3" />
+                </Link>
+              )}
+              <span className="inline-flex cursor-help text-muted-foreground" title={tip}>
+                <Info className="size-3.5" />
+              </span>
             </div>
-          )}
-        </>
-      )}
+
+            <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
+
+            <ul className="overflow-hidden rounded-lg border border-border bg-card">
+              {posts.length > 0 && (
+                <li className="hidden items-center gap-4 border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:flex">
+                  <span className="flex-1">Post</span>
+                  <span className="w-40">Leads found</span>
+                  <span className="w-[148px]" />
+                </li>
+              )}
+              {posts.map((p) => {
+                const est = previewEngagementImport(p, likesReadable);
+                const people = est.lines.reduce((n, l) => n + l.userReads, 0);
+                const href = `/posts/${encodeURIComponent(p.id)}`;
+                return (
+                  <li key={p.id} className="group relative flex items-center gap-4 border-b border-border px-3 py-2.5 transition-colors last:border-b-0 hover:bg-muted/40">
+                    <Link href={href} className="absolute inset-0 z-0" aria-label="Open post" />
+                    <PostRowBody
+                      post={p}
+                      author={{ username: p.comp_username ?? "competitor", avatarUrl: p.comp_avatar }}
+                      extra={
+                        highSignal(p) && !p.engagement_fetched_at ? (
+                          <span className="inline-flex items-center gap-1 text-[12px] font-medium text-emerald-700" title="Plenty of readable replies and quotes: a good post to scan">
+                            <span className="size-1.5 rounded-full bg-emerald-500" />
+                            High signal
+                          </span>
+                        ) : null
+                      }
+                    />
+                    <div className="relative z-10 hidden w-40 shrink-0 md:block">
+                      <LeadResults post={p} href={href} />
+                    </div>
+                    <div className="relative z-10 w-[148px] shrink-0">
+                      <AnalyzeButton
+                        compact
+                        postId={p.id}
+                        analysed={Boolean(p.engagement_fetched_at)}
+                        mode={p.source}
+                        estimate={est}
+                        aiEstimate={aiOn ? estimateScoringCost(people) : null}
+                        remaining={b.remaining}
+                        blockedReason={p.source === "live" ? blocked : null}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+              {posts.length === 0 && (
+                <li className="py-14 text-center text-[13px] text-muted-foreground">
+                  {total === 0 ? "No posts loaded yet. Use the refresh icon on an account to load its newest posts." : "No posts in this date range."}
+                </li>
+              )}
+            </ul>
+            {selected && total > 0 && (
+              <div className="mt-4 flex justify-center">
+                <LoadOlderCompetitorPosts competitorId={selected.id} label={`Load ${COMPETITOR_PAGE} older posts from @${selected.username} · ≤ $${pageCost.toFixed(2)}`} />
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

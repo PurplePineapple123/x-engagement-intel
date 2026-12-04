@@ -42,7 +42,7 @@ export function PostsFilter({ range, from, to, sort, shown, total }: { range: st
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <div className="relative">
-        <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-[13px]">
+        <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-[13px] whitespace-nowrap">
           {DATE_PRESETS.map((p) =>
             p.value === "custom" ? (
               <button

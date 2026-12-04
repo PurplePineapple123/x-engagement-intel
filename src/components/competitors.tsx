@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { History, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { cn, compact } from "@/lib/utils";
 import { Avatar } from "./avatar";
 import { AccountSearch } from "./account-search";
 
-/** Account search + Track, with the cost of the lookup and first page of posts shown under it. Company is worked out on the server. */
+/** Account search + Track, sized for the page's header row. The cost sits in the tooltip; a result line shows only after a Track. */
 export function AddCompetitor({ estimate, live }: { estimate: string; live: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -20,10 +20,11 @@ export function AddCompetitor({ estimate, live }: { estimate: string; live: bool
   const trackRef = useRef<HTMLButtonElement>(null);
   // Bumped after each Track so the search forgets cached results (their "Tracked" marks are stale).
   const [round, setRound] = useState(0);
+  const tip = live ? estimate : "Synthetic mode: no X API calls are made.";
   return (
-    <div className="flex w-full flex-col gap-1 sm:w-[22rem]">
+    <div className="relative">
       <form
-        className="flex w-full gap-2"
+        className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
@@ -45,18 +46,20 @@ export function AddCompetitor({ estimate, live }: { estimate: string; live: bool
             setMsg(null);
           }}
           onPick={() => trackRef.current?.focus()}
-          placeholder="Search accounts or @handle"
+          placeholder="Add account or @handle"
           live={live}
-          className="h-9 min-w-0 flex-1"
+          className="h-8 w-64 min-w-0 [&_input]:text-[13px]"
         />
-        <Button ref={trackRef} size="sm" className="h-9" disabled={pending || !handle.trim()}>
+        <Button ref={trackRef} size="sm" className="h-8 rounded-lg px-3 text-[13px]" disabled={pending || !handle.trim()} title={tip}>
           {pending ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
           {pending ? "Adding…" : "Track"}
         </Button>
       </form>
-      <div className="text-[11px] leading-snug text-muted-foreground">
-        {msg ? (msg.ok ? msg.message : <span className="text-rose-600">{msg.error}</span>) : live ? estimate : "Synthetic mode: no X API calls are made."}
-      </div>
+      {msg && (
+        <div className={cn("absolute top-full right-0 mt-1 text-[12px] whitespace-nowrap", msg.ok ? "text-muted-foreground" : "text-rose-600")}>
+          {msg.ok ? msg.message : msg.error}
+        </div>
+      )}
     </div>
   );
 }
@@ -74,20 +77,45 @@ export interface CompetitorCard {
   qualified: number;
 }
 
-/** Tracked accounts grouped by company. Clicking one filters the posts below to it. */
-export function CompetitorGroups({ groups, selected, loadEstimate }: { groups: { company: string; items: CompetitorCard[] }[]; selected: number | null; loadEstimate: string }) {
+const COLS = "grid-cols-[minmax(0,1fr)_64px_72px] md:grid-cols-[minmax(200px,1.6fr)_minmax(110px,0.8fr)_90px_90px_80px_90px_84px]";
+const MD = "hidden md:block";
+
+/** Tracked accounts as one table, grouped by company (founders sit under their brand). Clicking a row narrows the posts below to it. */
+export function CompetitorTable({ groups, selected, loadEstimate }: { groups: { company: string; items: CompetitorCard[] }[]; selected: number | null; loadEstimate: string }) {
+  const names = groups.map((g) => g.company);
   return (
-    <div className="mb-4 flex flex-wrap gap-3">
-      {groups.map((g) => (
-        <section key={g.company} className="min-w-0 rounded-xl border border-border bg-card px-3 py-2.5">
-          <GroupName name={g.company} ids={g.items.map((c) => c.id)} others={groups.filter((o) => o !== g).map((o) => o.company)} />
-          <div className="flex flex-wrap gap-1.5">
-            {g.items.map((c) => (
-              <CompetitorChip key={c.id} c={c} active={selected === c.id} loadEstimate={loadEstimate} />
-            ))}
-          </div>
-        </section>
-      ))}
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div>
+        <div className={`grid ${COLS} items-center border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase`}>
+          <span>Account</span>
+          <span className={MD}>Company</span>
+          <span className={`${MD} text-right`}>Followers</span>
+          <span className={`${MD} text-right`}>Scanned</span>
+          <span className={`${MD} text-right`}>People</span>
+          <span className="text-right">Qualified</span>
+          <span />
+        </div>
+        {groups.map((g) =>
+          g.items.map((c, i) => (
+            <CompetitorRow
+              key={c.id}
+              c={c}
+              active={selected === c.id}
+              loadEstimate={loadEstimate}
+              company={
+                i === 0 ? (
+                  <GroupName
+                    name={g.company}
+                    same={g.company.toLowerCase() === (c.name ?? c.username).toLowerCase()}
+                    ids={g.items.map((x) => x.id)}
+                    others={names.filter((n) => n !== g.company)}
+                  />
+                ) : null
+              }
+            />
+          )),
+        )}
+      </div>
     </div>
   );
 }
@@ -96,7 +124,7 @@ export function CompetitorGroups({ groups, selected, loadEstimate }: { groups: {
  * The group's label, editable in place. Typing another group's name moves these accounts into it, which is how a
  * founder joins their company's group when the app couldn't tell from their bio.
  */
-function GroupName({ name, ids, others }: { name: string; ids: number[]; others: string[] }) {
+function GroupName({ name, same, ids, others }: { name: string; same?: boolean; ids: number[]; others: string[] }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(name);
@@ -123,16 +151,16 @@ function GroupName({ name, ids, others }: { name: string; ids: number[]; others:
       <button
         type="button"
         onClick={() => setEditing(true)}
-        title={others.length ? "Rename this group, or type another group's name to merge into it" : "Rename this group"}
-        className="group/name mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+        title={others.length ? "Rename this company, or type another company's name to group these accounts with it" : "Rename this company"}
+        className="group/name relative z-10 flex max-w-full items-center gap-1 truncate text-[13px] text-foreground/80 hover:text-foreground"
       >
-        {name}
-        <Pencil className="size-3 opacity-0 transition-opacity group-hover/name:opacity-100" />
+        {same ? <span className="text-muted-foreground">–</span> : <span className="truncate">{name}</span>}
+        <Pencil className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/name:opacity-100" />
       </button>
     );
   return (
     <form
-      className="mb-1.5 flex items-center gap-1"
+      className="relative z-10 flex items-center gap-1"
       onSubmit={(e) => {
         e.preventDefault();
         save();
@@ -150,8 +178,8 @@ function GroupName({ name, ids, others }: { name: string; ids: number[]; others:
             setEditing(false);
           }
         }}
-        className="h-6 w-44 px-1.5 text-xs"
-        aria-label="Group name"
+        className="h-7 w-full px-1.5 text-[13px]"
+        aria-label="Company"
       />
       <datalist id={listId}>
         {others.map((o) => (
@@ -164,7 +192,7 @@ function GroupName({ name, ids, others }: { name: string; ids: number[]; others:
   );
 }
 
-function CompetitorChip({ c, active, loadEstimate }: { c: CompetitorCard; active: boolean; loadEstimate: string }) {
+function CompetitorRow({ c, active, loadEstimate, company }: { c: CompetitorCard; active: boolean; loadEstimate: string; company: ReactNode }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [confirm, setConfirm] = useState(false);
@@ -177,30 +205,44 @@ function CompetitorChip({ c, active, loadEstimate }: { c: CompetitorCard; active
       router.refresh();
     });
   return (
-    <div
-      className={cn(
-        "group flex items-center gap-2 rounded-lg border px-2 py-1.5",
-        active ? "border-foreground/40 bg-accent" : "border-border hover:bg-muted/40",
-      )}
-    >
-      <Link href={active ? "/competitors" : `/competitors?c=${c.id}`} scroll={false} className="flex min-w-0 items-center gap-2" title={active ? "Show all" : "Show only this account's posts"}>
+    <div className={cn(`group relative grid ${COLS} items-center border-b border-border px-3 py-2 text-[13px] last:border-b-0`, active ? "bg-sky-50/70" : "hover:bg-muted/40")}>
+      <Link
+        href={active ? "/competitors" : `/competitors?c=${c.id}`}
+        scroll={false}
+        className="absolute inset-0"
+        aria-label={active ? "Show posts from every account" : `Show only @${c.username}'s posts`}
+      />
+      <div className="pointer-events-none relative flex min-w-0 items-center gap-2.5">
         <Avatar src={c.avatar_url} name={c.username} size={28} />
         <div className="min-w-0 leading-tight">
-          <div className="truncate text-sm font-semibold">{c.name ?? c.username}</div>
-          <div className="truncate text-xs text-muted-foreground">
-            @{c.username} · {compact(c.followers)} followers
-          </div>
-        </div>
-      </Link>
-      <div className="ml-2 text-right text-xs leading-tight text-muted-foreground" title={note ?? undefined}>
-        <div>
-          <span className="font-semibold text-emerald-600 tabular-nums">{c.qualified}</span> qualified
-        </div>
-        <div className="tabular-nums">
-          {c.scanned}/{c.posts} scanned
+          <div className="truncate font-medium">{c.name ?? c.username}</div>
+          <a
+            href={`https://x.com/${c.username}`}
+            target="_blank"
+            rel="noreferrer"
+            className="pointer-events-auto relative z-10 block truncate text-[12px] text-muted-foreground hover:text-foreground hover:underline"
+          >
+            @{c.username}
+          </a>
         </div>
       </div>
-      <div className="ml-1 flex items-center">
+      <div className={`${MD} min-w-0 pr-3`}>{company}</div>
+      <span className={`${MD} text-right text-muted-foreground tabular-nums`}>{c.followers == null ? "–" : compact(c.followers)}</span>
+      <span className={`${MD} text-right text-muted-foreground tabular-nums`} title={`${c.scanned} of ${c.posts} loaded posts scanned`}>
+        {c.scanned}/{c.posts}
+      </span>
+      <span className={`${MD} text-right tabular-nums`}>{c.people}</span>
+      <span className="text-right tabular-nums">
+        {c.qualified > 0 ? (
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
+            {c.qualified}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">0</span>
+        )}
+      </span>
+      <div className="relative z-10 flex items-center justify-end gap-0.5" title={note ?? undefined}>
         {pending ? (
           <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
         ) : confirm ? (
@@ -208,7 +250,7 @@ function CompetitorChip({ c, active, loadEstimate }: { c: CompetitorCard; active
             <button onClick={() => act(() => removeCompetitorAction(c.id))} className="rounded px-1.5 py-0.5 text-xs font-medium text-rose-700 hover:bg-rose-50">
               Remove
             </button>
-            <button onClick={() => setConfirm(false)} className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground">
+            <button onClick={() => setConfirm(false)} className="rounded px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground">
               Keep
             </button>
           </>
@@ -217,11 +259,12 @@ function CompetitorChip({ c, active, loadEstimate }: { c: CompetitorCard; active
             <button
               onClick={() => act(() => syncCompetitorPostsAction(c.id))}
               title={`Check for new posts. ${loadEstimate}`}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-label="Check for new posts"
+              className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <RefreshCw className="size-3.5" />
             </button>
-            <button onClick={() => setConfirm(true)} title="Stop tracking" className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-rose-700">
+            <button onClick={() => setConfirm(true)} title="Stop tracking" aria-label="Stop tracking" className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-rose-700">
               <Trash2 className="size-3.5" />
             </button>
           </>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { BarChart2, Heart, MessageCircle, Play, Quote, Repeat2 } from "lucide-react";
+import { BarChart2, Heart, MessageCircle, Play, Repeat2 } from "lucide-react";
 import { tweetDate, tweetText } from "@/lib/web";
 import { CategorySelect } from "@/components/category-select";
 import { compact } from "@/lib/utils";
@@ -17,36 +17,31 @@ export function PostRowBody({ post: p, author, extra }: { post: PostRow; author?
   const text = tweetText(p.text);
   return (
     <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3.5 [&_a]:pointer-events-auto [&_select]:pointer-events-auto">
-      <div className="relative size-16 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
-        {first ? (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={first.url} alt="" loading="lazy" className="size-full object-cover" />
-            {first.type !== "photo" && (
-              <span className="absolute inset-0 flex items-center justify-center bg-black/25">
-                <Play className="size-4 fill-white text-white" />
-              </span>
-            )}
-            {media.length > 1 && (
-              <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1 text-[10px] font-medium leading-4 text-white">+{media.length - 1}</span>
-            )}
-          </>
-        ) : (
-          <span className="flex size-full items-center justify-center text-muted-foreground/50">
-            <Quote className="size-5" />
-          </span>
-        )}
-      </div>
+      {/* Real media only: a post without any gets no thumbnail, never a placeholder. */}
+      {first && (
+        <div className="relative size-14 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={first.url} alt="" loading="lazy" className="size-full object-cover" />
+          {first.type !== "photo" && (
+            <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+              <Play className="size-4 fill-white text-white" />
+            </span>
+          )}
+          {media.length > 1 && (
+            <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[10px] leading-4 font-medium text-white">+{media.length - 1}</span>
+          )}
+        </div>
+      )}
       <div className="min-w-0 flex-1">
         {author && (
           <div className="mb-0.5 flex items-center gap-1.5 text-[12px] font-medium text-foreground">
             <Avatar src={author.avatarUrl} name={author.username} size={16} />@{author.username}
           </div>
         )}
-        <p className="line-clamp-2 min-h-10 text-[14px] leading-5 text-foreground" title={text}>
+        <p className="line-clamp-2 text-[14px] leading-5 text-foreground" title={text}>
           {text || <span className="text-muted-foreground">(no text)</span>}
         </p>
-        <div className="mt-1.5 flex items-center gap-3.5 text-[12px] text-muted-foreground">
+        <div className="mt-1 flex items-center gap-3.5 text-[12px] text-muted-foreground">
           {p.source === "live" && p.url ? (
             <a href={p.url} target="_blank" rel="noreferrer" className="w-14 shrink-0 hover:text-foreground hover:underline" title={`${new Date(p.created_at).toLocaleString()} · open on X`}>
               {tweetDate(p.created_at)}
