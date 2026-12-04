@@ -967,6 +967,80 @@ test("contact fields are separate clicks: LinkedIn free sources first, then Peop
   }
 });
 
+test("finding contacts: company site from a tagged account or the company name, root domains, inbox from the website", async () => {
+  const en = await import("../src/lib/enrichment");
+  assert.equal(en.rootDomain("go.synthesys.app"), "synthesys.app");
+  assert.equal(en.rootDomain("shop.acme.co.uk"), "acme.co.uk");
+  assert.equal(en.rootDomain("www.acme.com"), "acme.com");
+  // Cloudflare hides addresses as data-cfemail: key 0x42 XOR "hi@acme.io"
+  const cf = [..."hi@acme.io"].map((c) => (c.charCodeAt(0) ^ 0x42).toString(16).padStart(2, "0")).join("");
+  assert.deepEqual(
+    en.emailsInHtml(`<a href="mailto:Hello@Acme.io">x</a> logo@2x.png team&#64;acme.io <span data-cfemail="42${cf}"></span> you@example.com`).sort(),
+    ["hello@acme.io", "hi@acme.io", "team@acme.io"],
+  );
+
+  const biz = await m.data.activeBusiness();
+  const leads = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).filter((r) => !r.protected);
+  const id = leads[2].account_id;
+  const calls: string[] = [];
+  let siteList: string[] = [];
+  let hunterDomain: string | null = null;
+  en.setEnrichmentProvidersForTests({
+    crawl: async (url) => (calls.push(`crawl ${url}`), { markdown: "Our iOS app", finalUrl: url, title: "Orion" }),
+    judge: async ({ rules }) => ({ company_name: null, summary: "s", rules: rules.map((r, i) => ({ n: i + 1, matched: /mobile app/i.test(r.when), evidence: null })), first_name: "Jon", last_name: null, costUsd: 0.001, model: "t" }),
+    posts: async () => [],
+    email: async () => (calls.push("finder"), { email: null, score: null, status: null, charged: false }),
+    domainEmails: async (d) => (calls.push(`domain ${d}`), { emails: [], charged: false }),
+    siteEmails: async (d) => (calls.push(`site ${d}`), { emails: siteList, costUsd: 0 }),
+    xProfile: async (h) => (calls.push(`x @${h}`), h === "OrionSleep" ? { name: "Orion Sleep", bio: "Sleep better", website: "https://go.orionsleep.com" } : null),
+    companyDomain: async (n) => (calls.push(`hunter co ${n}`), { domain: hunterDomain, charged: Boolean(hunterDomain) }),
+  });
+  try {
+    // A founder whose bio tags the company: its X profile gives the site; the email uses the root domain.
+    await m.db.q("UPDATE accounts SET website = NULL, bio = 'Founder & CTO @OrionSleep' WHERE id = $1", [id]);
+    siteList = ["press@orionsleep.com", "hello@orionsleep.com", "someone@gmail.com"];
+    const a = await en.findEmailFor(id, biz, { testing: true });
+    assert.equal(a.website_source, "@OrionSleep's X profile");
+    assert.equal(a.domain, "orionsleep.com");
+    assert.ok(calls.includes("x @OrionSleep"));
+    assert.ok(calls.includes("domain orionsleep.com"), "Hunter gets the root domain, not go.orionsleep.com");
+    assert.equal(a.email, "hello@orionsleep.com", "falls back to the company inbox on their own site, hello@ before press@");
+    assert.equal(a.email_kind, "inbox");
+    assert.equal(a.email_outcome, "inbox");
+
+    // No site anywhere, but the AI knows the company: another lead at it, else Hunter by name.
+    await m.db.q("DELETE FROM enrichments WHERE account_id = $1", [id]);
+    await m.db.q("UPDATE accounts SET bio = 'Building things' WHERE id = $1", [id]);
+    await m.db.q(
+      `INSERT INTO ai_scores (account_id, business_id, verdict, score, company, model) VALUES ($1, $2, 'maybe', 50, 'Blog2Video', 't')
+       ON CONFLICT (account_id, business_id) DO UPDATE SET company = excluded.company`,
+      [id, biz.id],
+    );
+    calls.length = 0;
+    hunterDomain = "blog2video.ai";
+    siteList = [];
+    const b = await en.findEmailFor(id, biz, { testing: true });
+    assert.equal(b.website_source, `Hunter's lookup of "Blog2Video"`);
+    assert.equal(b.domain, "blog2video.ai");
+    assert.equal(b.email, null);
+    assert.equal(b.inbox_checked, true, "Hunter's list and the website were both checked");
+    assert.ok(calls.includes("site blog2video.ai"));
+    const again = await en.findEmailFor(id, biz, { testing: true });
+    assert.ok(again.steps.filter((st) => /Hunter has no emails/.test(st)).length >= 2);
+
+    // Nothing anywhere: says so, and the search is marked done so the button doesn't loop.
+    await m.db.q("DELETE FROM enrichments WHERE account_id = $1", [id]);
+    await m.db.q("DELETE FROM ai_scores WHERE account_id = $1", [id]);
+    hunterDomain = null;
+    const c = await en.enrichLead(id, biz, { testing: true });
+    assert.equal(c.status, "no_website");
+    assert.equal(c.domain_checked, true);
+    assert.equal(c.email_outcome, "no_domain");
+  } finally {
+    en.setEnrichmentProvidersForTests(null);
+  }
+});
+
 test("bio handles and websites: company @s are found, own handle and emails ignored", async () => {
   const web = await import("../src/lib/web");
   assert.deepEqual(web.bioHandles({ username: "me", bio: "Founder @Acme (prev @stripe). Ping @me or me@mail.com" }), ["Acme", "stripe"]);

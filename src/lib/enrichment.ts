@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { one, q } from "./db";
-import { domainOf, websiteFor } from "./web";
+import { bioHandles, domainOf, websiteFor } from "./web";
 import { SQL_NOW } from "./schema";
 import { gates } from "./config";
 import { assertWithinBudget, recordCall } from "./costs";
@@ -128,6 +128,12 @@ export interface Providers {
   email(args: { domain: string; first: string; last: string }): Promise<{ email: string | null; score: number | null; status: string | null; charged: boolean; linkedin?: string | null }>;
   /** People Data Labs person match: their LinkedIn URL from their X profile, name and company. Billed only on a match. */
   linkedin?(args: { username: string; name: string | null; domain: string | null; company: string | null }): Promise<{ url: string | null; likelihood: number | null; charged: boolean }>;
+  /** An X account's profile (for a company they tag in their bio). One X user read. */
+  xProfile?(username: string): Promise<{ name: string | null; bio: string | null; website: string | null } | null>;
+  /** A company's domain from its name (Hunter domain search). Billed only when Hunter knows the company. */
+  companyDomain?(name: string): Promise<{ domain: string | null; charged: boolean }>;
+  /** Email addresses printed on the company's own site (home, contact, about pages). Free unless it needs Firecrawl. */
+  siteEmails?(domain: string): Promise<{ emails: string[]; costUsd: number }>;
   /** Everyone Hunter knows at a domain (up to 10). Billed only when it returns someone. */
   domainEmails?(domain: string): Promise<{ emails: DomainEmail[]; charged: boolean }>;
 }
@@ -298,6 +304,76 @@ Also give the company name, a one-sentence summary of what the company sells and
   },
 };
 
+const CONTACT_PATHS = ["", "/contact", "/contact-us", "/about", "/about-us"];
+
+/** Every email on a page: plain text, mailto links, and Cloudflare's obfuscated ones. */
+export function emailsInHtml(html: string): string[] {
+  const out = new Set<string>();
+  const decoded = html.replace(/&#64;|&#x40;|\[at\]|\(at\)/gi, "@").replace(/%40/g, "@");
+  for (const m of decoded.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}/g)) out.add(m[0].toLowerCase());
+  for (const m of html.matchAll(/data-cfemail=["']([0-9a-f]+)["']/gi)) {
+    const hex = m[1];
+    const key = parseInt(hex.slice(0, 2), 16);
+    let em = "";
+    for (let i = 2; i < hex.length; i += 2) em += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16) ^ key);
+    if (em.includes("@")) out.add(em.toLowerCase());
+  }
+  // Image names like logo@2x.png, and the placeholder addresses site builders ship with.
+  return [...out].filter(
+    (x) => !/\.(png|jpe?g|gif|svg|webp|css|js)$/.test(x) && !/@(example\.|domain\.|email\.|sentry|wixpress\.com|yourdomain|mysite|company\.com)/.test(x) && x.length < 80,
+  );
+}
+
+live.siteEmails = async (domain) => {
+  const pages = await Promise.all(
+    CONTACT_PATHS.map(async (path) => {
+      try {
+        const res = await fetch(`https://${domain}${path}`, {
+          headers: { "User-Agent": "Mozilla/5.0 (compatible; EngagementIntel/1.0)", Accept: "text/html" },
+          redirect: "follow",
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000),
+        });
+        return res.ok ? await res.text() : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  let costUsd = 0;
+  let found = pages.flatMap((h) => (h ? emailsInHtml(h) : []));
+  // The site blocks plain requests: one Firecrawl read of the contact page.
+  if (!found.length && pages.every((h) => !h)) {
+    try {
+      const page = await live.crawl(`https://${domain}/contact`);
+      costUsd = firecrawlUsd();
+      found = emailsInHtml(page.markdown);
+    } catch {
+      // Nothing more to try.
+    }
+  }
+  return { emails: [...new Set(found)], costUsd };
+};
+
+live.xProfile = async (username) => {
+  const { LiveXSource } = await import("./platforms/x/live");
+  const p = await new LiveXSource().userByUsername(username);
+  return p ? { name: p.name, bio: p.bio, website: p.website } : null;
+};
+
+live.companyDomain = async (name) => {
+  const u = new URL("https://api.hunter.io/v2/domain-search");
+  u.searchParams.set("company", name);
+  u.searchParams.set("limit", "1");
+  const res = await fetch(u, { headers: { "X-API-KEY": process.env.HUNTER_API_KEY ?? "" }, cache: "no-store" });
+  const body = (await res.json().catch(() => ({}))) as { data?: { domain?: string | null; emails?: unknown[] } };
+  const domain = body.data?.domain ?? null;
+  const charged = Boolean(body.data?.emails?.length);
+  await recordCall({ platform: "hunter", mode: "live", endpoint: "GET /v2/domain-search (company)", status: res.status, usage: {}, costUsd: charged ? hunterUsd() : 0, note: name });
+  if (!res.ok && res.status !== 404 && res.status !== 400) throw new Error(`Hunter ${res.status}`);
+  return { domain: domain ? domain.toLowerCase() : null, charged };
+};
+
 let providers: Providers = live;
 export function setEnrichmentProvidersForTests(p: Providers | null) {
   providers = p ?? live;
@@ -337,6 +413,12 @@ export interface Enrichment {
   email_status: string | null;
   /** What happened to the email, in one word the UI turns into a sentence. Missing on runs before it existed. */
   email_outcome?: EmailOutcome;
+  /** Where the company website came from, for "Why": their profile, a company they tag, another lead, Hunter. */
+  website_source?: string | null;
+  /** The company-site search ran (bio link, tagged accounts, known companies, Hunter), so retrying won't find more. */
+  domain_checked?: boolean;
+  /** Hunter's company list and their website were both checked, so "Try company inbox" has nothing left. */
+  inbox_checked?: boolean;
   /** "person" when the address is theirs, "inbox" for a company address like hello@. */
   email_kind?: "person" | "inbox" | null;
   steps: string[];
@@ -391,6 +473,69 @@ export function linkedInIn(text: string | null | undefined): string | null {
   if (!text) return null;
   const m = /(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[A-Za-z0-9\-_%]+/i.exec(text);
   return m ? normalizeLinkedIn(m[0]) : null;
+}
+
+/** The registrable domain Hunter knows: go.synthesys.app -> synthesys.app, shop.acme.co.uk -> acme.co.uk. */
+export function rootDomain(d: string): string {
+  const parts = d.toLowerCase().replace(/^www\./, "").split(".");
+  if (parts.length <= 2) return parts.join(".");
+  const two = parts.slice(-2);
+  const keep = /^(co|com|org|net|ac|gov|edu)$/.test(two[0]) && two[1].length === 2 ? 3 : 2;
+  return parts.slice(-keep).join(".");
+}
+
+const usable = (url: string | null) => {
+  const d = url ? domainOf(url) : null;
+  return d && !NOT_COMPANY.test(d) ? url : null;
+};
+
+/**
+ * Finds the company website for a lead, cheapest source first:
+ *   1. a link on their profile or in their bio;
+ *   2. a company they tag in their bio (@OrionSleep): its profile, from our own records or one X user read;
+ *   3. the same company on another lead we already enriched (free);
+ *   4. Hunter's company lookup by name (billed only when Hunter knows it).
+ */
+export async function resolveCompanySite(
+  acc: { username: string; bio: string | null; website: string | null },
+  company: string | null,
+  opts: { testing?: boolean } = {},
+): Promise<{ url: string | null; source: string | null; costUsd: number; company: string | null }> {
+  const own = usable(websiteFor(acc));
+  if (own) return { url: own, source: "their X profile", costUsd: 0, company };
+  let costUsd = 0;
+  let name = company;
+  for (const h of bioHandles(acc)) {
+    const known = await one<{ website: string | null; bio: string | null; name: string | null }>(
+      "SELECT website, bio, name FROM accounts WHERE lower(username) = lower($1) ORDER BY fetched_at DESC NULLS LAST LIMIT 1",
+      [h],
+    );
+    let prof: { website: string | null; bio: string | null; name: string | null } | null = known ?? null;
+    if (!prof && providers.xProfile && (opts.testing || gates.liveEngagement())) {
+      try {
+        prof = await providers.xProfile(h);
+        costUsd += X_PRICING.userRead;
+      } catch {
+        prof = null;
+      }
+    }
+    const site = prof ? usable(websiteFor({ website: prof.website, bio: prof.bio })) : null;
+    if (site) return { url: site, source: `@${h}'s X profile`, costUsd, company: name ?? prof?.name ?? null };
+    if (!name && prof?.name) name = prof.name;
+  }
+  if (!name) return { url: null, source: null, costUsd, company: null };
+  const seen = await one<{ domain: string }>(
+    `SELECT data::jsonb->>'domain' AS domain FROM enrichments
+     WHERE lower(data::jsonb->>'company_name') = lower($1) AND data::jsonb->>'domain' IS NOT NULL LIMIT 1`,
+    [name],
+  );
+  if (seen?.domain && !NOT_COMPANY.test(seen.domain)) return { url: `https://${seen.domain}`, source: `another lead at ${name}`, costUsd, company: name };
+  if (providers.companyDomain && (opts.testing || emailLookupOn())) {
+    const r = await providers.companyDomain(name);
+    if (r.charged) costUsd += hunterUsd();
+    if (r.domain && !NOT_COMPANY.test(r.domain)) return { url: `https://${r.domain}`, source: `Hunter's lookup of "${name}"`, costUsd, company: name };
+  }
+  return { url: null, source: null, costUsd, company: name };
 }
 
 export function enrichmentReady(): string | null {
@@ -455,10 +600,19 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
   }
   let siteLinkedIn: string | null = null;
   try {
+    // 1. Their company site: profile link, a tagged company, a known company, or Hunter by name.
+    const ai = await one<{ company: string | null }>("SELECT company FROM ai_scores WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
+    const site0 = await resolveCompanySite(acc, ai?.company ?? null, opts);
+    e.cost_usd += site0.costUsd;
+    e.website = site0.url;
+    e.website_source = site0.source;
+    e.domain_checked = true;
+    if (site0.company && !e.company_name) e.company_name = site0.company;
+    if (e.website && site0.source !== "their X profile") e.steps.push(`Company site ${domainOf(e.website)}, from ${site0.source}.`);
     if (!e.website) {
       if (!e.email) e.email_outcome = "no_domain";
       takeFreeLinkedIn(e, [acc.bio]);
-      e.steps.push("No website on the profile: stopped.");
+      e.steps.push(`No company website found (profile, tagged accounts${site0.company ? `, "${site0.company}"` : ""}): stopped.`);
       return await save(e);
     }
 
@@ -480,7 +634,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     const j = await providers.judge({ business, rules, page: site.page?.markdown ?? "", profile: acc });
     e.cost_usd += j.costUsd;
     await recordCall({ platform: "anthropic", mode: "live", endpoint: `POST /v1/messages (${j.model})`, status: 200, usage: {}, costUsd: j.costUsd, note: `enrich rules @${acc.username}` });
-    e.company_name = j.company_name;
+    e.company_name = j.company_name ?? e.company_name;
     e.company_summary = j.summary;
     e.first_name = j.first_name;
     e.last_name = j.last_name;
@@ -542,7 +696,11 @@ const GENERIC_ORDER = ["founders", "founder", "hello", "hi", "team", "contact", 
  * Finds an email for an enriched lead: Hunter's email finder (name + domain), then its domain search,
  * which picks the person by name, else the company inbox. Sets email, email_kind, email_outcome and a step.
  */
-async function lookupEmail(e: Enrichment) {
+async function lookupEmail(e: Enrichment, opts: { inboxOnly?: boolean } = {}) {
+  if (e.domain && !NOT_COMPANY.test(e.domain) && rootDomain(e.domain) !== e.domain) {
+    e.steps.push(`Using ${rootDomain(e.domain)} (the company domain behind ${e.domain}).`);
+    e.domain = rootDomain(e.domain);
+  }
   if (!e.domain || NOT_COMPANY.test(e.domain)) {
     e.email_outcome = "no_domain";
     e.steps.push(e.domain ? `${e.domain} isn't a company domain: no email lookup.` : "No company domain for the email lookup.");
@@ -550,7 +708,9 @@ async function lookupEmail(e: Enrichment) {
   }
   const first = e.first_name?.trim();
   const last = e.last_name?.trim();
-  if (first && last) {
+  if (opts.inboxOnly) {
+    e.steps.push("Their own address wasn't found before: looking for a company inbox.");
+  } else if (first && last) {
     const r = await providers.email({ domain: e.domain, first, last });
     if (r.charged) e.cost_usd += hunterUsd();
     takeHunterLinkedIn(e, r.linkedin);
@@ -564,6 +724,7 @@ async function lookupEmail(e: Enrichment) {
     e.steps.push("No clear first and last name: skipped the name lookup.");
   }
   if (!providers.domainEmails) {
+    if (await fromSite(e, first, last)) return;
     e.email_outcome = first && last ? "not_found" : "no_name";
     return;
   }
@@ -577,16 +738,41 @@ async function lookupEmail(e: Enrichment) {
   if (mine) takeHunterLinkedIn(e, mine.linkedin);
   const pick = mine ?? inbox;
   if (!pick) {
-    e.email_outcome = first && last ? "not_found" : "no_name";
     e.steps.push(
       d.emails.length
         ? `Hunter knows ${d.emails.length} other ${d.emails.length === 1 ? "person" : "people"} at ${e.domain}, but not them and no shared inbox.`
         : `Hunter has no emails at ${e.domain} (not charged).`,
     );
+    // Last resort: an address the company prints on its own site.
+    if (await fromSite(e, first, last)) return;
+    e.email_outcome = first && last ? "not_found" : "no_name";
+    e.inbox_checked = true;
     return;
   }
   Object.assign(e, { email: pick.email, email_score: pick.confidence, email_status: null, email_kind: mine ? "person" : "inbox", email_outcome: mine ? "found" : "inbox" });
   e.steps.push(mine ? `Found ${pick.email} in Hunter's list for ${e.domain}.` : `Only a company inbox at ${e.domain}: ${pick.email}.`);
+}
+
+/** Looks for an email on the company's own site: theirs (by name), else the best shared inbox. */
+async function fromSite(e: Enrichment, first?: string, last?: string): Promise<boolean> {
+  if (!providers.siteEmails || !e.domain) return false;
+  const r = await providers.siteEmails(e.domain);
+  e.cost_usd += r.costUsd;
+  const root = e.domain.replace(/^www\./, "");
+  const own = r.emails.filter((x) => x.split("@")[1] === root || x.split("@")[1].endsWith(`.${root}`));
+  const pool = own.length ? own : r.emails;
+  const norm = (x: string | undefined) => (x ?? "").toLowerCase().normalize("NFD").replace(/[^a-z]/g, "");
+  const local = (x: string) => x.split("@")[0].replace(/[^a-z]/g, "");
+  const mine = pool.find((x) => (last && local(x).includes(norm(last))) || (first && local(x) === norm(first)));
+  const pick = mine ?? [...pool].sort((a, b) => rank(a) - rank(b))[0];
+  if (!pick) {
+    e.steps.push(`No email on ${e.domain}'s home, contact or about pages${r.costUsd ? "" : " (free check)"}.`);
+    return false;
+  }
+  const kind = mine ? "person" : "inbox";
+  Object.assign(e, { email: pick, email_score: null, email_status: null, email_kind: kind, email_outcome: mine ? "found" : "inbox", inbox_checked: true });
+  e.steps.push(`Found ${pick} on ${e.domain}'s website${kind === "inbox" ? " (company inbox)" : ""}.`);
+  return true;
 }
 
 /** A LinkedIn link they posted themselves (bio, website): free, so Enrich keeps it. */
@@ -675,7 +861,8 @@ export async function lookupFields(accountId: string, business: Business, fields
   const row = await one<{ data: string }>("SELECT data FROM enrichments WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
   let e = row ? (JSON.parse(row.data) as Enrichment) : null;
   const fieldsCost = want.reduce((sum, f) => sum + fieldWorstCase(f), 0);
-  if (!e || e.status === "error") {
+  // Older runs stopped at "no website" before the company-site search existed: run it now.
+  if (!e || e.status === "error" || (e.status === "no_website" && !e.domain_checked)) {
     await assertWithinBudget(estimateEnrichment().total + fieldsCost);
     e = await enrichLead(accountId, business, { ...opts, more: true });
     if (e.status === "error") {
@@ -695,7 +882,8 @@ export async function lookupFields(accountId: string, business: Business, fields
     await setStep(accountId, business.id, "email");
     e.steps.push("You asked for their email:");
     const before = e.cost_usd;
-    await lookupEmail(e);
+    // Asked again after a miss: Hunter's guess of their address already failed, so go straight to the inbox.
+    await lookupEmail(e, { inboxOnly: e.email_outcome === "not_found" || e.steps.some((st) => /Hunter (found no email|couldn't guess)/.test(st)) });
     if (e.cost_usd === before && !e.email) e.steps.push("Nothing charged.");
   }
   if (want.includes("linkedin") && !e.linkedin_url) {

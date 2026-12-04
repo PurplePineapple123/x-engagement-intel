@@ -2,7 +2,7 @@
 
 import { Download, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import type { AudienceItem } from "./audience-table";
-import { canFindEmail, canFindLinkedIn, EmailChip, emailState, FindFieldButton, LinkedInChip, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { canFindEmail, canFindLinkedIn, EmailChip, emailButtonInbox, emailState, FindFieldButton, LinkedInChip, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LinkedInLogo, XLogo } from "./verdict";
 import { cn } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -57,8 +57,11 @@ export function ContactRows({
       <dd className="flex min-w-0 flex-wrap items-center gap-2">
         {s?.email ? (
           <EmailChip s={s} />
-        ) : canLook && (!s || !e || canFindEmail(s, e.domain)) ? (
-          <FindFieldButton id={r.account_id} field="email" config={config} enriched={Boolean(e)} />
+        ) : canLook && (!s || !e || canFindEmail(s, e.domain, e)) ? (
+          <>
+            {s && emailButtonInbox(s) && <span className="text-xs text-muted-foreground">No personal email</span>}
+            <FindFieldButton id={r.account_id} field="email" config={config} enriched={Boolean(e)} inbox={Boolean(s && emailButtonInbox(s))} />
+          </>
         ) : (
           <span className="text-xs text-muted-foreground">{s ? noEmailText(s, e?.domain ?? null) : "Not looked up"}</span>
         )}
