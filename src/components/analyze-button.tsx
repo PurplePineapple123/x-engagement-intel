@@ -88,7 +88,10 @@ export function AnalyzeButton(props: {
         <Button size="sm" variant="outline" className="h-8 w-[104px] rounded-lg text-[13px]" onClick={() => router.push(href)}>
           View leads
         </Button>
-        <Button size="icon" variant="ghost" className="h-8 w-10 text-muted-foreground" onClick={() => setOpen(true)} title="Refresh: re-fetch new engagement" aria-label="Refresh">
+        <Button size="icon" variant="ghost" className="h-8 w-10 text-muted-foreground" onClick={() => setOpen(true)}
+          data-tip={`Refresh leads: re-read new likes, replies and quotes. Up to $${(props.estimate.total + (props.aiEstimate ?? 0)).toFixed(2)}; you'll see the estimate first.`}
+          aria-label="Refresh leads"
+        >
           <RefreshCw className="size-3.5" />
         </Button>
       </div>
@@ -97,7 +100,7 @@ export function AnalyzeButton(props: {
         <Button size="sm" variant="outline" className="h-8 w-[104px] rounded-lg text-[13px]" onClick={() => setOpen(true)} title="See the cost estimate before anything runs">
           Find leads
         </Button>
-        <span className="w-10 text-center text-[11px] tabular-nums text-muted-foreground" title="Worst-case cost">
+        <span className="w-10 cursor-help text-center text-[11px] tabular-nums text-muted-foreground" data-tip="Most this scan can cost (X reads plus AI scoring)">
           ${(props.estimate.total + (props.aiEstimate ?? 0)).toFixed(2)}
         </span>
       </div>
