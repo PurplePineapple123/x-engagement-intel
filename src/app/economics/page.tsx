@@ -7,6 +7,8 @@ import { X_PRICING } from "@/lib/platforms/x/pricing";
 import { reconciliation, snapshotBalance } from "@/lib/platforms/x/balance";
 import { currentUser } from "@/lib/session";
 import { compact } from "@/lib/utils";
+import { q } from "@/lib/db";
+import { ModelCompareCard, type ModelCompareView } from "@/components/model-compare-card";
 
 function Row({ r, bold }: { r: EconRow; bold?: boolean }) {
   return (
@@ -99,6 +101,7 @@ export default async function EconomicsPage() {
         <Stat label="Cost per qualified account" value={e.total.costPerRelevant === null ? "—" : `$${e.total.costPerRelevant.toFixed(3)}`} sub={`${e.total.relevant} qualified of ${e.total.accessible} found`} />
       </div>
       <div className="flex flex-col gap-4 px-6 pb-10">
+        {admin && <ModelCompareCard latest={await latestCompare(me!.id)} />}
         {recon && <Reconciliation recon={recon} />}
         <Card>
           <CardHeader>
@@ -261,4 +264,17 @@ function Reconciliation({ recon }: { recon: Awaited<ReturnType<typeof reconcilia
       </CardContent>
     </Card>
   );
+}
+
+/** The admin's latest scoring model check, for the Economics card. */
+async function latestCompare(owner: string): Promise<ModelCompareView | null> {
+  const r = (
+    await q<{ id: number; started_at: string | null; finished_at: string | null; result: string | null; error: string | null }>(
+      "SELECT id, started_at, finished_at, result, error FROM model_compares WHERE owner_id = $1 ORDER BY id DESC LIMIT 1",
+      [owner],
+    )
+  )[0];
+  if (!r) return null;
+  const parsed = r.result ? (JSON.parse(r.result) as { sample: number; runs: ModelCompareView["runs"] }) : null;
+  return { id: r.id, running: !r.finished_at, finished_at: r.finished_at, error: r.error, sample: parsed?.sample ?? null, runs: parsed?.runs ?? [] };
 }
