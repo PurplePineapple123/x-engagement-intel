@@ -28,6 +28,7 @@ import {
   syncCompetitorPosts,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
+import { setCompetitorFollowerDaily } from "@/lib/competitor-followers";
 import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
@@ -351,6 +352,13 @@ export async function setFollowerDailyAction(on: boolean): Promise<ActionResult>
 }
 
 // ---------- competitors ----------
+
+export async function setCompetitorFollowerDailyAction(competitorId: number, on: boolean, cap?: number): Promise<ActionResult> {
+  return run(async () => {
+    await setCompetitorFollowerDaily(competitorId, on, cap);
+    return on ? "Checking for new followers once a day." : "Daily follower check is off.";
+  });
+}
 
 export async function addCompetitorAction(handle: string, company: string): Promise<ActionResult & { id?: number }> {
   let id: number | undefined;
