@@ -580,7 +580,7 @@ export function LeadList({
               }}
               aria-current={openId === r.account_id || undefined}
               className={cn(
-                "group/lead group relative grid cursor-pointer grid-cols-[1fr_auto] gap-x-4 px-5 py-4 transition-colors",
+                "group/lead group relative grid cursor-pointer grid-cols-[1fr_auto] gap-x-4 py-4 pr-5 pl-9 transition-colors",
                 openId === r.account_id
                   ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]"
                   : selected.has(r.account_id)
@@ -600,7 +600,8 @@ export function LeadList({
                   })
                 }
                 className={cn(
-                  "absolute top-[30px] left-1 size-3.5 cursor-pointer accent-foreground transition-opacity",
+                  // 16px box centered on the 40px avatar (16px row padding + 20px - 8px), 8px clear of it.
+                  "absolute top-[28px] left-3 size-4 cursor-pointer rounded accent-foreground transition-opacity",
                   selected.size ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
                 )}
               />
