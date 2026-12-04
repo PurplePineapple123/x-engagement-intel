@@ -25,6 +25,8 @@ export interface XPost {
   conversation_id?: string;
   attachments?: { media_keys?: string[] };
   entities?: { urls?: { url: string; expanded_url?: string; display_url?: string; media_key?: string }[] };
+  /** Long posts (over 280 chars): `text` is cut off and the full text and its entities live here. */
+  note_tweet?: { text: string; entities?: XPost["entities"] };
   public_metrics?: {
     like_count?: number;
     reply_count?: number;
@@ -66,8 +68,10 @@ export interface XMedia {
 
 /** Readable post text: HTML entities decoded, media t.co links dropped, other t.co links expanded. */
 export function cleanPostText(p: XPost): string {
-  let text = p.text;
-  for (const u of p.entities?.urls ?? []) {
+  const long = p.note_tweet?.text ? p.note_tweet : null;
+  let text = long?.text ?? p.text;
+  // Media links only appear in the short entities, so strip those too.
+  for (const u of [...(long?.entities?.urls ?? []), ...(p.entities?.urls ?? [])]) {
     const isMedia = Boolean(u.media_key) || /\/(photo|video)\/\d+$/.test(u.expanded_url ?? "");
     text = text.split(u.url).join(isMedia ? "" : (u.expanded_url ?? u.url));
   }

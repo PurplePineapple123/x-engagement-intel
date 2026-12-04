@@ -58,6 +58,17 @@ test("parsePostId accepts x.com, twitter.com and bare ids", () => {
   assert.equal(m.map.parsePostId("https://example.com/status/1"), null);
 });
 
+test("long posts use the full note_tweet text, not the cut-off text", () => {
+  const full = "A".repeat(300) + " https://t.co/abc";
+  const text = m.map.cleanPostText({
+    id: "1",
+    text: "A".repeat(270) + "… https://t.co/xyz",
+    entities: { urls: [{ url: "https://t.co/xyz", expanded_url: "https://x.com/u/status/1/photo/1", media_key: "3_1" }] },
+    note_tweet: { text: full, entities: { urls: [{ url: "https://t.co/abc", expanded_url: "https://example.com" }] } },
+  });
+  assert.equal(text, "A".repeat(300) + " https://example.com");
+});
+
 test("CRC response is HMAC-SHA256(client secret, crc_token) base64 with sha256= prefix", () => {
   const token = "a".repeat(48);
   const expected = "sha256=" + crypto.createHmac("sha256", SECRET).update(token).digest("base64");
