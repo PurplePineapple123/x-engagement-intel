@@ -12,6 +12,12 @@ import { outcomeAction, setReviewAction, userVerdictAction } from "@/app/actions
 
 export interface AudienceItem {
   enrichment?: string | null;
+  /** Engagement trail across all of your posts. */
+  trail_posts?: number;
+  trail_replies?: number;
+  trail_quotes?: number;
+  first_seen?: string | null;
+  last_seen?: string | null;
   writes?: { type: string; text: string; id: string | null; post: string }[] | null;
   account_id: string;
   username: string;

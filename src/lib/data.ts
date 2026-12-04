@@ -307,6 +307,92 @@ export async function importEngagement(postId: string) {
   return result.engaged.length;
 }
 
+// ---------- engagement trail ----------
+
+/**
+ * Per-person totals across one owner's posts. Likes carry no timestamp on X, so "when" falls back
+ * to the date of the post they engaged with.
+ * ownerParam / modeParam are SQL placeholders such as "$1".
+ */
+export const TRAIL_SQL = (ownerParam: string, modeParam?: string) => `
+  SELECT e.account_id,
+    COUNT(DISTINCT e.post_id)::int AS trail_posts,
+    COUNT(*) FILTER (WHERE e.type = 'like')::int AS trail_likes,
+    COUNT(*) FILTER (WHERE e.type = 'reply')::int AS trail_replies,
+    COUNT(*) FILTER (WHERE e.type = 'repost')::int AS trail_reposts,
+    COUNT(*) FILTER (WHERE e.type = 'quote')::int AS trail_quotes,
+    MIN(COALESCE(e.occurred_at, tp.created_at)) AS first_seen,
+    MAX(COALESCE(e.occurred_at, tp.created_at)) AS last_seen
+  FROM engagements e JOIN posts tp ON tp.id = e.post_id AND tp.owner_id = ${ownerParam}${modeParam ? ` AND tp.source = ${modeParam}` : ""}
+  GROUP BY e.account_id`;
+
+export interface TrailEvent {
+  post_id: string;
+  post_text: string;
+  post_url: string;
+  post_created_at: string;
+  post_source: DataMode;
+  type: EngagementType;
+  occurred_at: string | null;
+  content: string | null;
+  ref_post_id: string | null;
+}
+
+export interface Person {
+  account_id: string;
+  username: string;
+  name: string | null;
+  bio: string | null;
+  website: string | null;
+  avatar_url: string | null;
+  followers: number | null;
+  verified: number;
+  protected: number;
+  source: DataMode;
+  ai_verdict: string | null;
+  ai_score: number | null;
+  ai_role: string | null;
+  ai_company: string | null;
+  ai_reason: string | null;
+  user_verdict: string | null;
+  scored_at: string | null;
+  trail_posts: number;
+  trail_likes: number;
+  trail_replies: number;
+  trail_reposts: number;
+  trail_quotes: number;
+  first_seen: string | null;
+  last_seen: string | null;
+  /** Every engagement on the signed-in user's posts, newest first. */
+  events: TrailEvent[];
+}
+
+/** One person's engagement trail with the signed-in user. Null if they never engaged with this user's posts. */
+export async function getPerson(accountId: string, businessId: number): Promise<Person | null> {
+  const owner = await me();
+  const events = await q<TrailEvent>(
+    `SELECT e.post_id, p.text AS post_text, p.url AS post_url, p.created_at AS post_created_at, p.source AS post_source,
+       e.type, e.occurred_at, e.content, e.ref_post_id
+     FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $2
+     WHERE e.account_id = $1
+     ORDER BY COALESCE(e.occurred_at, p.created_at) DESC, p.created_at DESC,
+       CASE e.type WHEN 'reply' THEN 0 WHEN 'quote' THEN 1 WHEN 'repost' THEN 2 ELSE 3 END`,
+    [accountId, owner],
+  );
+  if (!events.length) return null;
+  const row = await one<Omit<Person, "events">>(
+    `WITH trail AS (${TRAIL_SQL("$3")})
+     SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.source,
+       s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict, s.scored_at,
+       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen
+     FROM accounts a JOIN trail t ON t.account_id = a.id
+     LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
+     WHERE a.id = $1`,
+    [accountId, businessId, owner],
+  );
+  return row ? { ...row, events } : null;
+}
+
 // ---------- audience review ----------
 
 export interface AudienceRow {
@@ -340,6 +426,14 @@ export interface AudienceRow {
   writes: Write[] | null;
   /** Latest enrichment result (JSON text of src/lib/enrichment.ts Enrichment), if any. */
   enrichment: string | null;
+  /** Engagement trail across all of the signed-in user's posts (not just the one being viewed). */
+  trail_posts: number;
+  trail_likes: number;
+  trail_replies: number;
+  trail_reposts: number;
+  trail_quotes: number;
+  first_seen: string | null;
+  last_seen: string | null;
 }
 
 export interface Write {
@@ -360,7 +454,8 @@ export async function audience(opts: { businessId: number; postId?: string; mode
     where += " AND e.post_id = $5";
   }
   return q<AudienceRow>(
-    `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.fetched_at, a.source,
+    `WITH trail AS (${TRAIL_SQL("$4", "$3")})
+     SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.fetched_at, a.source,
        string_agg(DISTINCT e.type, ',') AS types, string_agg(DISTINCT e.post_id, ',') AS post_ids,
        (a.source = 'live' AND now() - a.fetched_at::timestamptz > make_interval(days => $1::int))::int AS stale,
        r.classification, r.status, r.notes,
@@ -369,6 +464,8 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        jsonb_agg(DISTINCT jsonb_build_object('type', e.type, 'text', e.content, 'id', e.ref_post_id, 'post', e.post_id))
          FILTER (WHERE e.content IS NOT NULL) AS writes,
        en.data AS enrichment,
+       COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
+       COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities
      FROM accounts a
@@ -377,8 +474,10 @@ export async function audience(opts: { businessId: number; postId?: string; mode
      LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      LEFT JOIN enrichments en ON en.account_id = a.id AND en.business_id = $2
+     LEFT JOIN trail t ON t.account_id = a.id
      WHERE ${where}
-     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data
+     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data,
+       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );

@@ -31,7 +31,7 @@ export function Sidebar(props: {
       </div>
       <nav className="flex flex-col gap-0.5">
         {nav.map(({ href, label, icon: Icon }) => {
-          const active = href === "/" ? path === "/" || path.startsWith("/posts") : path.startsWith(href);
+          const active = href === "/" ? path === "/" || path.startsWith("/posts") : path.startsWith(href) || (href === "/audience" && path.startsWith("/people"));
           return (
             <Link
               key={href}
