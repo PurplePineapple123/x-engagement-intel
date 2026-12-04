@@ -604,6 +604,7 @@ export function LeadList({
                 setQ(e.target.value);
               }}
               placeholder="Search name, role, company, bio"
+              data-list-search
               className="h-8 w-full rounded-lg border border-border bg-card pr-8 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
             />
             {q && (
@@ -619,6 +620,7 @@ export function LeadList({
                 <X className="size-3.5" />
               </button>
             )}
+            {!q && <kbd className="pointer-events-none absolute top-1/2 right-2.5 hidden -translate-y-1/2 font-sans text-[11px] text-muted-foreground sm:block">⌘K</kbd>}
           </label>
           <span className="px-1 text-xs text-muted-foreground tabular-nums">
             {visible.length} {visible.length === 1 ? "person" : "people"}
@@ -660,7 +662,7 @@ export function LeadList({
         >
           <div
             role="row"
-            className="sticky top-12 z-[5] hidden items-center rounded-t-lg border-b border-border bg-[#fafbfc] text-[11px] font-medium tracking-wide text-muted-foreground uppercase lg:grid lg:grid-cols-[36px_minmax(200px,1.15fr)_minmax(0,1.6fr)_140px_minmax(150px,0.8fr)_72px]"
+            className="sticky top-12 z-[5] hidden items-center rounded-t-lg border-b border-border bg-[#fafbfc] text-[11px] font-medium tracking-wide text-muted-foreground uppercase lg:grid lg:grid-cols-[36px_minmax(190px,1.1fr)_minmax(0,1.45fr)_168px_minmax(220px,1fr)_56px]"
           >
             <div role="columnheader" className="grid place-items-center py-2">
               <input
@@ -707,7 +709,7 @@ export function LeadList({
                 }}
                 aria-current={on || undefined}
                 className={cn(
-                  "group/lead group relative grid cursor-pointer grid-cols-[36px_minmax(0,1fr)] items-start border-b border-border/70 transition-colors last:rounded-b-lg last:border-b-0 lg:grid-cols-[36px_minmax(200px,1.15fr)_minmax(0,1.6fr)_140px_minmax(150px,0.8fr)_72px] lg:items-center",
+                  "group/lead group relative grid cursor-pointer grid-cols-[36px_minmax(0,1fr)] items-start border-b border-border/70 transition-colors last:rounded-b-lg last:border-b-0 lg:grid-cols-[36px_minmax(190px,1.1fr)_minmax(0,1.45fr)_168px_minmax(220px,1fr)_56px] lg:items-center",
                   on ? "bg-sky-50/80 shadow-[inset_2px_0_0_var(--color-sky-600)]" : selected.has(r.account_id) ? "bg-sky-50/40" : "hover:bg-muted/40",
                 )}
               >
@@ -957,7 +959,7 @@ function ContactCell({ r, e, enrich }: { r: AudienceItem; e: EnrichmentView | nu
   const site = websiteFor(r);
   const host = site && domainOf(site);
   const s = e ? emailState(e) : null;
-  if (s && s.email !== null) return <EmailChip s={s} />;
+  if (s && s.email !== null) return <EmailChip s={s} stack />;
   const domain = e?.domain ?? host ?? null;
   const canFind = enrich && r.source === "live" && !r.protected && (!s || canFindEmail(s, domain, e));
   return (

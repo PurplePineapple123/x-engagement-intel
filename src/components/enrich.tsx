@@ -340,8 +340,16 @@ export function FindFieldButton({ id, field, config, enriched, inbox }: { id: st
 }
 
 /** The email with Copy and Email buttons. */
-export function EmailChip({ s, className }: { s: Extract<EmailState, { email: string }>; className?: string }) {
+export function EmailChip({ s, className, stack }: { s: Extract<EmailState, { email: string }>; className?: string; stack?: boolean }) {
   const [copied, setCopied] = useState(false);
+  // In a narrow table cell, "company inbox" goes on its own line so the address keeps the room.
+  if (stack && s.kind === "inbox")
+    return (
+      <span className="flex max-w-full min-w-0 flex-col items-start gap-0.5">
+        <EmailChip s={{ ...s, kind: "found" }} className={className} />
+        <span className="pl-1 text-[11px] text-muted-foreground">Company inbox</span>
+      </span>
+    );
   return (
     <span className={cn("inline-flex max-w-full items-center overflow-hidden rounded-full border border-border bg-card text-xs", className)}>
       <button
@@ -352,7 +360,8 @@ export function EmailChip({ s, className }: { s: Extract<EmailState, { email: st
           setTimeout(() => setCopied(false), 1500);
         }}
         className="inline-flex h-7 min-w-0 items-center gap-1.5 px-2.5 font-medium hover:bg-muted"
-        title={copied ? "Copied" : `Copy${s.score != null ? ` · Hunter confidence ${s.score}` : ""}`}
+        title={copied ? "Copied" : `${s.email} · click to copy${s.score != null ? ` · Hunter confidence ${s.score}` : ""}`}
+        data-tip={copied ? "Copied" : `${s.email} · click to copy`}
       >
         {copied ? <Check className="size-3 shrink-0 text-emerald-600" /> : <Copy className="size-3 shrink-0 text-muted-foreground" />}
         <span className="truncate">{s.email}</span>
