@@ -1047,11 +1047,18 @@ test("guided first run: new accounts start un-onboarded, draft the ICP from thei
     // Sample posts share ids across accounts (the first test account owns them), so check suggestions there.
     m.session.setUserForTests("42");
     const s = await ob.firstSync();
-    m.session.setUserForTests("77");
     assert.ok(s.synced > 0 && s.total >= s.synced);
     assert.ok(s.posts.length > 0 && s.posts.length <= 3);
     assert.ok(s.posts.every((p) => p.likes + p.replies + p.reposts > 0), "only posts with engagement are suggested");
     assert.ok(s.posts[0].scanUsd > 0);
+    // The example business is about subscription payments: an on-topic post beats a more-liked sunset photo.
+    assert.ok(!/sunset/i.test(s.posts[0].text), "an off-topic post is not suggested first");
+    const terms = ob.topicTerms(await m.data.activeBusiness());
+    assert.ok(ob.topicRelevance(s.posts[0].text, terms) > 0);
+    m.session.setUserForTests("77");
+    const fieldnote = ob.topicTerms({ name: "Fieldnote", product_description: "Records customer calls for product teams.", icp: "Startups running user interviews.", industries: ["B2B SaaS"], buyer_roles: ["Product manager"], enrich_keywords: "discovery, interviews" });
+    assert.equal(ob.topicRelevance("Austin sunsets never get old.", fieldnote), 0);
+    assert.ok(ob.topicRelevance("What I learned from 40 user interviews and discovery calls", fieldnote) > 0.5);
 
     await ob.finishOnboarding();
     assert.ok((await m.session.loadUser("77"))!.onboarded_at);
