@@ -57,6 +57,13 @@ export interface Usage {
   events: number;
 }
 
+export interface PostCounts {
+  likes: number;
+  reposts: number;
+  quotes: number;
+  replies: number;
+}
+
 export interface EngagementFetchResult {
   engaged: EngagedProfile[];
   /** Per engagement type: how many accounts the API made available vs. the public total. */
@@ -80,7 +87,9 @@ export interface EngagementSource {
    * Everyone who engaged with a post. `dbPostId` is the app's id for the post (used to attribute costs);
    * it defaults to "x:<id>" for the user's own posts.
    */
-  engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress): Promise<EngagementFetchResult>;
+  engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress, skip?: ReadonlySet<EngagementType>): Promise<EngagementFetchResult>;
+  /** A post's current public counts, for any author. Used to skip lists that haven't changed since the last scan. */
+  metrics(id: string, dbPostId?: string): Promise<PostCounts | null>;
   /** A public account by handle (competitor tracking). Null if it doesn't exist. */
   userByUsername(username: string): Promise<PlatformProfile | null>;
   /** Accounts whose name, handle or bio match `query` (X user search). Billed per account returned. */
