@@ -10,7 +10,7 @@ import { getConnection } from "./platforms/x/oauth";
 import { requireUser } from "./session";
 import { bioHandles } from "./web";
 import { parsePostId } from "./platforms/x/map";
-import type { EngagedProfile, EngagementSource, EngagementType, PlatformPost, PlatformProfile } from "./platforms/types";
+import type { EngagedProfile, EngagementFetchResult, EngagementSource, EngagementType, PlatformPost, PlatformProfile, PostCounts } from "./platforms/types";
 import type { Queryable } from "./db";
 
 // ---------- mode ----------
@@ -406,7 +406,10 @@ export type ImportProgress = (p: { step: EngagementType; counts: Partial<Record<
  * post's lead list fills in while the scan is still running; `onProgress` reports each step.
  */
 export async function importEngagement(postId: string, onProgress?: ImportProgress) {
-  const row = await one<PostRow & { author_id: string; owner_id: string | null }>("SELECT * FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]);
+  const row = await one<PostRow & { author_id: string; owner_id: string | null; scanned_counts: string | null }>(
+    "SELECT * FROM posts WHERE id = $1 AND owner_id = $2",
+    [postId, await me()],
+  );
   if (!row) throw new Error("Unknown post.");
   if (row.source === "live" && !gates.liveEngagement()) {
     throw new Error("Live engagement retrieval is disabled (X_LIVE_ENGAGEMENT=off) until X confirms the use case.");
@@ -434,6 +437,24 @@ export async function importEngagement(postId: string, onProgress?: ImportProgre
     if (row.owner_id) house.add(row.owner_id);
   }
   const keep = (list: EngagedProfile[]) => (house ? list.filter((e) => !house.has(e.profile.platformUserId)) : list);
+  // Rescan of a live post: read its current counts first (one post read) and skip every list whose count
+  // hasn't grown since the last scan. Those people are already stored, so re-reading them would only re-bill.
+  const skip = new Set<EngagementType>();
+  let counted: PostCounts | null = null;
+  if (row.source === "live") {
+    counted = await s.metrics(row.platform_post_id, postId).catch(() => null);
+    if (counted) {
+      await q("UPDATE posts SET likes = $2, reposts = $3, quotes = $4, replies = $5 WHERE id = $1", [postId, counted.likes, counted.reposts, counted.quotes, counted.replies]);
+      Object.assign(post, counted);
+      const before = row.engagement_fetched_at && row.scanned_counts ? (JSON.parse(row.scanned_counts) as PostCounts) : null;
+      if (before) {
+        if (counted.likes <= before.likes) skip.add("like");
+        if (counted.reposts <= before.reposts) skip.add("repost");
+        if (counted.quotes <= before.quotes) skip.add("quote");
+        if (counted.replies <= before.replies) skip.add("reply");
+      }
+    }
+  }
   const via = row.source === "live" ? "historical_lookup" : "synthetic";
   const counts: Partial<Record<EngagementType, number>> = {};
   const people = new Set<string>();
@@ -445,10 +466,16 @@ export async function importEngagement(postId: string, onProgress?: ImportProgre
     counts[step] = (counts[step] ?? 0) + fresh.length;
     for (const e of fresh) people.add(e.profile.platformUserId);
     await onProgress?.({ step, counts: { ...counts }, found: people.size });
-  });
+  }, skip);
   if (row.source === "live") await snapshotBalance("after scan", { force: true });
+  // Lists skipped as unchanged keep what the last scan said about them.
+  if (skip.size && row.coverage) {
+    const prev = JSON.parse(row.coverage) as EngagementFetchResult["coverage"];
+    for (const t of skip) if (prev[t]) result.coverage[t] = prev[t];
+  }
   // Pages were stored as they came; this marks the post scanned, with its coverage.
   await storeEngagement(postId, [], row.source, via, result.coverage);
+  if (counted) await q("UPDATE posts SET scanned_counts = $2 WHERE id = $1", [postId, JSON.stringify(counted)]);
   return keep(result.engaged).length;
 }
 

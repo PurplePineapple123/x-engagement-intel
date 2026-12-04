@@ -172,6 +172,27 @@ test("live engagement is blocked by the gate, and when enabled makes exactly one
   }
 });
 
+test("live rescan skips unchanged lists and the reply search leaves out the author", async () => {
+  await connect();
+  const src = new m.live.LiveXSource();
+  const post = { platformPostId: "6666", authorId: "42", text: "t", url: "u", createdAt: new Date(Date.now() - 864e5).toISOString(), impressions: 1, likes: 10, replies: 3, reposts: 2, quotes: 0 };
+  process.env.X_LIVE_ENGAGEMENT = "on";
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    calls.push(decodeURIComponent(String(url)));
+    return new Response(JSON.stringify({ data: [], meta: { result_count: 0 } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await src.engagement(post, undefined, undefined, new Set(["like", "repost"] as const));
+    assert.equal(calls.length, 1, "only the reply search runs");
+    assert.match(calls[0], /search\/recent\?query=conversation_id:6666\+is:reply\+-from:42/);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env.X_LIVE_ENGAGEMENT = "off";
+  }
+});
+
 test("live post lookup refuses posts authored by other accounts", async () => {
   process.env.X_LIVE_OWN_READS = "on";
   const realFetch = globalThis.fetch;

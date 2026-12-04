@@ -399,6 +399,9 @@ CREATE TABLE IF NOT EXISTS model_compares (
   result TEXT,
   error TEXT
 );
+-- The post's public counts at its last live scan (JSON {likes,reposts,quotes,replies}). Rescans re-read a list
+-- only when its count moved since then, so an unchanged post costs one cheap counts read instead of a full scan.
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS scanned_counts TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS x_website TEXT;
 -- x_bio is their X bio, a hint for who their competitors are.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS x_bio TEXT;
