@@ -289,12 +289,64 @@ export class SyntheticXSource implements EngagementSource {
     return SYNTHETIC_POSTS.find((p) => p.platformPostId === id) ?? null;
   }
 
-  async engagement(post: PlatformPost): Promise<EngagementFetchResult> {
+  async userByUsername(username: string): Promise<PlatformProfile | null> {
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/by/username/:username", status: 200, usage: { userReads: 1 } });
+    const h = username.toLowerCase();
+    const n = [...h].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 100000;
+    return {
+      platformUserId: String(4000000000000000000n + BigInt(n)),
+      username: h,
+      name: h.replace(/[_\d]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim() || h,
+      bio: "Demo competitor account (synthetic data).",
+      website: null,
+      avatarUrl: null,
+      followers: 5000 + (n % 90000),
+      verified: n % 3 === 0,
+      protected: false,
+    };
+  }
+
+  async userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]> {
+    const r = rng(Number(user.platformUserId.slice(-6)));
+    const texts = [
+      "We just shipped our biggest update of the year. Here's what changed and why.",
+      "Hot take: most subscription apps lose more revenue to failed payments than to cancellations.",
+      "Thank you to the 10,000 teams now using us every day.",
+      "Hiring: senior growth engineer. Remote friendly. DM me.",
+      "The pricing page experiment that lifted our trial-to-paid by 18%.",
+      "Customer story: how a 12-person app studio cut churn in half.",
+      "Our founder on what we got wrong in year one.",
+      "Black Friday numbers are in. Thread below.",
+    ];
+    const end = until ? until.getTime() : NOW;
+    const posts: PlatformPost[] = [];
+    for (let i = 0; i < Math.min(limit, 12); i++) {
+      const created = new Date(end - (i * 1.6 + r() * 1.2 + 0.2) * 86_400_000);
+      const likes = Math.round(40 + r() ** 2 * 900);
+      const id = (BigInt(user.platformUserId.slice(-6)) * 1000000000000n + BigInt(Math.floor(created.getTime() / 1000))).toString();
+      posts.push({
+        platformPostId: id,
+        authorId: user.platformUserId,
+        text: texts[(i + Math.floor(r() * texts.length)) % texts.length],
+        url: `https://x.com/${user.username}/status/${id}`,
+        createdAt: created.toISOString(),
+        impressions: likes * Math.round(40 + r() * 60),
+        likes,
+        replies: Math.round(likes * (0.03 + r() * 0.08)),
+        reposts: Math.round(likes * (0.02 + r() * 0.06)),
+        quotes: Math.round(likes * r() * 0.02),
+      });
+    }
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/tweets", status: 200, usage: { postReads: posts.length } });
+    return posts;
+  }
+
+  async engagement(post: PlatformPost, dbPostId?: string): Promise<EngagementFetchResult> {
     const sp = SYNTHETIC_POSTS.find((p) => p.platformPostId === post.platformPostId);
     const category = sp?.category ?? null;
     const seed = Number(post.platformPostId.slice(-4));
     const seen = new Set<string>();
-    const pid = `x:${post.platformPostId}`;
+    const pid = dbPostId ?? `x:${post.platformPostId}`;
     const ageDays = (NOW - new Date(post.createdAt).getTime()) / 86_400_000;
 
     const visible = (n: number, s: number) => sampleEngagers(category, n, seed + s, seen).filter((a) => !a.protected);

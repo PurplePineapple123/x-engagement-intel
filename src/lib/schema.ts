@@ -253,6 +253,25 @@ CREATE TABLE IF NOT EXISTS removed_leads (
 );
 -- When on, a removed person who later replies or quotes is flagged as "re-engaged" instead of staying silently hidden.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS resurface_removed INTEGER NOT NULL DEFAULT 1;
+-- Competitor tracking: other brands' and founders' X accounts whose posts the user scans for leads.
+-- Their posts live in posts with competitor_id set (id "cx:<owner>:<post id>", so two users can track the same account).
+CREATE TABLE IF NOT EXISTS competitors (
+  id SERIAL PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  platform_user_id TEXT NOT NULL,
+  username TEXT NOT NULL,
+  name TEXT,
+  bio TEXT,
+  avatar_url TEXT,
+  followers INTEGER,
+  company TEXT,
+  source TEXT NOT NULL,
+  added_at TEXT NOT NULL DEFAULT ${NOW},
+  posts_synced_at TEXT,
+  UNIQUE (owner_id, platform_user_id, source)
+);
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS competitor_id INTEGER REFERENCES competitors(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_posts_competitor ON posts(competitor_id);
 
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);

@@ -12,6 +12,8 @@ import { outcomeAction, setReviewAction, userVerdictAction } from "@/app/actions
 
 export interface AudienceItem {
   enrichment?: string | null;
+  /** Competitor handles (comma list) whose posts they engaged with. */
+  via?: string | null;
   /** Engagement trail across all of your posts. */
   trail_posts?: number;
   trail_replies?: number;

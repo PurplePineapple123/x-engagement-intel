@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Building2, FileText, LogOut, Plug, UserPlus, Users } from "lucide-react";
+import { BarChart3, Building2, Crosshair, FileText, LogOut, Plug, UserPlus, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
 
 const NAV = [
   { href: "/", label: "Posts", icon: FileText },
   { href: "/audience", label: "All leads", icon: Users },
+  { href: "/competitors", label: "Competitors", icon: Crosshair },
   { href: "/economics", label: "Economics", icon: BarChart3 },
   { href: "/business", label: "Business & ICP", icon: Building2 },
   { href: "/connect", label: "Connection & compliance", icon: Plug },
@@ -31,7 +32,12 @@ export function Sidebar(props: {
       </div>
       <nav className="flex flex-col gap-0.5">
         {nav.map(({ href, label, icon: Icon }) => {
-          const active = href === "/" ? path === "/" || path.startsWith("/posts") : path.startsWith(href) || (href === "/audience" && path.startsWith("/people"));
+          // Competitor posts open on /posts/cx:… and belong to the Competitors section.
+          const compPost = /^\/posts\/cx(:|%3A)/i.test(path);
+          const active =
+            href === "/"
+              ? path === "/" || (path.startsWith("/posts") && !compPost)
+              : path.startsWith(href) || (href === "/audience" && path.startsWith("/people")) || (href === "/competitors" && compPost);
           return (
             <Link
               key={href}

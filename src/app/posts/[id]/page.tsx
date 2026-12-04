@@ -5,7 +5,7 @@ import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { ScoreButton } from "@/components/score-button";
 import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
-import { activeBusiness, audience, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
+import { activeBusiness, audience, competitorLikesReadable, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
@@ -27,7 +27,8 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const aiOn = gates.autoQualification();
   const summary = await scoreSummary(post.id, biz.id);
   const scoredAny = summary.qualified + summary.maybe + summary.not > 0;
-  const estimate = previewEngagementImport(post);
+  const isCompetitor = Boolean(post.competitor_id);
+  const estimate = previewEngagementImport(post, isCompetitor ? await competitorLikesReadable(post.source) : null);
   const expectedPeople = estimate.lines.reduce((n, l) => n + l.userReads, 0);
   const analysed = Boolean(post.engagement_fetched_at);
   const me = await currentUser();
@@ -53,8 +54,11 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
 
   return (
     <div className="mx-auto max-w-6xl px-8 py-6">
-      <Link href="/" className="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" /> Posts
+      <Link
+        href={isCompetitor ? `/competitors?c=${post.competitor_id}` : "/"}
+        className="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="size-4" /> {isCompetitor ? "Competitors" : "Posts"}
       </Link>
 
       {/* One compact card: the post on the left, its thumbnail on the right, then results and every action in a single bar. */}
@@ -62,7 +66,11 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
         <div className="flex gap-4 px-4 pt-3 pb-2.5">
           <div className="min-w-0 flex-1">
             <Tweet
-              author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
+              author={
+                isCompetitor
+                  ? { name: post.comp_name, username: post.comp_username ?? "competitor", avatarUrl: post.comp_avatar }
+                  : { name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }
+              }
               text={post.text}
               createdAt={post.created_at}
               url={post.source === "live" ? post.url : null}
@@ -93,6 +101,12 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
             </a>
           )}
         </div>
+        {isCompetitor && (
+          <div className="border-t border-border bg-violet-500/5 px-4 py-1.5 text-xs text-violet-800">
+            Competitor post{post.comp_company ? ` · ${post.comp_company}` : ""}. People found here are marked &ldquo;via @{post.comp_username}&rdquo; in All leads.
+            {analysed && coverage?.like && post.likes > 0 && ` X returned ${coverage.like.accessible} of ${compact(post.likes)} likers.`}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border bg-muted/30 px-4 py-2">
           {analysed ? (

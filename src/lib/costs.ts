@@ -118,13 +118,30 @@ export async function assertWithinBudget(estimateUsd: number) {
 }
 
 /** Worst-case estimate for importing engagement on one post. */
-export function estimateEngagementImport(p: { likes: number; reposts: number; quotes: number; replies: number; createdAt: string }) {
-  const likers = Math.min(p.likes, X_PRICING.likingUsersCap);
+export function estimateEngagementImport(p: {
+  likes: number;
+  reposts: number;
+  quotes: number;
+  replies: number;
+  createdAt: string;
+  /** Someone else's post. likesReadable: what earlier competitor scans showed (null = not known yet). */
+  competitor?: { likesReadable: boolean | null };
+}) {
+  const noLikes = p.competitor?.likesReadable === false;
+  const likers = noLikes ? 0 : Math.min(p.likes, X_PRICING.likingUsersCap);
   const reposters = p.reposts;
   const ageDays = (Date.now() - new Date(p.createdAt).getTime()) / 86_400_000;
   const repliesSearchable = ageDays <= X_PRICING.recentSearchDays ? p.replies : 0;
   const lines = [
-    { label: `Likers (GET liking_users, max ${X_PRICING.likingUsersCap})`, userReads: likers, postReads: 0 },
+    {
+      label: noLikes
+        ? "Likers: X hasn't shared likers on others' posts so far (free if empty)"
+        : p.competitor && p.competitor.likesReadable == null
+          ? `Likers (max ${X_PRICING.likingUsersCap}; X may not share them on others' posts, and empty costs nothing)`
+          : `Likers (GET liking_users, max ${X_PRICING.likingUsersCap})`,
+      userReads: likers,
+      postReads: 0,
+    },
     { label: "Reposters (GET retweeted_by)", userReads: reposters, postReads: 0 },
     { label: "Quote posts + authors (GET quote_tweets)", userReads: p.quotes, postReads: p.quotes },
     {

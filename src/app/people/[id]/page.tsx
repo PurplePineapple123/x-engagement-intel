@@ -26,16 +26,22 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
   // Group the events by the post they were on; events are already newest first.
   const posts = groupByPost(p.events);
 
-  const first = p.first_seen ? new Date(p.first_seen).getTime() : null;
-  const last = p.last_seen ? new Date(p.last_seen).getTime() : null;
+  // Tiles cover everything they engaged with: your posts and the competitor posts you scanned.
+  const when = p.events.map((e) => new Date(e.occurred_at ?? e.post_created_at).getTime());
+  const first = when.length ? Math.min(...when) : null;
+  const last = when.length ? Math.max(...when) : null;
+  const count = (t: string) => p.events.filter((e) => e.type === t).length;
+  const t = { likes: count("like"), replies: count("reply"), reposts: count("repost"), quotes: count("quote") };
+  const compPosts = posts.filter((evs) => evs[0].comp_username).length;
   const spanDays = first && last ? Math.round((last - first) / DAY) : 0;
-  const cadence = p.trail_posts > 1 && spanDays > 0 ? Math.max(1, Math.round(spanDays / (p.trail_posts - 1))) : null;
+  const cadence = posts.length > 1 && spanDays > 0 ? Math.max(1, Math.round(spanDays / (posts.length - 1))) : null;
   const sinceLast = last ? daysSince(last) : null;
   const verdict = p.user_verdict ?? p.ai_verdict;
   const months = monthly(posts.map((evs) => evs[0]));
   const u = await currentUser();
   const owner = { name: u?.name ?? null, username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
   const person = { name: p.name, username: p.username, avatarUrl: p.avatar_url };
+  const viaCompetitors = [...new Set(p.events.map((e) => e.comp_username).filter((x): x is string => Boolean(x)))];
 
   return (
     <div className="mx-auto max-w-4xl px-8 py-6">
@@ -82,6 +88,17 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
             You removed this lead on {fmtDate(p.removed_at)}. They&apos;re hidden from your lists and skipped on rescans.
           </p>
         )}
+        {viaCompetitors.length > 0 && (
+          <p className="mt-3 text-xs text-muted-foreground">
+            Engaged with competitor{viaCompetitors.length === 1 ? "" : "s"}{" "}
+            {viaCompetitors.map((h, i) => (
+              <span key={h}>
+                {i > 0 && ", "}
+                <span className="font-medium text-violet-700">@{h}</span>
+              </span>
+            ))}
+          </p>
+        )}
         {p.ai_reason && (
           <p className="mt-4 rounded-lg bg-muted px-4 py-3 text-sm">
             <span className="font-medium">Why: </span>
@@ -92,23 +109,27 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
       </section>
 
       <section className="my-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile label="Posts engaged" value={String(p.trail_posts)} sub={posts.length > 1 ? "Repeat engager" : "First time"} />
+        <Tile
+          label="Posts engaged"
+          value={String(posts.length)}
+          sub={compPosts ? `${posts.length - compPosts} yours · ${compPosts} competitor` : posts.length > 1 ? "Repeat engager" : "First time"}
+        />
         <Tile
           label="Engagements"
-          value={String(p.trail_likes + p.trail_replies + p.trail_reposts + p.trail_quotes)}
+          value={String(p.events.length)}
           sub={[
-            p.trail_replies && `${p.trail_replies} repl${p.trail_replies === 1 ? "y" : "ies"}`,
-            p.trail_quotes && `${p.trail_quotes} quote${p.trail_quotes === 1 ? "" : "s"}`,
-            p.trail_reposts && `${p.trail_reposts} repost${p.trail_reposts === 1 ? "" : "s"}`,
-            p.trail_likes && `${p.trail_likes} like${p.trail_likes === 1 ? "" : "s"}`,
+            t.replies && `${t.replies} repl${t.replies === 1 ? "y" : "ies"}`,
+            t.quotes && `${t.quotes} quote${t.quotes === 1 ? "" : "s"}`,
+            t.reposts && `${t.reposts} repost${t.reposts === 1 ? "" : "s"}`,
+            t.likes && `${t.likes} like${t.likes === 1 ? "" : "s"}`,
           ]
             .filter(Boolean)
             .join(" · ")}
         />
-        <Tile label="First seen" value={p.first_seen ? fmtDate(p.first_seen) : "—"} sub={spanDays ? `${spanDays}-day span` : undefined} />
+        <Tile label="First seen" value={first ? fmtDate(new Date(first).toISOString()) : "—"} sub={spanDays ? `${spanDays}-day span` : undefined} />
         <Tile
           label="Last seen"
-          value={p.last_seen ? fmtDate(p.last_seen) : "—"}
+          value={last ? fmtDate(new Date(last).toISOString()) : "—"}
           sub={[sinceLast != null && (sinceLast === 0 ? "today" : `${sinceLast}d ago`), cadence && `about every ${cadence}d`].filter(Boolean).join(" · ")}
         />
       </section>

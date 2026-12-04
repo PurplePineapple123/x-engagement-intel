@@ -2,7 +2,7 @@ import "server-only";
 import { env, gates } from "@/lib/config";
 import { ENGAGER_USER_UNIT, X_PRICING } from "./pricing";
 import { MEDIA_PARAMS, POST_FIELDS, USER_FIELDS } from "./fields";
-import { len, xGet, type XResponse } from "./client";
+import { len, xGet, XApiError, type XResponse } from "./client";
 import { mapPost, mapUser, type XMedia, type XPost, type XUser } from "./map";
 import { getConnection } from "./oauth";
 import type { EngagedProfile, EngagementFetchResult, EngagementSource, PlatformPost, PlatformProfile } from "../types";
@@ -84,10 +84,52 @@ export class LiveXSource implements EngagementSource {
     return mapPost(r.data, c.username, (r.includes?.media ?? []) as XMedia[]);
   }
 
-  async engagement(post: PlatformPost): Promise<EngagementFetchResult> {
+  async userByUsername(username: string): Promise<PlatformProfile | null> {
+    requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
+    await this.conn();
+    try {
+      const r = await xGet<XUser>(`/users/by/username/${encodeURIComponent(username)}`, { "user.fields": USER_FIELDS }, {
+        maxCostUsd: X_PRICING.userRead,
+        bill: "user",
+        note: "competitor lookup",
+      });
+      return r.data ? mapUser(r.data) : null;
+    } catch (e) {
+      if (e instanceof XApiError && (e.status === 404 || e.status === 400)) return null;
+      throw e;
+    }
+  }
+
+  async userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]> {
+    requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
+    await this.conn();
+    const out: PlatformPost[] = [];
+    let token: string | undefined;
+    do {
+      const max = Math.min(Math.max(limit - out.length, 5), 100);
+      const r = await xGet<XPost[]>(
+        `/users/${user.platformUserId}/tweets`,
+        {
+          max_results: String(max),
+          exclude: "retweets,replies",
+          "post.fields": POST_FIELDS,
+          ...MEDIA_PARAMS,
+          end_time: until?.toISOString(),
+          pagination_token: token,
+        },
+        { maxCostUsd: max * (X_PRICING.postRead + X_PRICING.mediaRead), bill: "post", note: `competitor posts @${user.username}` },
+      );
+      const media = (r.includes?.media ?? []) as XMedia[];
+      out.push(...(r.data ?? []).map((p) => mapPost(p, user.username, media)));
+      token = r.meta?.next_token;
+    } while (token && out.length < limit);
+    return out.slice(0, limit);
+  }
+
+  async engagement(post: PlatformPost, dbPostId?: string): Promise<EngagementFetchResult> {
     requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
     const id = post.platformPostId;
-    const pid = `x:${id}`;
+    const pid = dbPostId ?? `x:${id}`;
     const engaged: EngagedProfile[] = [];
 
     // Likers: hard-capped at 100 per post by X. One request, no attempt to go beyond it.
