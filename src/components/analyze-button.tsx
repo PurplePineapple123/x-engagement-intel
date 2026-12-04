@@ -31,9 +31,11 @@ export function AnalyzeButton(props: {
   prominent?: boolean;
   /** Posts list row: fixed-width primary action plus an icon-only refresh. */
   compact?: boolean;
+  /** Open the cost estimate straight away (arriving from the first-run "Scan this post"). */
+  autoOpen?: boolean;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(props.autoOpen));
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
   const href = `/posts/${encodeURIComponent(props.postId)}`;

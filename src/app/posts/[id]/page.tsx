@@ -64,7 +64,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
       </Link>
 
       {/* The post as X shows it, with one summary line and the post's actions as its footer. */}
-      <section className="overflow-hidden rounded-2xl border border-border bg-card">
+      <section className="rounded-2xl border border-border bg-card">
         <div className="px-5 pt-4 pb-3.5 [&_img]:max-h-[220px]!">
           <XPostCard
             compact
@@ -154,6 +154,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               blockedReason={blockedReason}
               hideReview
               prominent
+              autoOpen={!analysed && (await props.searchParams).scan === "1"}
             />
           </div>
         </div>

@@ -4,6 +4,8 @@ import { recordCall } from "@/lib/costs";
 import { X_API, USER_FIELDS } from "@/lib/platforms/x/fields";
 import { consumeState, exchangeCode, maySignIn, saveUser } from "@/lib/platforms/x/oauth";
 import { mapUser, type XUser } from "@/lib/platforms/x/map";
+import { q } from "@/lib/db";
+import { websiteFor } from "@/lib/web";
 import { NEXT_COOKIE, safeNext, startSession } from "@/lib/session";
 
 /** "Sign in with X": the OAuth callback both signs the person in and stores their X tokens. */
@@ -34,6 +36,8 @@ export async function GET(req: Request) {
     // Refused (blocked, or not invited in invite-only mode): keep nothing of theirs (the token is simply dropped).
     if (!access.ok) return back(`error=${access.reason ?? "not_invited"}&handle=${encodeURIComponent(who.username)}`);
     await saveUser(token, who, access.admin);
+    // Their profile link prefills the company website on the first-run screen.
+    await q("UPDATE users SET x_website = $1 WHERE id = $2", [websiteFor({ website: me.website, bio: me.bio }), who.id]);
     await startSession(who.id);
     const next = safeNext((await cookies()).get(NEXT_COOKIE)?.value);
     const done = NextResponse.redirect(new URL(next ?? "/", req.url));
