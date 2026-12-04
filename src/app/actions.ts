@@ -19,7 +19,6 @@ import {
   syncRecentPosts,
   syncOlderPosts,
   backfillPostMedia,
-  dataMode,
   removeLeads,
   restoreLeads,
   setResurfaceRemoved,
@@ -29,13 +28,13 @@ import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
 import { gates } from "@/lib/config";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { previewIcp, rescoreBusiness, scoreFollowers, scorePost, setUserVerdict, type Flip, type Verdict } from "@/lib/scoring";
+import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type Verdict } from "@/lib/scoring";
 import { proposeEdit, proposeFromWebsite, proposeRecalibration } from "@/lib/icp-ai";
 import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
 import type { Business } from "@/lib/data";
 import { enrichLead, markQueued, type Enrichment } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
-import { checkFollowers, setFollowerDaily } from "@/lib/followers";
+import { setFollowerDaily } from "@/lib/followers";
 import { demoAiOn } from "@/lib/demo-ai";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
@@ -367,15 +366,6 @@ export async function setMonitorAction(postId: string, on: boolean): Promise<Act
   });
 }
 
-export async function checkFollowersAction(limit?: number): Promise<ActionResult> {
-  return run(async () => {
-    const r = await checkFollowers({ limit });
-    const scored = r.scored ? ` Scored ${r.scored} ($${r.aiCost.toFixed(3)} AI).` : "";
-    if (r.first) return `Tracking started with your ${r.read} newest followers.${scored}`;
-    return `${r.newFollowers ? `${r.newFollowers} new follower${r.newFollowers === 1 ? "" : "s"}` : "No new followers"} since the last check.${scored}`;
-  });
-}
-
 export async function setFollowerDailyAction(on: boolean): Promise<ActionResult> {
   return run(async () => {
     await setFollowerDaily(on);
@@ -383,10 +373,3 @@ export async function setFollowerDailyAction(on: boolean): Promise<ActionResult>
   });
 }
 
-export async function scoreFollowersAction(): Promise<ActionResult> {
-  return run(async () => {
-    const u = await requireUser();
-    const s = await scoreFollowers(u.id, await activeBusiness(), await dataMode());
-    return `Scored ${s.scored} followers ($${s.costUsd.toFixed(3)} AI).`;
-  });
-}

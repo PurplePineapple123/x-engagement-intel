@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Bot, Building2, FileText, LogOut, Plug, UserCheck, UserPlus, Users } from "lucide-react";
+import { BarChart3, Bot, Building2, FileText, Loader2, LogOut, Plug, UserCheck, UserPlus, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
+import { runLabel, useFollowerRun } from "./follower-run";
+import type { FollowerRun } from "@/lib/followers";
 
 const NAV = [
   { href: "/", label: "Posts", icon: FileText },
@@ -21,7 +23,9 @@ export function Sidebar(props: {
   businessName: string;
   budget: { limit: number; spent: number; remaining: number };
   user: { username: string; avatar: string | null; admin: boolean; connected: boolean };
+  followerRun?: FollowerRun;
 }) {
+  const { run } = useFollowerRun(props.followerRun);
   const nav = props.user.admin ? [...NAV, { href: "/team", label: "Team", icon: UserPlus }] : NAV;
   const path = usePathname();
   const pct = Math.min(100, (props.budget.spent / props.budget.limit) * 100);
@@ -33,7 +37,8 @@ export function Sidebar(props: {
       </div>
       <nav className="flex flex-col gap-0.5">
         {nav.map(({ href, label, icon: Icon }) => {
-          const active = href === "/" ? path === "/" || path.startsWith("/posts") : path.startsWith(href) || (href === "/audience" && path.startsWith("/people"));
+          const active =
+            href === "/" ? path === "/" || path.startsWith("/posts") : path.startsWith(href) || (href === "/audience" && path.startsWith("/people"));
           return (
             <Link
               key={href}
@@ -45,6 +50,11 @@ export function Sidebar(props: {
             >
               <Icon className="size-4" />
               {label}
+              {href === "/followers" && run.running && (
+                <span className="ml-auto" title={`${runLabel(run)}…`}>
+                  <Loader2 className="size-3.5 animate-spin" />
+                </span>
+              )}
             </Link>
           );
         })}

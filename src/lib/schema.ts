@@ -263,6 +263,12 @@ CREATE TABLE IF NOT EXISTS follower_sync (
   last_note TEXT,
   started_at TEXT
 );
+-- A check running in the background: when it started, its phase, and how far it got. run_error keeps the last failure.
+ALTER TABLE follower_sync ADD COLUMN IF NOT EXISTS running_at TEXT;
+ALTER TABLE follower_sync ADD COLUMN IF NOT EXISTS run_phase TEXT;
+ALTER TABLE follower_sync ADD COLUMN IF NOT EXISTS run_done INTEGER;
+ALTER TABLE follower_sync ADD COLUMN IF NOT EXISTS run_target INTEGER;
+ALTER TABLE follower_sync ADD COLUMN IF NOT EXISTS run_error TEXT;
 -- 1 when the score already knew the person follows the owner; a new follow re-scores them.
 ALTER TABLE ai_scores ADD COLUMN IF NOT EXISTS followed INTEGER;
 -- Leads the person removed ("not a fit", or just not wanted). Per user, keyed on the X account, so rescans,

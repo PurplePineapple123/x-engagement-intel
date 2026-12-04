@@ -1,6 +1,6 @@
-import Link from "next/link";
+import { BackLink } from "@/components/back-link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink, UserPlus } from "lucide-react";
+import { ExternalLink, UserPlus } from "lucide-react";
 import { Avatar } from "@/components/avatar";
 import { activeBusiness, getPerson, type TrailEvent } from "@/lib/data";
 import { cn, compact, fmtDate } from "@/lib/utils";
@@ -39,9 +39,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
 
   return (
     <div className="mx-auto max-w-4xl px-8 py-6">
-      <Link href="/audience" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" /> All leads
-      </Link>
+      <BackLink />
 
       <section className="rounded-xl border border-border bg-card p-5">
         <div className="flex flex-wrap items-start gap-4">
@@ -58,10 +56,14 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
             {p.followed_at && (
               <span
                 className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200 ring-inset"
-                title={p.follow_baseline ? "Already followed you when follower tracking started" : "First seen following you by a follower check"}
+                title={
+                  p.follow_baseline
+                    ? "Already followed you when tracking started. X doesn’t say when they followed."
+                    : "First seen following you by a follower check. X doesn’t give the exact follow date."
+                }
               >
                 <UserPlus className="size-3.5" />
-                {p.follow_baseline ? "Follows you" : `Followed you · ${fmtDate(p.followed_at)}`}
+                {p.follow_baseline ? `Follows you · since before ${fmtDate(p.followed_at)}` : `Followed you · ${fmtDate(p.followed_at)}`}
               </span>
             )}
             {p.bio && <p className="mt-2 text-sm text-muted-foreground">{p.bio}</p>}
