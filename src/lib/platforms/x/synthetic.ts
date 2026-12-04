@@ -1,7 +1,7 @@
 import "server-only";
 import { recordCall } from "@/lib/costs";
 import { ENGAGER_USER_UNIT, X_PRICING } from "./pricing";
-import type { EngagedProfile, EngagementFetchResult, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile } from "../types";
+import type { EngagedProfile, EngagementFetchResult, EngagementProgress, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile } from "../types";
 
 /**
  * Synthetic X data for building and testing without credentials or approval.
@@ -372,7 +372,7 @@ export class SyntheticXSource implements EngagementSource {
     return { profiles: page, nextToken: next < list.length ? String(next) : undefined };
   }
 
-  async engagement(post: PlatformPost, dbPostId?: string): Promise<EngagementFetchResult> {
+  async engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress): Promise<EngagementFetchResult> {
     const sp = SYNTHETIC_POSTS.find((p) => p.platformPostId === post.platformPostId);
     const category = sp?.category ?? null;
     const seed = Number(post.platformPostId.slice(-4));
@@ -395,6 +395,16 @@ export class SyntheticXSource implements EngagementSource {
 
     const tag = (type: EngagementType, list: SyntheticAccount[]): EngagedProfile[] =>
       list.map(({ archetype, ...profile }) => (void archetype, { type, profile, occurredAt: null }));
+    if (onProgress) {
+      // Report signal by signal like a live scan. SYNTHETIC_SCAN_DELAY_MS slows it down to preview the progress UI.
+      const pause = Number(process.env.SYNTHETIC_SCAN_DELAY_MS) || 0;
+      const steps: [EngagementType, SyntheticAccount[]][] = [["like", likers], ["repost", reposters], ["quote", quoters], ["reply", repliers]];
+      for (const [type, list] of steps) {
+        await onProgress(type, []);
+        if (pause) await new Promise((r) => setTimeout(r, pause));
+        await onProgress(type, tag(type, list));
+      }
+    }
 
     return {
       engaged: [...tag("like", likers), ...tag("repost", reposters), ...tag("quote", quoters), ...tag("reply", repliers)],

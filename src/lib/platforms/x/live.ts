@@ -5,7 +5,7 @@ import { MEDIA_PARAMS, POST_FIELDS, USER_FIELDS } from "./fields";
 import { len, xGet, XApiError, type XResponse } from "./client";
 import { mapPost, mapUser, type XMedia, type XPost, type XUser } from "./map";
 import { getConnection } from "./oauth";
-import type { EngagedProfile, EngagementFetchResult, EngagementSource, FollowerPage, PlatformPost, PlatformProfile } from "../types";
+import type { EngagedProfile, EngagementFetchResult, EngagementProgress, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile } from "../types";
 
 export class GateError extends Error {}
 
@@ -154,30 +154,37 @@ export class LiveXSource implements EngagementSource {
     return { profiles: (r.data ?? []).map(mapUser), nextToken: r.meta?.next_token };
   }
 
-  async engagement(post: PlatformPost, dbPostId?: string): Promise<EngagementFetchResult> {
+  async engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress): Promise<EngagementFetchResult> {
     requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
     const id = post.platformPostId;
     const pid = dbPostId ?? `x:${id}`;
     const engaged: EngagedProfile[] = [];
+    /** Adds a page of people and reports it. */
+    const add = async (type: EngagementType, batch: EngagedProfile[]) => {
+      engaged.push(...batch);
+      await onProgress?.(type, batch);
+    };
 
     // Likers: hard-capped at 100 per post by X. One request, no attempt to go beyond it.
+    await onProgress?.("like", []);
     const likers = await xGet<XUser[]>(`/tweets/${id}/liking_users`, { max_results: "100", "user.fields": USER_FIELDS }, {
       maxCostUsd: X_PRICING.likingUsersCap * ENGAGER_USER_UNIT,
       bill: "user",
       postId: pid,
     });
-    for (const u of likers.data ?? []) engaged.push({ type: "like", profile: mapUser(u), occurredAt: null });
+    await add("like", (likers.data ?? []).map((u) => ({ type: "like" as const, profile: mapUser(u), occurredAt: null })));
 
     // Reposters: paginated, 100 per page.
     let token: string | undefined;
     let reposters = 0;
+    await onProgress?.("repost", []);
     for (let page = 0; page < PAGE_LIMIT && post.reposts > 0; page++) {
       const r = await xGet<XUser[]>(
         `/tweets/${id}/retweeted_by`,
         { max_results: "100", pagination_token: token, "user.fields": USER_FIELDS },
         { maxCostUsd: 100 * ENGAGER_USER_UNIT, bill: "user", postId: pid },
       );
-      for (const u of r.data ?? []) engaged.push({ type: "repost", profile: mapUser(u), occurredAt: null });
+      await add("repost", (r.data ?? []).map((u) => ({ type: "repost" as const, profile: mapUser(u), occurredAt: null })));
       reposters += len(r.data);
       token = r.meta?.next_token;
       if (!token) break;
@@ -186,6 +193,7 @@ export class LiveXSource implements EngagementSource {
     // Quote posts with their authors expanded inline.
     token = undefined;
     let quoters = 0;
+    await onProgress?.("quote", []);
     for (let page = 0; page < PAGE_LIMIT && post.quotes > 0; page++) {
       const r: XResponse<XPost[]> = await xGet<XPost[]>(
         `/tweets/${id}/quote_tweets`,
@@ -197,10 +205,12 @@ export class LiveXSource implements EngagementSource {
         },
       );
       const users = new Map(((r.includes?.users ?? []) as XUser[]).map((u) => [u.id, u]));
+      const batch: EngagedProfile[] = [];
       for (const q of r.data ?? []) {
         const u = q.author_id ? users.get(q.author_id) : undefined;
-        if (u) engaged.push({ type: "quote", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text, refPostId: q.id });
+        if (u) batch.push({ type: "quote", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text, refPostId: q.id });
       }
+      await add("quote", batch);
       quoters += len(r.data);
       token = r.meta?.next_token;
       if (!token) break;
@@ -212,6 +222,7 @@ export class LiveXSource implements EngagementSource {
     // why it can exceed the post's reply_count (direct replies only). Coverage counts distinct people.
     let threadPosts = 0;
     const repliers = new Set<string>();
+    await onProgress?.("reply", []);
     if (post.replies > 0 && ageDays <= X_PRICING.recentSearchDays) {
       token = undefined;
       for (let page = 0; page < PAGE_LIMIT; page++) {
@@ -232,13 +243,15 @@ export class LiveXSource implements EngagementSource {
           },
         );
         const users = new Map(((r.includes?.users ?? []) as XUser[]).map((u) => [u.id, u]));
+        const batch: EngagedProfile[] = [];
         for (const q of r.data ?? []) {
           const u = q.author_id ? users.get(q.author_id) : undefined;
           if (u && u.id !== post.authorId) {
-            engaged.push({ type: "reply", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text, refPostId: q.id });
+            batch.push({ type: "reply", profile: mapUser(u), occurredAt: q.created_at ?? null, text: q.text, refPostId: q.id });
             repliers.add(u.id);
           }
         }
+        await add("reply", batch);
         threadPosts += len(r.data);
         token = r.meta?.next_token;
         if (!token) break;

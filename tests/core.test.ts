@@ -1065,3 +1065,32 @@ test("guided first run: new accounts start un-onboarded, draft the ICP from thei
     m.session.setUserForTests("42");
   }
 });
+
+test("background scan: claims once, streams progress per signal, ends with the post scanned", async () => {
+  const scans = await import("../src/lib/scans");
+  await m.oauth.forgetTokens("42");
+  m.session.setUserForTests("42");
+  await m.data.syncRecentPosts(20);
+  const postId = "x:2000000000000000002";
+  const owner = (await m.db.one<{ owner_id: string }>("SELECT owner_id FROM posts WHERE id = $1", [postId]))!.owner_id;
+  assert.deepEqual(await scans.claimScan(postId, owner), { ok: true });
+  assert.equal((await scans.claimScan(postId, owner)).ok, false, "one scan per post at a time");
+  assert.equal((await scans.claimScan(postId, "someone-else")).ok, false, "only the owner can scan");
+  const running = await scans.scanState(owner, postId);
+  assert.equal(running.running, true);
+  assert.equal(running.step, "like");
+
+  const seen: string[] = [];
+  const n = await m.data.importEngagement(postId, async (p) => void seen.push(`${p.step}:${p.found}`));
+  assert.deepEqual([...new Set(seen.map((s) => s.split(":")[0]))], ["like", "repost", "quote", "reply"], "reports each signal in order");
+  const lastFound = Number(seen.at(-1)!.split(":")[1]);
+  assert.ok(lastFound > 0 && lastFound <= n, "found counts distinct people");
+
+  await scans.runScan(postId);
+  const done = await scans.scanState(owner, postId);
+  assert.equal(done.running, false);
+  assert.equal(done.error, null);
+  assert.ok(done.found > 0 && done.finishedAt);
+  assert.ok((await m.db.one<{ engagement_fetched_at: string | null }>("SELECT engagement_fetched_at FROM posts WHERE id = $1", [postId]))!.engagement_fetched_at);
+  assert.equal((await scans.claimScan(postId, owner)).ok, true, "a finished scan can run again");
+});

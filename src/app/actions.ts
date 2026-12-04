@@ -7,7 +7,6 @@ import {
   addPostByUrl,
   audience,
   assertOwnPost,
-  importEngagement,
   listBusinesses,
   purgeXData,
   removeOutcome,
@@ -30,7 +29,6 @@ import {
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
 import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
-import { gates } from "@/lib/config";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type Verdict } from "@/lib/scoring";
@@ -40,7 +38,6 @@ import type { Business } from "@/lib/data";
 import { findEmailFor } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
 import { setFollowerDaily } from "@/lib/followers";
-import { demoAiOn } from "@/lib/demo-ai";
 import { draftFromWebsite, finishOnboarding, firstSync, saveDraft, type FirstPost } from "@/lib/onboarding";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
@@ -87,15 +84,6 @@ export async function checkPostAction(url: string): Promise<{ ok: true; id: stri
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
-}
-
-export async function importEngagementAction(postId: string): Promise<ActionResult> {
-  return run(async () => {
-    const n = await importEngagement(postId);
-    if (!gates.autoQualification() && !demoAiOn()) return `Imported ${n} engagement records.`;
-    const s = await scorePost(postId, await activeBusiness());
-    return `Imported ${n} engagement records and scored ${s.scored} people ($${s.costUsd.toFixed(3)} AI).`;
-  });
 }
 
 export async function scorePostAction(postId: string, rescore = false): Promise<ActionResult> {
