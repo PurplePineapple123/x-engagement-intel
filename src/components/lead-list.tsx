@@ -75,12 +75,18 @@ const byNum = (f: (r: AudienceItem) => number | null | undefined, dir: 1 | -1) =
   return dir * (x - y);
 };
 
+const hasType = (r: AudienceItem, t: string) => (r.types ? r.types.split(",").includes(t) : false);
+
 const SORTS = {
   fit: { label: "Best fit", cmp: byNum(fitKey, -1) },
   followers: { label: "Most followers", cmp: byNum((r) => r.followers, -1) },
   followers_asc: { label: "Fewest followers", cmp: byNum((r) => r.followers, 1) },
   signals: { label: "Most engaged", cmp: byNum(signalsOf, -1) },
   wrote: { label: "Replied or quoted first", cmp: byNum((r) => (/reply|quote/.test(r.types) ? 1 : 0), -1) },
+  reply: { label: "Replied first", cmp: byNum((r) => (hasType(r, "reply") ? 1 : 0), -1) },
+  quote: { label: "Quoted first", cmp: byNum((r) => (hasType(r, "quote") ? 1 : 0), -1) },
+  repost: { label: "Reposted first", cmp: byNum((r) => (hasType(r, "repost") ? 1 : 0), -1) },
+  like: { label: "Liked first", cmp: byNum((r) => (hasType(r, "like") ? 1 : 0), -1) },
   enrichment: { label: "Enrichment score", cmp: byNum((r) => enrichmentOf(r)?.total_score, -1) },
   name: { label: "Name A–Z", cmp: (a: AudienceItem, b: AudienceItem) => (a.name ?? a.username).localeCompare(b.name ?? b.username) },
 } as const;
@@ -131,6 +137,18 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   const [sort, setSort] = useState<SortKey>("fit");
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
+
+  // How many people (in the ticked verdicts) gave each signal, for the quick chips.
+  const signalCounts = useMemo(() => {
+    const c: Record<string, number> = { reply: 0, quote: 0, repost: 0, like: 0 };
+    for (const r of rows) {
+      if (!shown.has(verdictOf(r) ?? "unscored")) continue;
+      for (const t of r.types ? r.types.split(",") : []) if (t in c) c[t]++;
+    }
+    return c;
+  }, [rows, shown]);
+  const toggleSignal = (t: string) =>
+    setFilters((f) => ({ ...f, signals: f.signals.includes(t) ? f.signals.filter((x) => x !== t) : [...f.signals, t] }));
 
   const visible = useMemo(() => {
     const needle = q.toLowerCase();
@@ -208,6 +226,30 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
               ))}
           </select>
         </label>
+        <div className="basis-full" />
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by how they engaged">
+          {ENGAGEMENT_ORDER.map((t) => {
+            const e = ENGAGEMENT[t];
+            const Icon = e.icon;
+            const on = filters.signals.includes(t);
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => toggleSignal(t)}
+                aria-pressed={on}
+                className={cn(
+                  "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm ring-1 transition-colors ring-inset",
+                  on ? e.pill + " font-medium" : "bg-card text-muted-foreground ring-border hover:text-foreground",
+                )}
+              >
+                <Icon className="size-3.5" />
+                {e.label}
+                <span className="tabular-nums opacity-70">{signalCounts[t]}</span>
+              </button>
+            );
+          })}
+        </div>
         <label className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
