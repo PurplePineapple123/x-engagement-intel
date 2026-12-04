@@ -130,7 +130,7 @@ function LeadToast() {
   return (
     <div className="w-full max-w-sm rounded-2xl bg-white/90 p-3 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.5)] ring-1 ring-white/40 backdrop-blur-md">
       <div className="flex items-start gap-3">
-        <SampleAvatar className="size-10 shrink-0 rounded-full" />
+        <SampleAvatar className="size-12 shrink-0 rounded-full" />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 text-[13px] leading-tight">
@@ -138,7 +138,7 @@ function LeadToast() {
                 <span className="font-semibold">Jordan Reyes</span>
                 <span className="text-muted-foreground"> @jordanreyes · 2h</span>
               </div>
-              <div className="truncate text-[12px] text-muted-foreground">Head of Growth · B2B SaaS, 40 people</div>
+              <div className="truncate text-[12px] text-muted-foreground">Head of Growth · B2B SaaS</div>
             </div>
             <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200 ring-inset">
               Qualified 94
@@ -161,34 +161,47 @@ function LeadToast() {
   );
 }
 
-/** An illustrated, fictional profile photo for the example lead. */
+/** A fictional example person, drawn in the same pixel-art style as the sign-in scene. */
+const AVATAR_PIXELS = [
+  "................",
+  ".....HHHHHH.....",
+  "....HHHHHHHH....",
+  "...HHhhhHHHHH...",
+  "...HHHHSSSSHH...",
+  "...HHSSSSSSSH...",
+  "..sHSSSSSSSSHs..",
+  "..sSSSESSESSSs..",
+  "...SSSSSSSSSS...",
+  "...SSSSSnSSSS...",
+  "....SSSMMMSS....",
+  ".....sSSSSs.....",
+  "......ssss......",
+  "...BBBWssWBBB...",
+  "..BBBBBWWBBBBB..",
+  ".BBBbBBBBBBbBBB."
+];
+const AVATAR_COLORS: Record<string, string> = {
+  H: "#2b1d16",
+  h: "#5a3a2a",
+  S: "#e6b08a",
+  s: "#c98f6b",
+  n: "#c98f6b",
+  E: "#1b152b",
+  M: "#a8435a",
+  B: "#2f2c66",
+  b: "#1f2150",
+  W: "#eadfcb",
+};
+const AVATAR_SKY = ["#2f2c66", "#4a3a7c", "#6d4a88", "#965a8c", "#c06f86", "#e48d7c", "#f5b07e", "#fbd194"];
+
 function SampleAvatar({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" aria-hidden className={className}>
-      <defs>
-        <linearGradient id="sa-bg" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#d7e7fb" />
-          <stop offset="1" stopColor="#9fc0ea" />
-        </linearGradient>
-        <clipPath id="sa-clip">
-          <circle cx="32" cy="32" r="32" />
-        </clipPath>
-      </defs>
-      <g clipPath="url(#sa-clip)">
-        <rect width="64" height="64" fill="url(#sa-bg)" />
-        <path d="M6 64c2-12 12-18 26-18s24 6 26 18z" fill="#1f2a44" />
-        <path d="M26.5 46 32 53.5 37.5 46z" fill="#f3f4f6" />
-        <rect x="27.5" y="35" width="9" height="12" rx="3.5" fill="#c98f6b" />
-        <circle cx="21.6" cy="29.5" r="2.7" fill="#dba27d" />
-        <circle cx="42.4" cy="29.5" r="2.7" fill="#dba27d" />
-        <ellipse cx="32" cy="28" rx="10.6" ry="12.2" fill="#e6b08a" />
-        <path d="M20.8 28.5c-1.6-10 4-16.3 11.6-16.3 8.2 0 13 5.4 11.1 16-1-5.6-4.6-8.7-9.6-9.3-3.4 2.6-8.3 3.4-13.1 9.6z" fill="#2b1d16" />
-        <path d="M26.3 26.2c1-.7 2.3-.8 3.4-.3M34.3 25.9c1.1-.5 2.4-.4 3.4.3" stroke="#2b1d16" strokeWidth="1.1" strokeLinecap="round" fill="none" />
-        <ellipse cx="28" cy="29.6" rx="1.15" ry="1.3" fill="#2b1d16" />
-        <ellipse cx="36" cy="29.6" rx="1.15" ry="1.3" fill="#2b1d16" />
-        <path d="M31.6 30.5c-.6 1.6-.8 2.6.6 2.8" stroke="#b97b5c" strokeWidth=".9" strokeLinecap="round" fill="none" />
-        <path d="M28.6 35.2q3.4 2.6 6.8 0" stroke="#8f4f3e" strokeWidth="1.2" strokeLinecap="round" fill="none" />
-      </g>
+    <svg viewBox="0 0 16 16" aria-hidden className={className} shapeRendering="crispEdges">
+      {AVATAR_PIXELS.map((row, y) =>
+        row.split("").map((ch, x) => (
+          <rect key={`${x}-${y}`} x={x} y={y} width="1.02" height="1.02" fill={AVATAR_COLORS[ch] ?? AVATAR_SKY[Math.min(AVATAR_SKY.length - 1, Math.floor(((y + ((x + y) % 2) * 0.5) / 16) * AVATAR_SKY.length))]} />
+        )),
+      )}
     </svg>
   );
 }
