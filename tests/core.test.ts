@@ -318,6 +318,160 @@ test("engagement trail: repeat engagers are totalled across posts and re-scored 
   }
 });
 
+test("ICP with AI: proposals drop no-ops, recalibration learns from overrules, preview saves nothing, re-score covers every post once", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const icp = await import("../src/lib/icp-ai");
+  const fieldsMod = await import("../src/lib/icp-fields");
+  const biz = await m.data.activeBusiness();
+  const owner = "42";
+  const current = icp.fieldsOf(biz);
+
+  const prompts: string[] = [];
+  icp.setIcpAskerForTests(async ({ user }) => {
+    prompts.push(user);
+    return {
+      model: "test-model",
+      costUsd: 0.02,
+      parsed: {
+        summary: "Include B2B SaaS that bills subscriptions.",
+        changes: [
+          { field: "icp", value: `${current.icp} B2B SaaS companies that bill their own customers monthly also qualify.`, why: "Rivo-style buyers" },
+          { field: "industries", value: `${current.industries}\nB2B SaaS with recurring billing`, why: "new segment" },
+          { field: "buyer_roles", value: current.buyer_roles, why: "unchanged" },
+        ],
+      },
+    };
+  });
+  const seen: { business: string | null; examples: number; people: string[] }[] = [];
+  scoring.setScorerForTests(async ({ business, people, examples }) => {
+    seen.push({ business: business.icp, examples: examples.length, people: people.map((p) => p.username) });
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "qualified" as const, score: 80, role: null, company: null, reason: "fits" })) };
+  });
+  try {
+    const edit = await icp.proposeEdit(biz, current, "include B2B SaaS on Stripe");
+    assert.deepEqual(edit.changes.map((c) => c.field), ["icp", "industries"], "unchanged fields are dropped");
+    assert.match(prompts[0], /include B2B SaaS on Stripe/);
+    await assert.rejects(icp.proposeEdit(biz, current, "  "), /Describe the change/);
+
+    // Draft from website: reads the site (plain fetch when enrichment is off) and hands it to the AI.
+    const enrichment = await import("../src/lib/enrichment");
+    const fetched: string[] = [];
+    enrichment.setEnrichmentProvidersForTests({
+      crawl: async () => { throw new Error("no crawl"); },
+      judge: async () => { throw new Error("unused"); },
+      posts: async () => [],
+      email: async () => ({ email: null, score: null, status: null, charged: false }),
+      fetchPage: async (url) => (fetched.push(url), { markdown: "Acme recovers failed card payments for subscription apps.", finalUrl: url, title: "Acme" }),
+    });
+    try {
+      await icp.proposeFromWebsite({ name: "Acme", website: "acme.com" }, current);
+      assert.deepEqual(fetched, ["https://acme.com"]);
+      assert.match(prompts.at(-1)!, /Acme recovers failed card payments/);
+      await assert.rejects(icp.proposeFromWebsite({ name: "Acme", website: null }, current), /Add the company website/);
+    } finally {
+      enrichment.setEnrichmentProvidersForTests(null);
+    }
+
+    // Recalibration: the first scoring test overruled one person ("not"); make one more agree.
+    const stats = await scoring.icpStats(biz.id, owner);
+    assert.ok(stats.scored > 0 && stats.reviewed >= 1);
+    await icp.proposeRecalibration(biz, owner, current);
+    assert.match(prompts.at(-1)!, /overruled the AI on these/);
+    assert.match(prompts.at(-1)!, /"founder_said":"not"/);
+
+    // Preview: scores without examples, compares, saves nothing.
+    const snapshot = await m.db.q("SELECT account_id, verdict FROM ai_scores WHERE business_id = $1 ORDER BY account_id", [biz.id]);
+    const draft = { ...biz, icp: "DRAFT ICP" };
+    const pv = await scoring.previewIcp(draft, owner);
+    assert.ok(seen.every((s) => s.business === "DRAFT ICP" && s.examples === 0), "preview judges the draft ICP alone");
+    assert.equal(pv.tested, stats.previewPeople);
+    assert.ok(pv.reviewed >= 1);
+    assert.ok(pv.flips.length > 0);
+    assert.ok(pv.flips.every((f) => f.after === "qualified" && ["maybe", "not"].includes(f.before)), "flips carry the stored verdict");
+    const notQualified = await count(`SELECT COUNT(*)::int AS n FROM ai_scores WHERE business_id = ${biz.id} AND verdict <> 'qualified'`);
+    assert.equal(pv.flips.length, Math.min(notQualified, pv.tested));
+    assert.deepEqual(await m.db.q("SELECT account_id, verdict FROM ai_scores WHERE business_id = $1 ORDER BY account_id", [biz.id]), snapshot, "preview saved nothing");
+
+    // Re-score everyone across posts, each person once.
+    seen.length = 0;
+    const r = await scoring.rescoreBusiness(biz, owner);
+    assert.equal(r.scored, stats.scored);
+    const sent = seen.flatMap((s) => s.people);
+    assert.equal(sent.length, new Set(sent).size, "a person on two posts is scored once");
+    assert.ok(sent.includes("demo_replier"));
+    assert.equal(await count(`SELECT COUNT(*)::int AS n FROM ai_scores WHERE business_id = ${biz.id} AND verdict <> 'qualified'`), 0);
+  } finally {
+    icp.setIcpAskerForTests(null);
+    scoring.setScorerForTests(null);
+  }
+
+  // The diff shown in the form.
+  const d = fieldsMod.diff("a b c", "a x c", false);
+  assert.deepEqual(d.filter((p) => p.kind !== "same").map((p) => `${p.kind}:${p.text}`), ["del:b", "add:x"]);
+  const l = fieldsMod.diff("one\ntwo", "one\nthree", true);
+  assert.deepEqual(l.map((p) => p.kind), ["same", "del", "add"]);
+});
+
+test("removed leads: hidden everywhere, skipped by AI scoring, flagged when they reply again, restorable", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const biz = await m.data.activeBusiness();
+  const postId = "x:2000000000000000001";
+  const sent: string[] = [];
+  scoring.setScorerForTests(async ({ people }) => {
+    sent.push(...people.map((p) => p.username));
+    return { model: "test-model", costUsd: 0.001, results: people.map((p) => ({ ref: p.ref, verdict: "not" as const, score: 5, role: null, company: null, reason: "r" })) };
+  });
+  try {
+    const before = await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" });
+    const sumBefore = await scoring.scoreSummary(postId, biz.id);
+    const victim = before.find((r) => !r.protected && r.username !== "demo_replier")!;
+    assert.equal(await m.data.removeLeads([victim.account_id, victim.account_id, "x:nobody"]), 1, "only people on your posts, once");
+
+    const after = await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" });
+    assert.equal(after.length, before.length - 1);
+    assert.ok(!after.some((r) => r.account_id === victim.account_id));
+    const all = await m.data.audience({ businessId: biz.id, mode: "synthetic" });
+    assert.ok(!all.some((r) => r.account_id === victim.account_id), "All leads hides them too");
+    const removed = await m.data.audience({ businessId: biz.id, mode: "synthetic", removed: "only" });
+    assert.deepEqual(removed.map((r) => r.account_id), [victim.account_id]);
+    assert.ok(removed[0].removed_at);
+    assert.equal(removed[0].reengaged, 0);
+
+    const sum = await scoring.scoreSummary(postId, biz.id);
+    assert.equal(sum.removed, 1);
+    assert.equal(sum.qualified + sum.maybe + sum.not + sum.unscored, sumBefore.qualified + sumBefore.maybe + sumBefore.not + sumBefore.unscored - 1);
+
+    await scoring.scorePost(postId, biz, { rescore: true });
+    assert.ok(sent.length > 0);
+    assert.ok(!sent.includes(victim.username), "removed leads are never sent to AI scoring");
+
+    // They reply again after being removed: still hidden, but flagged as re-engaged.
+    await m.db.q("UPDATE removed_leads SET removed_at = '2026-01-01T00:00:00Z' WHERE account_id = $1", [victim.account_id]);
+    const profile = { platformUserId: victim.account_id.slice(2), username: victim.username, name: victim.name, bio: victim.bio, website: null, avatarUrl: null, followers: 1, verified: false, protected: false };
+    await m.data.storeEngagement(postId, [{ type: "reply", profile, occurredAt: "2026-12-02T10:00:00.000Z", text: "Actually, tell me more" }], "synthetic", "synthetic");
+    assert.ok(!(await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" })).some((r) => r.account_id === victim.account_id), "a rescan doesn't bring them back");
+    assert.equal((await m.data.audience({ businessId: biz.id, mode: "synthetic", removed: "only" }))[0].reengaged, 1);
+    assert.deepEqual(await m.data.removedSummary("synthetic"), { removed: 1, reengaged: 1, resurface: true });
+    await m.data.setResurfaceRemoved(false);
+    assert.equal((await m.data.removedSummary("synthetic")).reengaged, 0, "the re-engaged notice can be turned off");
+    await m.data.setResurfaceRemoved(true);
+
+    // Removal is per user.
+    await connect("44", "other", false);
+    try {
+      assert.equal(await m.data.restoreLeads([victim.account_id]), 0, "another user can't restore (or see) your removals");
+    } finally {
+      m.session.setUserForTests("42");
+    }
+
+    assert.equal(await m.data.restoreLeads([victim.account_id]), 1);
+    assert.equal((await m.data.audience({ businessId: biz.id, postId, mode: "synthetic" })).length, before.length);
+    assert.equal((await m.data.removedSummary("synthetic")).removed, 0);
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
 test("AI scoring refuses to run when the gate is off and no test scorer is set", async () => {
   const scoring = await import("../src/lib/scoring");
   delete process.env.AI_SCORING;

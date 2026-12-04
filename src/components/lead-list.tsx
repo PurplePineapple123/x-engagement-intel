@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, ChevronDown, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search, Sparkles } from "lucide-react";
+import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
-import { userVerdictAction } from "@/app/actions";
+import { removeLeadsAction, restoreLeadsAction, userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
 import { RichText } from "./x-post-card";
@@ -102,11 +102,62 @@ function passes(r: AudienceItem, f: LeadFilterState) {
   return true;
 }
 
-export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[]; postLabels?: Record<string, string>; enrich?: EnrichConfig }) {
+export function LeadList({
+  items,
+  postLabels,
+  enrich,
+  view = "active",
+  removedCount = 0,
+}: {
+  items: AudienceItem[];
+  postLabels?: Record<string, string>;
+  enrich?: EnrichConfig;
+  /** "removed" lists the leads you removed, with Restore instead of Remove. */
+  view?: "active" | "removed";
+  /** How many leads are removed (shown as a link to the Removed view). */
+  removedCount?: number;
+}) {
   const [, start] = useTransition();
-  const [rows, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
+  const removedView = view === "removed";
+  const [optimistic, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
     state.map((r) => (r.account_id === p.id ? { ...r, user_verdict: p.verdict } : r)),
   );
+  // Removing (or restoring) takes people off this list straight away; the server refresh then agrees.
+  const [gone, setGone] = useState<Set<string>>(new Set());
+  const rows = useMemo(() => (gone.size ? optimistic.filter((r) => !gone.has(r.account_id)) : optimistic), [optimistic, gone]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [toast, setToast] = useState<{ text: string; ids: string[]; error?: boolean } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = (t: { text: string; ids: string[]; error?: boolean }) => {
+    setToast(t);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 8000);
+  };
+  const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+  /** Removes (or, in the Removed view, restores) people, with Undo. */
+  const act = (ids: string[], undo = false) => {
+    if (!ids.length) return;
+    const restoring = removedView !== undo;
+    hold();
+    setGone((g) => {
+      const next = new Set(g);
+      for (const id of ids) {
+        if (undo) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+    setSelected((s) => (s.size ? new Set([...s].filter((id) => !ids.includes(id))) : s));
+    start(async () => {
+      const r = await (restoring ? restoreLeadsAction(ids) : removeLeadsAction(ids));
+      if (!r.ok) {
+        setGone((g) => new Set([...g].filter((id) => !ids.includes(id))));
+        showToast({ text: "Couldn't save that. Try again.", ids: [], error: true });
+      } else if (!undo) {
+        showToast({ text: `${restoring ? "Restored" : "Removed"} ${people(ids.length)}.`, ids });
+      } else setToast(null);
+    });
+  };
   const counts = useMemo(() => {
     const c = { qualified: 0, maybe: 0, not: 0, unscored: 0 };
     for (const r of rows) c[verdictOf(r) ?? "unscored"]++;
@@ -114,8 +165,9 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   }, [rows]);
   // Multi-select: show anyone whose verdict is ticked. Defaults to Qualified + Maybe when anything is scored.
   const [shown, setShown] = useState<Set<string>>(
-    () => new Set(counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
+    () => new Set(!removedView && counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
   );
+  const [confirmNot, setConfirmNot] = useState(false);
   const toggle = (k: string) => {
     hold();
     setShown((prev) => {
@@ -233,8 +285,12 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
         if (!needle) return true;
         return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
       })
-      .sort((a, b) => cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b));
-  }, [rows, shown, q, sort, filters]);
+      .sort(
+        (a, b) =>
+          // In Removed, people who engaged again come first.
+          (removedView ? (b.reengaged ?? 0) - (a.reengaged ?? 0) : 0) || cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b),
+      );
+  }, [rows, shown, q, sort, filters, removedView]);
 
   const correct = (r: AudienceItem, value: Verdict) =>
     start(async () => {
@@ -320,7 +376,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
   return (
     <div>
       {/* One toolbar: verdicts, how they engaged, search, then filters, sort and enrich. */}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-1.5 xl:flex-nowrap [&>*]:shrink-0">
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Show verdicts">
           {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
             const on = shown.has(f.value);
@@ -342,6 +398,46 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             );
           })}
         </div>
+        {!removedView && counts.not > 0 && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setConfirmNot((o) => !o)}
+              className={cn(control, "px-2")}
+              title={`Clear out Not a fit: remove ${people(counts.not)} from your leads`}
+              aria-label="Clear out Not a fit"
+            >
+              <EyeOff />
+            </button>
+            {confirmNot && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setConfirmNot(false)} />
+                <div className="absolute left-0 z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
+                  <div className="text-sm font-medium">Remove {people(counts.not)} marked Not a fit?</div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    They leave {postLabels ? "All leads and every post" : "this post and All leads"}, stay gone on rescans, and won&apos;t be scored by AI
+                    again. You can restore them any time from Removed.
+                  </p>
+                  <div className="mt-3 flex justify-end gap-2">
+                    <button type="button" onClick={() => setConfirmNot(false)} className="h-8 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground">
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmNot(false);
+                        act(rows.filter((r) => verdictOf(r) === "not").map((r) => r.account_id));
+                      }}
+                      className="h-8 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:bg-foreground/90"
+                    >
+                      Remove {counts.not}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Filter by how they engaged">
           {ENGAGEMENT_ORDER.map((t) => {
             const e = ENGAGEMENT[t];
@@ -365,7 +461,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             );
           })}
         </div>
-        <label className="relative min-w-40 flex-1">
+        <label className="relative min-w-32 flex-1 shrink!">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
@@ -384,14 +480,44 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
           showEnrichment={Boolean(enrich) || hasEnrichment}
         />
         <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
-        {enrich && (
+        {enrich && !removedView && (
           <EnrichButton
             ids={visible.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id)}
             config={enrich}
             label="Enrich"
           />
         )}
+        {!removedView && removedCount > 0 && (
+          <Link href="/audience/removed" className={cn(control, "text-muted-foreground")} title="People you removed. Restore them any time.">
+            <EyeOff />
+            <span className="tabular-nums">{removedCount}</span>
+          </Link>
+        )}
       </div>
+
+      {selected.size > 0 && (
+        <div className="sticky top-2 z-10 mb-2 flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-2 text-sm shadow-md">
+          <span className="font-medium tabular-nums">{selected.size} selected</span>
+          {visible.length > selected.size && (
+            <button type="button" onClick={() => setSelected(new Set(visible.map((r) => r.account_id)))} className="text-muted-foreground hover:text-foreground hover:underline">
+              Select all {visible.length} shown
+            </button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" onClick={() => setSelected(new Set())} className="h-8 rounded-md px-3 text-muted-foreground hover:text-foreground">
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => act([...selected])}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 font-medium text-background hover:bg-foreground/90"
+            >
+              {removedView ? <RotateCcw className="size-3.5" /> : <EyeOff className="size-3.5" />}
+              {removedView ? "Restore" : "Remove"} {selected.size}
+            </button>
+          </div>
+        </div>
+      )}
 
       <ul ref={listRef} style={minH ? { minHeight: minH } : undefined} className="divide-y divide-border self-start overflow-hidden rounded-xl border border-border bg-card">
         {visible.map((r) => {
@@ -417,9 +543,30 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
               }}
               aria-current={openId === r.account_id || undefined}
               className={cn(
-                "grid cursor-pointer grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 transition-colors",
-                openId === r.account_id ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]" : "hover:bg-muted/30",
+                "group relative grid cursor-pointer grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 transition-colors",
+                openId === r.account_id
+                  ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]"
+                  : selected.has(r.account_id)
+                    ? "bg-sky-50/40 hover:bg-sky-50/60"
+                    : "hover:bg-muted/30",
               )}>
+              <input
+                type="checkbox"
+                aria-label={`Select @${r.username}`}
+                checked={selected.has(r.account_id)}
+                onChange={() =>
+                  setSelected((s) => {
+                    const next = new Set(s);
+                    if (next.has(r.account_id)) next.delete(r.account_id);
+                    else next.add(r.account_id);
+                    return next;
+                  })
+                }
+                className={cn(
+                  "absolute top-[30px] left-1 size-3.5 cursor-pointer accent-foreground transition-opacity",
+                  selected.size ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                )}
+              />
               <div className="flex min-w-0 gap-3">
                 <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="shrink-0 self-start rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
                   <Avatar src={r.avatar_url} name={r.username} size={40} />
@@ -497,6 +644,12 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                       </span>
                     )}
                     {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
+                    {removedView && r.reengaged ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800" title="They replied or quoted one of your posts after you removed them">
+                        Engaged again
+                      </span>
+                    ) : null}
+                    {removedView && r.removed_at && <span>Removed {fmtShort(r.removed_at)}</span>}
                     <TrailBadge r={r} showCount={!postLabels} />
                   </div>
                   <EnrichProgress id={r.account_id} />
@@ -506,8 +659,8 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
 
               <div className="flex flex-col items-end gap-2">
                 {r.ai_score != null && v && <ScoreBar score={r.ai_score} verdict={v} />}
-                {r.ai_verdict && <VerdictToggle value={v} ai={r.ai_verdict as Verdict} onChange={(k) => correct(r, k)} />}
-                {enrich && r.source === "live" && !r.protected && (
+                {r.ai_verdict && !removedView && <VerdictToggle value={v} ai={r.ai_verdict as Verdict} onChange={(k) => correct(r, k)} />}
+                {enrich && !removedView && r.source === "live" && !r.protected && (
                   <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
                 )}
                 {r.source === "live" && (
@@ -520,12 +673,42 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                     Open on X <ExternalLink className="size-3" />
                   </a>
                 )}
+                <button
+                  type="button"
+                  onClick={() => act([r.account_id])}
+                  className={cn(
+                    "inline-flex items-center gap-1 text-xs",
+                    removedView ? "font-medium text-foreground hover:underline" : "text-muted-foreground hover:text-foreground",
+                  )}
+                  title={removedView ? "Put them back in your leads" : "Remove from your leads. They stay gone on rescans; restore any time."}
+                >
+                  {removedView ? <RotateCcw className="size-3" /> : <EyeOff className="size-3" />}
+                  {removedView ? "Restore" : "Remove"}
+                </button>
               </div>
             </li>
           );
         })}
-        {visible.length === 0 && <li className="px-5 py-12 text-center text-sm text-muted-foreground">{shown.size === 0 ? "Tick a verdict above to see people." : "Nobody matches."}</li>}
+        {visible.length === 0 && (
+          <li className="px-5 py-12 text-center text-sm text-muted-foreground">
+            {removedView && !rows.length ? "You haven't removed anyone." : shown.size === 0 ? "Tick a verdict above to see people." : "Nobody matches."}
+          </li>
+        )}
       </ul>
+
+      {toast && (
+        <div role="status" className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm text-white shadow-lg">
+          <span>{toast.text}</span>
+          {toast.ids.length > 0 && (
+            <button type="button" onClick={() => act(toast.ids, true)} className="font-medium text-sky-300 hover:text-sky-200">
+              Undo
+            </button>
+          )}
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss" className="text-white/60 hover:text-white">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
       {openRow && (
         <LeadDrawer
           r={openRow}
@@ -543,6 +726,8 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
     </div>
   );
 }
+
+const fmtShort = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** "Engaged with 4 of your posts since Mar 2": shown only for people who keep coming back. */
 function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
