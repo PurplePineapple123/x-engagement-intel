@@ -4,7 +4,7 @@ import { Avatar } from "./avatar";
 import { compact } from "@/lib/utils";
 
 /** Post text with links, @handles and #tags in X blue. */
-function RichText({ text }: { text: string }) {
+export function RichText({ text }: { text: string }) {
   const parts = text.split(/(https?:\/\/\S+|@[A-Za-z0-9_]{1,15}|#\w+)/g);
   return (
     <>
@@ -33,7 +33,8 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-function MediaGrid({ media, href }: { media: PostMedia[]; href: string }) {
+function MediaGrid({ media, href, compact }: { media: PostMedia[]; href: string; compact?: boolean }) {
+  const maxH = compact ? "max-h-[260px]" : "max-h-[420px]";
   const shown = media.slice(0, 4);
   if (!shown.length) return null;
   const cols = shown.length === 1 ? "grid-cols-1" : "grid-cols-2";
@@ -42,10 +43,10 @@ function MediaGrid({ media, href }: { media: PostMedia[]; href: string }) {
       {shown.map((m, i) => (
         <div
           key={`${i}-${m.url}`}
-          className={`relative bg-muted ${shown.length === 1 ? "max-h-[420px]" : "aspect-[4/3]"} ${shown.length === 3 && i === 0 ? "row-span-2 aspect-auto" : ""}`}
+          className={`relative bg-muted ${shown.length === 1 ? maxH : "aspect-[4/3]"} ${shown.length === 3 && i === 0 ? "row-span-2 aspect-auto" : ""}`}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={m.url} alt="" loading="lazy" className="size-full max-h-[420px] object-cover" />
+          <img src={m.url} alt="" loading="lazy" className={`size-full ${maxH} object-cover`} />
           {m.type !== "photo" && (
             <span className="absolute inset-0 flex items-center justify-center">
               <span className="flex size-12 items-center justify-center rounded-full bg-sky-500/90">
@@ -69,6 +70,8 @@ export function XPostCard(props: {
   live: boolean;
   views: number | null;
   stats: { key: string; total: number; title?: string }[];
+  /** Tighter type and media for the post page header. */
+  compact?: boolean;
 }) {
   const when = new Date(props.createdAt);
   const time = when.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
@@ -83,7 +86,7 @@ export function XPostCard(props: {
   const order = ["reply", "repost", "like", "quote"];
   const stats = order.map((k) => props.stats.find((s) => s.key === k)).filter((s): s is NonNullable<typeof s> => Boolean(s));
   return (
-    <article className="w-full max-w-[598px]">
+    <article className={props.compact ? "w-full" : "w-full max-w-[598px]"}>
       <header className="flex items-center gap-3">
         <Avatar src={props.author.avatarUrl} name={props.author.username} size={44} />
         <div className="min-w-0 flex-1 leading-tight">
@@ -96,10 +99,10 @@ export function XPostCard(props: {
           </a>
         )}
       </header>
-      <p className="mt-3 text-[17px] leading-relaxed break-words whitespace-pre-line">
+      <p className={`mt-3 ${props.compact ? "text-[15px] leading-normal" : "text-[17px] leading-relaxed"} break-words whitespace-pre-line`}>
         <RichText text={props.text} />
       </p>
-      <MediaGrid media={props.media} href={props.url} />
+      <MediaGrid media={props.media} href={props.url} compact={props.compact} />
       <div className="mt-3 flex flex-wrap items-center gap-1 text-[15px] text-muted-foreground">
         <span>{time}</span>·<span>{date}</span>
         {props.views != null && (

@@ -96,6 +96,8 @@ export interface Providers {
   crawl(url: string): Promise<{ markdown: string; finalUrl: string; title: string | null }>;
   judge(args: { business: Business; rules: Rule[]; page: string; profile: LeadProfile }): Promise<Judgement & { costUsd: number; model: string }>;
   posts(userId: string, accountId: string): Promise<string[]>;
+  /** Free fallback when Firecrawl can't read a site: a plain GET of the page, HTML stripped to text. */
+  fetchPage?(url: string): Promise<{ markdown: string; finalUrl: string; title: string | null }>;
   email(args: { domain: string; first: string; last: string }): Promise<{ email: string | null; score: number | null; status: string | null; charged: boolean }>;
 }
 
@@ -115,7 +117,31 @@ const JudgementSchema = z.object({
 });
 type Judgement = z.infer<typeof JudgementSchema>;
 
+function htmlToText(html: string) {
+  const title = /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() ?? null;
+  const meta = [...html.matchAll(/<meta[^>]+(?:name|property)=["'](?:description|og:description|og:title)["'][^>]*content=["']([^"']*)["']/gi)].map((m) => m[1]);
+  const body = html
+    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { title, text: [...meta, body].join("\n").slice(0, 20000) };
+}
+
 const live: Providers = {
+  async fetchPage(url) {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; EngagementIntel/1.0)", Accept: "text/html" },
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { title, text } = htmlToText(await res.text());
+    if (text.length < 80) throw new Error("page had almost no text");
+    return { markdown: text, finalUrl: res.url || url, title };
+  },
   async crawl(url) {
     const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
       method: "POST",
@@ -128,8 +154,10 @@ const live: Providers = {
       error?: string;
       data?: { markdown?: string; metadata?: { title?: string | string[]; url?: string; sourceURL?: string } };
     };
-    await recordCall({ platform: "firecrawl", mode: "live", endpoint: "POST /v2/scrape", status: res.status, usage: {}, costUsd: firecrawlUsd(), note: url });
-    if (!res.ok || !body.success || !body.data) throw new Error(`Firecrawl ${res.status}: ${body.error ?? "no content"}`);
+    const ok = res.ok && Boolean(body.success && body.data);
+    // Firecrawl only bills successful scrapes.
+    await recordCall({ platform: "firecrawl", mode: "live", endpoint: "POST /v2/scrape", status: res.status, usage: {}, costUsd: ok ? firecrawlUsd() : 0, note: url });
+    if (!ok || !body.data) throw new Error(`Firecrawl ${res.status}: ${body.error ?? "no content"}`);
     const t = body.data.metadata?.title;
     return {
       markdown: body.data.markdown ?? "",
@@ -226,6 +254,8 @@ export interface Enrichment {
   steps: string[];
   cost_usd: number;
   error: string | null;
+  /** Why the site couldn't be read, when the crawl and its fallbacks all failed. */
+  site_error?: string | null;
   updated_at?: string;
 }
 
@@ -274,6 +304,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     steps: [],
     cost_usd: 0,
     error: null,
+    site_error: null,
   };
   try {
     if (!e.website) {
@@ -281,14 +312,21 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
       return await save(e);
     }
 
-    // 2. crawl
-    const page = await providers.crawl(e.website);
-    e.cost_usd += firecrawlUsd();
-    e.domain = domainOf(page.finalUrl) ?? domainOf(e.website);
-    e.steps.push(`Crawled ${e.domain}${page.title ? ` ("${page.title}")` : ""}.`);
+    // 2. crawl, with retries and a free fallback; an unreadable site doesn't stop the waterfall
+    await setStep(accountId, business.id, "crawl");
+    const site = await readSite(e.website);
+    if (site.charged) e.cost_usd += firecrawlUsd();
+    e.domain = domainOf(site.page?.finalUrl ?? e.website) ?? domainOf(e.website);
+    if (site.page) {
+      e.steps.push(`Read ${e.domain}${site.page.title ? ` ("${site.page.title}")` : ""}${site.via !== "Firecrawl" ? ` via ${site.via}` : ""}.`);
+    } else {
+      e.site_error = site.errors.join(" | ").slice(0, 1500);
+      e.steps.push(`Couldn't read ${e.domain ?? "the site"} (not charged). Scored from the bio instead.`);
+    }
 
     // 3. rules
-    const j = await providers.judge({ business, rules, page: page.markdown, profile: acc });
+    await setStep(accountId, business.id, "rules");
+    const j = await providers.judge({ business, rules, page: site.page?.markdown ?? "", profile: acc });
     e.cost_usd += j.costUsd;
     await recordCall({ platform: "anthropic", mode: "live", endpoint: `POST /v1/messages (${j.model})`, status: 200, usage: {}, costUsd: j.costUsd, note: `enrich rules @${acc.username}` });
     e.company_name = j.company_name;
@@ -316,6 +354,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     } else if (!keywords.length || e.website_score + bonus < threshold) {
       e.steps.push("Post check can't lift it over the threshold: skipped.");
     } else {
+      await setStep(accountId, business.id, "posts");
       const texts = await providers.posts(acc.platform_user_id, accountId);
       e.cost_usd += texts.length * X_PRICING.postRead;
       const all = texts.join("\n").toLowerCase();
@@ -342,6 +381,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     } else if (!e.first_name || !e.last_name) {
       e.steps.push("No clear first and last name: skipped the email lookup.");
     } else {
+      await setStep(accountId, business.id, "email");
       const r = await providers.email({ domain: e.domain, first: e.first_name, last: e.last_name });
       if (r.charged) e.cost_usd += hunterUsd();
       e.email = r.email;
@@ -360,7 +400,66 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
 
 const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
 
+/** The same site with and without www, so a bad redirect on one doesn't sink the crawl. */
+function siteVariants(url: string): string[] {
+  try {
+    const u = new URL(url);
+    u.protocol = "https:";
+    const alt = new URL(u);
+    alt.hostname = u.hostname.startsWith("www.") ? u.hostname.slice(4) : `www.${u.hostname}`;
+    return [...new Set([url, alt.toString()])];
+  } catch {
+    return [url];
+  }
+}
+
+/**
+ * Reads a lead's site: Firecrawl, then Firecrawl on the www / non-www variant, then a plain fetch.
+ * Returns null (with the reasons) when nothing works, so the waterfall can carry on from the bio.
+ */
+async function readSite(url: string): Promise<{ page: { markdown: string; finalUrl: string; title: string | null } | null; charged: boolean; errors: string[]; via: string }> {
+  const errors: string[] = [];
+  for (const u of siteVariants(url)) {
+    try {
+      return { page: await providers.crawl(u), charged: true, errors, via: "Firecrawl" };
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (providers.fetchPage) {
+    try {
+      return { page: await providers.fetchPage(url), charged: false, errors, via: "direct fetch" };
+    } catch (err) {
+      errors.push(`Direct fetch: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { page: null, charged: false, errors, via: "" };
+}
+
+/** Where each lead's run is right now, for the live progress on the lead card. */
+export type EnrichStep = "queued" | "crawl" | "rules" | "posts" | "email" | "done";
+async function setStep(accountId: string, businessId: number, step: EnrichStep) {
+  await q(
+    `INSERT INTO enrich_progress (account_id, business_id, step, updated_at) VALUES ($1,$2,$3,${SQL_NOW})
+     ON CONFLICT (account_id, business_id) DO UPDATE SET step = excluded.step, updated_at = excluded.updated_at`,
+    [accountId, businessId, step],
+  );
+}
+
+export async function markQueued(accountIds: string[], businessId: number) {
+  for (const id of accountIds) await setStep(id, businessId, "queued");
+}
+
+export async function enrichProgress(accountIds: string[], businessId: number) {
+  const rows = await q<{ account_id: string; step: EnrichStep }>(
+    "SELECT account_id, step FROM enrich_progress WHERE business_id = $1 AND account_id = ANY($2::text[])",
+    [businessId, accountIds],
+  );
+  return Object.fromEntries(rows.map((r) => [r.account_id, r.step])) as Record<string, EnrichStep>;
+}
+
 async function save(e: Enrichment): Promise<Enrichment> {
+  await setStep(e.account_id, e.business_id, "done");
   await q(
     `INSERT INTO enrichments (account_id, business_id, data, status, total_score, email, updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,${SQL_NOW})

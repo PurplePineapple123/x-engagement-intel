@@ -34,7 +34,7 @@ export class LiveXSource implements EngagementSource {
     return mapUser(r.data!);
   }
 
-  async recentPosts(limit: number, since?: Date): Promise<PlatformPost[]> {
+  async recentPosts(limit: number, since?: Date, until?: Date): Promise<PlatformPost[]> {
     requireGate(gates.liveOwnReads(), "X_LIVE_OWN_READS");
     const c = await this.conn();
     // Owned-read pricing applies only to the X app owner (the admin), not to invited users.
@@ -53,6 +53,7 @@ export class LiveXSource implements EngagementSource {
           "post.fields": POST_FIELDS,
           ...MEDIA_PARAMS,
           start_time: since?.toISOString(),
+          end_time: until?.toISOString(),
           pagination_token: token,
         },
         {

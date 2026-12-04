@@ -278,8 +278,8 @@ export class SyntheticXSource implements EngagementSource {
     return SYNTHETIC_ME;
   }
 
-  async recentPosts(limit: number, since?: Date) {
-    const posts = SYNTHETIC_POSTS.filter((p) => !since || new Date(p.createdAt) >= since).slice(0, limit);
+  async recentPosts(limit: number, since?: Date, until?: Date) {
+    const posts = SYNTHETIC_POSTS.filter((p) => (!since || new Date(p.createdAt) >= since) && (!until || new Date(p.createdAt) < until)).slice(0, limit);
     await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/tweets", status: 200, usage: { ownedReads: posts.length } });
     return posts;
   }

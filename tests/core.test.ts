@@ -445,6 +445,29 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
     const row = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === leads[0].account_id)!;
     assert.equal(JSON.parse(row.enrichment!).status, "below_threshold");
 
+    // Site can't be read: Firecrawl retried on the www variant, then a plain fetch; the run carries on from the bio.
+    calls.length = 0;
+    const failing = {
+      crawl: async (url: string) => {
+        calls.push(`crawl ${url}`);
+        throw new Error("Firecrawl 500: All scraping engines failed");
+      },
+      fetchPage: async () => {
+        calls.push("fetch");
+        throw new Error("HTTP 403");
+      },
+      judge: async () => (calls.push("judge"), { company_name: "Acme", summary: "s", rules: [], first_name: null, last_name: null, costUsd: 0.001, model: "t" }),
+      posts: async () => [],
+      email: async () => ({ email: null, score: null, status: null, charged: false }),
+    };
+    en.setEnrichmentProvidersForTests(failing);
+    const f = await en.enrichLead(leads[0].account_id, biz, { testing: true });
+    assert.notEqual(f.status, "error");
+    assert.deepEqual(calls.slice(0, 4), ["crawl https://acme.com", "crawl https://www.acme.com/", "fetch", "judge"]);
+    assert.match(f.site_error ?? "", /Firecrawl 500/);
+    assert.ok(f.cost_usd < 0.005, "failed crawl not charged");
+    assert.equal((await en.enrichProgress([leads[0].account_id], biz.id))[leads[0].account_id], "done");
+
     assert.equal(en.websiteFor({ website: null, bio: "Founder of getacme.io, ex-Stripe" }), "https://getacme.io");
     assert.deepEqual(en.parseRules("Has app => 8.5\nCompetitor => discard\n# note"), [
       { when: "Has app", points: 8.5, discard: false },

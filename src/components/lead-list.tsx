@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useMemo, useOptimistic, useRef, useState, useTransition } from "react";
-import { ArrowDownUp, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search } from "lucide-react";
+import { ArrowDownUp, Check, ChevronDown, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search, Sparkles } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
-import { bioHandles, domainOf, websiteFor } from "@/lib/web";
+import { decodeEntities, domainOf, websiteFor } from "@/lib/web";
+import { RichText } from "./x-post-card";
 import { LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
-import { EnrichButton, EnrichmentResult, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
 
 type Verdict = "qualified" | "maybe" | "not";
 
@@ -75,18 +76,12 @@ const byNum = (f: (r: AudienceItem) => number | null | undefined, dir: 1 | -1) =
   return dir * (x - y);
 };
 
-const hasType = (r: AudienceItem, t: string) => (r.types ? r.types.split(",").includes(t) : false);
-
 const SORTS = {
   fit: { label: "Best fit", cmp: byNum(fitKey, -1) },
   followers: { label: "Most followers", cmp: byNum((r) => r.followers, -1) },
   followers_asc: { label: "Fewest followers", cmp: byNum((r) => r.followers, 1) },
   signals: { label: "Most engaged", cmp: byNum(signalsOf, -1) },
-  wrote: { label: "Replied or quoted first", cmp: byNum((r) => (/reply|quote/.test(r.types) ? 1 : 0), -1) },
-  reply: { label: "Replied first", cmp: byNum((r) => (hasType(r, "reply") ? 1 : 0), -1) },
-  quote: { label: "Quoted first", cmp: byNum((r) => (hasType(r, "quote") ? 1 : 0), -1) },
-  repost: { label: "Reposted first", cmp: byNum((r) => (hasType(r, "repost") ? 1 : 0), -1) },
-  like: { label: "Liked first", cmp: byNum((r) => (hasType(r, "like") ? 1 : 0), -1) },
+  wrote: { label: "Wrote something first", cmp: byNum((r) => (/reply|quote/.test(r.types) ? 1 : 0), -1) },
   enrichment: { label: "Enrichment score", cmp: byNum((r) => enrichmentOf(r)?.total_score, -1) },
   name: { label: "Name A–Z", cmp: (a: AudienceItem, b: AudienceItem) => (a.name ?? a.username).localeCompare(b.name ?? b.username) },
 } as const;
@@ -226,23 +221,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
             showEnrichment={Boolean(enrich) || hasEnrichment}
           />
         </div>
-        <label className="relative inline-flex items-center">
-          <ArrowDownUp className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
-          <select
-            value={sort}
-            onChange={(e) => chooseSort(e.target.value as SortKey)}
-            aria-label="Sort people"
-            className="h-9 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
-          >
-            {(Object.keys(SORTS) as SortKey[])
-              .filter((k) => k !== "enrichment" || hasEnrichment)
-              .map((k) => (
-                <option key={k} value={k}>
-                  {SORTS[k].label}
-                </option>
-              ))}
-          </select>
-        </label>
+        <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
         <div className="basis-full" />
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by how they engaged">
           {ENGAGEMENT_ORDER.map((t) => {
@@ -315,26 +294,16 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                       ) : null;
                     })()}
                   </div>
-                  {(r.ai_role || r.ai_company || bioHandles(r).length > 0) && (
-                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-sm font-medium text-foreground/80">
-                      {(r.ai_role || r.ai_company) && <span>{[r.ai_role, r.ai_company].filter(Boolean).join(" at ")}</span>}
-                      {bioHandles(r).map((h) => (
-                        <a
-                          key={h}
-                          href={`https://x.com/${h}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-sky-700 hover:underline"
-                          title={`Mentioned in their bio: open @${h} on X`}
-                        >
-                          @{h}
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {r.ai_reason ?? (r.protected ? "Protected account: not scored." : (r.bio ?? "No bio."))}
+                  {/* Their own X profile, word for word: links and @mentions clickable. */}
+                  <p className="mt-1 text-sm break-words whitespace-pre-line text-foreground/85">
+                    {r.bio ? <RichText text={decodeEntities(r.bio)} /> : <span className="text-muted-foreground">{r.protected ? "Protected account." : "No bio."}</span>}
                   </p>
+                  {r.ai_reason && (
+                    <p className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground" title="Why the AI scored them this way">
+                      <Sparkles className="mt-0.5 size-3 shrink-0" />
+                      <span>{r.ai_reason}</span>
+                    </p>
+                  )}
                   {writes.slice(0, 2).map((w, i) =>
                     r.source === "live" && w.post ? (
                       <a
@@ -375,6 +344,7 @@ export function LeadList({ items, postLabels, enrich }: { items: AudienceItem[];
                     {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
                     <TrailBadge r={r} showCount={!postLabels} />
                   </div>
+                  <EnrichProgress id={r.account_id} />
                   {enrichmentOf(r) && <EnrichmentResult e={enrichmentOf(r)!} />}
                 </div>
               </div>
@@ -441,5 +411,74 @@ function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
     >
       Repeat{showCount && ` · ${r.trail_posts} posts`}{since && ` since ${since}`}
     </Link>
+  );
+}
+
+const SORT_GROUPS: { label: string; keys: SortKey[] }[] = [
+  { label: "Fit", keys: ["fit", "enrichment"] },
+  { label: "Followers", keys: ["followers", "followers_asc"] },
+  { label: "Engagement", keys: ["signals", "wrote"] },
+  { label: "Other", keys: ["name"] },
+];
+const SORT_HINT: Partial<Record<SortKey, string>> = {
+  fit: "Your corrections first, then the AI score",
+  signals: "Most signals across your posts",
+  wrote: "Replies and quotes before likes and reposts",
+};
+
+/** Sort picker in the same popover style as Filters. */
+function SortMenu({ value, onChange, hasEnrichment }: { value: SortKey; onChange: (k: SortKey) => void; hasEnrichment: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm text-foreground"
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <ArrowDownUp className="size-4 text-muted-foreground" />
+        {SORTS[value].label}
+        <ChevronDown className="size-3.5 text-muted-foreground" />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div role="menu" className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-border bg-card p-1.5 shadow-lg">
+            {SORT_GROUPS.map((g) => {
+              const keys = g.keys.filter((k) => k !== "enrichment" || hasEnrichment);
+              if (!keys.length) return null;
+              return (
+                <div key={g.label} className="py-1 first:pt-0 last:pb-0">
+                  <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{g.label}</div>
+                  {keys.map((k) => (
+                    <button
+                      key={k}
+                      role="menuitemradio"
+                      aria-checked={value === k}
+                      onClick={() => {
+                        onChange(k);
+                        setOpen(false);
+                      }}
+                      className={cn(
+                        "flex w-full items-start gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted",
+                        value === k && "bg-muted font-medium",
+                      )}
+                    >
+                      <Check className={cn("mt-0.5 size-3.5 shrink-0", value === k ? "opacity-100" : "opacity-0")} />
+                      <span>
+                        {SORTS[k].label}
+                        {SORT_HINT[k] && <span className="block text-xs font-normal text-muted-foreground">{SORT_HINT[k]}</span>}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
   );
 }

@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { RefreshCw } from "lucide-react";
+import { History, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { addPostAction, syncPostsAction, type ActionResult } from "@/app/actions";
+import { addPostAction, syncOlderPostsAction, syncPostsAction, type ActionResult } from "@/app/actions";
 import type { SyncRange } from "@/lib/sync-ranges";
 
 export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"; syncOptions: { value: string; label: string; estimate: string }[] }) {
@@ -63,6 +63,21 @@ export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"
       <div className="text-[11px] text-muted-foreground">
         {msg ? (msg.ok ? msg.message : <span className="text-rose-600">{msg.error}</span>) : mode === "live" ? syncEstimate : "Synthetic mode: no X API calls are made."}
       </div>
+    </div>
+  );
+}
+
+/** Bottom-of-list button: pages further back through your timeline and adds those posts. */
+export function SyncOlderButton({ label }: { label: string }) {
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<ActionResult | null>(null);
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <Button variant="outline" size="sm" disabled={pending} onClick={() => start(async () => setMsg(await syncOlderPostsAction()))}>
+        {pending ? <Loader2 className="size-3.5 animate-spin" /> : <History className="size-3.5" />}
+        {pending ? "Syncing older posts…" : label}
+      </Button>
+      {msg && <span className={msg.ok ? "text-xs text-muted-foreground" : "text-xs text-rose-600"}>{msg.ok ? msg.message : msg.error}</span>}
     </div>
   );
 }

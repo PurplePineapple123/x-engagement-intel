@@ -227,6 +227,21 @@ CREATE TABLE IF NOT EXISTS x_balance (
   reason TEXT
 );
 
+-- Auto-monitor: re-scan a post on a schedule (hourly while it's under 48h old, then daily, until 7 days old).
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor_next_at TEXT;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor_last_at TEXT;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor_note TEXT;
+
+-- Which step each lead's enrichment is on, polled by the lead card for live progress.
+CREATE TABLE IF NOT EXISTS enrich_progress (
+  account_id TEXT NOT NULL,
+  business_id INTEGER NOT NULL,
+  step TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT ${NOW},
+  PRIMARY KEY (account_id, business_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);
