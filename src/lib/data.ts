@@ -742,7 +742,7 @@ export async function audience(opts: {
 /**
  * Removes leads for the signed-in user: they leave every list, stay out of rescans and auto-monitor,
  * and aren't sent to AI scoring again. Nothing is deleted, so Restore brings them back as they were.
- * Only people who engaged with this user's posts or follow a competitor they track can be removed. Returns how many were newly removed.
+ * Only people who engaged with this user's posts, follow them, or follow a competitor they track can be removed. Returns how many were newly removed.
  */
 export async function removeLeads(accountIds: string[]) {
   const ids = [...new Set(accountIds)];
@@ -753,11 +753,20 @@ export async function removeLeads(accountIds: string[]) {
          SELECT e.account_id FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $1
          UNION
          SELECT cf.account_id FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1
+         UNION
+         SELECT f.account_id FROM follows f WHERE f.owner_id = $1
        ) x WHERE x.account_id = ANY($2::text[])
      ON CONFLICT (owner_id, account_id) DO NOTHING RETURNING account_id`,
     [await me(), ids],
   );
   return rows.length;
+}
+
+/** How many of these people are currently removed for the signed-in user. */
+export async function removedLeadCount(accountIds: string[]) {
+  if (!accountIds.length) return 0;
+  const [r] = await q<{ n: number }>("SELECT COUNT(*)::int AS n FROM removed_leads WHERE owner_id = $1 AND account_id = ANY($2::text[])", [await me(), accountIds]);
+  return r?.n ?? 0;
 }
 
 export async function restoreLeads(accountIds: string[]) {

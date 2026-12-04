@@ -19,6 +19,7 @@ import {
   backfillPostMedia,
   markLeadsSeen,
   removeLeads,
+  removedLeadCount,
   restoreLeads,
   setResurfaceRemoved,
   addCompetitor,
@@ -103,7 +104,13 @@ const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
 
 /** Removes leads for good (until restored): hidden everywhere, skipped on rescans and by AI scoring. */
 export async function removeLeadsAction(accountIds: string[]): Promise<ActionResult> {
-  return run(async () => `Removed ${people(await removeLeads(accountIds.slice(0, 5000)))}.`);
+  return run(async () => {
+    const ids = accountIds.slice(0, 5000);
+    const n = await removeLeads(ids);
+    // Nothing removed and nobody was already removed: don't report a removal that didn't happen.
+    if (n === 0 && ids.length && (await removedLeadCount(ids)) === 0) throw new Error("Couldn't remove them.");
+    return `Removed ${people(n)}.`;
+  });
 }
 
 export async function restoreLeadsAction(accountIds: string[]): Promise<ActionResult> {
