@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
-import { Heart, Lock, MessageCircle, Repeat2, ShieldCheck, Sparkles, UserPlus } from "lucide-react";
+import { Lock, MessageCircle, ShieldCheck, Sparkles, UserPlus } from "lucide-react";
+import { SigninScene } from "@/components/signin-scene";
 import { env, hasXCredentials } from "@/lib/config";
 import { currentUser, safeNext } from "@/lib/session";
 
@@ -41,7 +42,7 @@ export default async function LoginPage(props: PageProps<"/login">) {
   const forAiApp = next?.startsWith("/oauth/");
 
   return (
-    <div className="grid min-h-screen bg-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <div className="grid min-h-screen bg-card lg:grid-cols-2">
       {/* Sign-in side */}
       <div className="flex flex-col px-6 py-6 sm:px-10">
         <Mark />
@@ -107,135 +108,51 @@ export default async function LoginPage(props: PageProps<"/login">) {
         <p className="text-xs text-muted-foreground">© {new Date().getFullYear()} Engagement Intel</p>
       </div>
 
-      {/* Brand side: stacks under the sign-in on small screens */}
-      <div className="relative overflow-hidden border-t border-border bg-[linear-gradient(160deg,oklch(0.97_0.015_250),oklch(0.955_0.02_280))] px-6 py-12 sm:px-10 lg:border-t-0 lg:border-l lg:py-6">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-[0.5] [background-image:radial-gradient(oklch(0.8_0.02_260)_1px,transparent_1px)] [background-size:18px_18px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_75%)]"
-        />
-        <div className="relative mx-auto flex h-full max-w-[520px] flex-col justify-center gap-8">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-card/80 px-2.5 py-1 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset">
-              <span className="size-1.5 rounded-full bg-emerald-500" />
-              Built on the official X API
-            </div>
-            <h2 className="mt-4 text-[28px] leading-tight font-semibold tracking-tight text-balance">Every post you write is a lead list. Now you can read it.</h2>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
-              Pick a post and see who engaged, what they do, and whether they fit, with a one-line reason for each.
-            </p>
-          </div>
-
-          <ExampleCard />
-
-          <div className="grid grid-cols-3 gap-3 text-center">
-            {[
-              ["All signals", "likes, replies, reposts, quotes, follows"],
-              ["AI fit score", "qualified, maybe, not, with reasons"],
-              ["Your tools", "export or use in Claude and Cursor"],
-            ].map(([t, d]) => (
-              <div key={t} className="rounded-xl bg-card/70 px-3 py-3 ring-1 ring-border ring-inset">
-                <div className="text-sm font-semibold">{t}</div>
-                <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{d}</div>
-              </div>
-            ))}
-          </div>
+      {/* Art side: a full-bleed animated scene, hidden on small screens so sign-in stays first */}
+      <div className="relative hidden overflow-hidden bg-[#15163a] lg:block">
+        <SigninScene className="absolute inset-0 size-full object-cover" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 p-10">
+          <LeadToast />
+          <p className="mt-6 max-w-md text-[22px] leading-snug font-semibold tracking-tight text-balance text-white">
+            Every post you write is a lead list. Now you can read it.
+          </p>
+          <p className="mt-2 text-sm text-white/70">Likes, replies, reposts, quotes and follows, scored against your ideal customer.</p>
         </div>
       </div>
     </div>
   );
 }
 
-const SIGNAL = {
-  like: { icon: Heart, label: "Liked", pill: "bg-rose-50 text-rose-700 ring-rose-200" },
-  reply: { icon: MessageCircle, label: "Replied", pill: "bg-sky-50 text-sky-700 ring-sky-200" },
-  repost: { icon: Repeat2, label: "Reposted", pill: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-  follow: { icon: UserPlus, label: "Followed you", pill: "bg-amber-50 text-amber-800 ring-amber-200" },
-} as const;
-
-const VERDICT = {
-  qualified: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  maybe: "bg-amber-50 text-amber-800 ring-amber-200",
-} as const;
-
-const EXAMPLE: { initials: string; tint: string; name: string; title: string; signals: (keyof typeof SIGNAL)[]; verdict: keyof typeof VERDICT; score: number; why: string }[] = [
-  {
-    initials: "JR",
-    tint: "bg-sky-100 text-sky-800",
-    name: "Head of Growth",
-    title: "B2B SaaS, 40 people",
-    signals: ["reply", "follow"],
-    verdict: "qualified",
-    score: 94,
-    why: "Runs outbound at a seed-stage SaaS and asked how you priced it.",
-  },
-  {
-    initials: "AM",
-    tint: "bg-violet-100 text-violet-800",
-    name: "Founder",
-    title: "Agency, 12 people",
-    signals: ["like", "repost"],
-    verdict: "qualified",
-    score: 88,
-    why: "Agency founder who reposted to their audience of buyers.",
-  },
-  {
-    initials: "TK",
-    tint: "bg-amber-100 text-amber-800",
-    name: "Product designer",
-    title: "Freelance",
-    signals: ["like"],
-    verdict: "maybe",
-    score: 52,
-    why: "Engaged with the topic but no sign of a buying role.",
-  },
-];
-
-/** An illustrative preview of the leads view, so new users can see what they get before connecting. */
-function ExampleCard() {
+/** A floating "lead found" notice over the art, in the app's own pill styles. */
+function LeadToast() {
   return (
-    <div className="rounded-2xl bg-card shadow-[0_1px_2px_rgba(0,0,0,0.04),0_12px_32px_-12px_rgba(30,40,90,0.18)] ring-1 ring-border">
-      <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-        <div className="text-xs font-medium">Leads from your post</div>
-        <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-          <span className="hidden items-center gap-1 sm:flex">
-            <span className="size-1.5 rounded-full bg-emerald-500" />2 qualified
-          </span>
-          <span className="hidden items-center gap-1 sm:flex">
-            <span className="size-1.5 rounded-full bg-amber-400" />1 maybe
-          </span>
-          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide">Example</span>
+    <div className="w-full max-w-sm rounded-2xl bg-white/90 p-3 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.5)] ring-1 ring-white/40 backdrop-blur-md">
+      <div className="flex items-start gap-3">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-semibold text-sky-800">JR</div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="truncate text-[13px]">
+              <span className="font-semibold">Head of Growth</span>
+              <span className="text-muted-foreground"> · B2B SaaS</span>
+            </div>
+            <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200 ring-inset">
+              Qualified 94
+            </span>
+          </div>
+          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">Asked how you priced it. Runs outbound at a seed-stage SaaS.</p>
+          <div className="mt-1.5 flex gap-1">
+            <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 ring-1 ring-sky-200 ring-inset">
+              <MessageCircle className="size-2.5" />
+              Replied
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset">
+              <UserPlus className="size-2.5" />
+              Followed you
+            </span>
+          </div>
         </div>
       </div>
-      <ul className="divide-y divide-border">
-        {EXAMPLE.map((p) => (
-          <li key={p.initials} className="flex gap-3 px-4 py-3">
-            <div className={`flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${p.tint}`}>{p.initials}</div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 truncate text-[13px]">
-                  <span className="font-semibold">{p.name}</span>
-                  <span className="text-muted-foreground"> · {p.title}</span>
-                </div>
-                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${VERDICT[p.verdict]}`}>
-                  {p.verdict === "qualified" ? "Qualified" : "Maybe"} {p.score}
-                </span>
-              </div>
-              <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{p.why}</p>
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {p.signals.map((s) => {
-                  const S = SIGNAL[s];
-                  return (
-                    <span key={s} className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${S.pill}`}>
-                      <S.icon className="size-2.5" />
-                      {S.label}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }
