@@ -39,7 +39,7 @@ export function ScanProgress({ postId, initial, scoring }: { postId: string; ini
 
   if (s.error) {
     return (
-      <div className="flex items-center gap-3 rounded-b-2xl border-t border-border bg-rose-50/60 px-5 py-2.5 text-[13px]">
+      <div className="flex items-center gap-3 border-t border-border bg-rose-50/60 px-5 py-2.5 text-[13px]">
         <span className="min-w-0 flex-1 truncate text-rose-800" title={s.error}>
           The scan stopped early{s.found ? `. ${s.found} people found so far are kept` : ""}. {firstLine(s.error)}
         </span>
@@ -56,7 +56,7 @@ export function ScanProgress({ postId, initial, scoring }: { postId: string; ini
   if (!s.running) {
     if (!done) return null;
     return (
-      <div className="flex items-center gap-2 rounded-b-2xl border-t border-border bg-emerald-50/60 px-5 py-2.5 text-[13px] text-emerald-800">
+      <div className="flex items-center gap-2 border-t border-border bg-emerald-50/60 px-5 py-2.5 text-[13px] text-emerald-800">
         <Check className="size-4" />
         <span>
           Done. Found <b className="font-semibold tabular-nums">{done.found}</b> {done.found === 1 ? "person" : "people"}
@@ -77,7 +77,7 @@ export function ScanProgress({ postId, initial, scoring }: { postId: string; ini
       : `Reading ${steps[at].label.toLowerCase()}`;
 
   return (
-    <div className="relative rounded-b-2xl border-t border-border bg-sky-50/70 px-5 pt-3 pb-3.5" role="status" aria-live="polite">
+    <div className="relative border-t border-border bg-sky-50/70 px-5 pt-3 pb-3.5" role="status" aria-live="polite">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex min-w-0 items-center gap-2 text-[13px]">
           <Loader2 className="size-4 shrink-0 animate-spin text-sky-600" />
@@ -112,7 +112,7 @@ export function ScanProgress({ postId, initial, scoring }: { postId: string; ini
         </ol>
       </div>
       <p className="mt-1.5 text-[12px] text-muted-foreground">Leads appear below as they&apos;re found. You can leave this page; the scan keeps running.</p>
-      <div className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden rounded-b-2xl bg-sky-100">
+      <div className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-sky-100">
         <div className="h-full bg-sky-500 transition-[width] duration-700 ease-out" style={{ width: `${pct}%` }} />
       </div>
     </div>
