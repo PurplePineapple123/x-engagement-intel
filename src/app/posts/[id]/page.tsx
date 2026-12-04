@@ -1,3 +1,4 @@
+import { demoAiOn } from "@/lib/demo-ai";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, BarChart2, Heart, Info, MessageCircle, Quote, Repeat2 } from "lucide-react";
@@ -24,7 +25,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   if (!post) notFound();
   const rows = await audience({ businessId: biz.id, postId, mode: post.source });
   const coverage = post.coverage ? (JSON.parse(post.coverage) as Record<string, { accessible: number; note: string }>) : null;
-  const aiOn = gates.autoQualification();
+  const aiOn = gates.autoQualification() || demoAiOn();
   const summary = await scoreSummary(post.id, biz.id);
   const scoredAny = summary.qualified + summary.maybe + summary.not > 0;
   const isCompetitor = Boolean(post.competitor_id);

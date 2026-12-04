@@ -5,8 +5,9 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { one, q, tx } from "./db";
 import { SQL_NOW } from "./schema";
 import { env, gates } from "./config";
-import { recordCall } from "./costs";
+import { assertWithinBudget, recordCall } from "./costs";
 import { REMOVED_SQL, TRAIL_SQL, type Business } from "./data";
+import { demoAiOn, demoScorer } from "./demo-ai";
 
 /**
  * AI scoring: Claude reads each engaged account's public profile and what they wrote,
@@ -147,6 +148,8 @@ For each person, decide whether they could plausibly buy from (or be a valuable 
 
 Repeat engagement: "history" (when present) counts everything the person has done across the founder's posts over time: how many posts they engaged with, totals by type, first and last seen, and what they wrote elsewhere. Someone who keeps coming back, especially with replies or quotes, is paying attention and is a warmer lead: raise the score for a person who already fits, and say so briefly in the reason (e.g. "engaged with 5 of your posts since March"). Repeat engagement alone never makes someone "qualified": a loyal fan with no business fit stays "not", and a thin profile with heavy engagement is at most "maybe". No history means this is their first engagement; do not penalise that.
 
+Buyer first: decide whether the person's own company matches the ideal customer before considering partner or investor fit. A company that itself fits the ICP (for example, it charges its own customers on a recurring basis when the ICP is subscription businesses) is a buyer even if it also sells to the same audience; that makes it a buyer who could also partner, never only a partner. "Selling to the same audience" makes someone "not" only when they are a direct competitor offering what this company sells, or have no fit as a buyer themselves.
+
 Rules: judge the role and company, not the person. Do not infer sensitive characteristics. Unknown stays unknown: an empty bio is "maybe" or "not", never "qualified". A reply or quote that shows the problem the company solves counts as strong evidence. Return one entry per input ref.`;
 
 export const claudeScorer: Scorer = async ({ business, people, examples, context }) => {
@@ -283,8 +286,7 @@ export function competitorContext(username: string, company: string | null) {
  * Leads the owner removed are never sent, so removing "Not a fit" people also saves AI cost on rescans.
  */
 export async function scorePost(postId: string, business: Business, opts: { rescore?: boolean } = {}) {
-  const scorer = scorerOverride ?? (gates.autoQualification() ? claudeScorer : null);
-  if (!scorer) throw new Error("AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY.");
+  const scorer = activeScorer();
   const post = await one<{ owner_id: string | null; comp_username: string | null; comp_company: string | null }>(
     "SELECT p.owner_id, c.username AS comp_username, c.company AS comp_company FROM posts p LEFT JOIN competitors c ON c.id = p.competitor_id WHERE p.id = $1",
     [postId],
@@ -302,22 +304,30 @@ export async function scorePost(postId: string, business: Business, opts: { resc
     [postId, business.id, owner],
   );
   if (!rows.length) return { scored: 0, costUsd: 0 };
-  const mode = rows[0].source;
   const examples = await feedbackExamples(business.id);
   const trails = await trailFor(owner, postId, rows.map((r) => r.account_id));
+  return scoreRows(rows, { business, scorer, examples, trails, postId, context });
+}
 
+/** Sends rows to Claude in batches of 25 (4 at a time), records the cost, and saves each verdict unless dryRun. */
+async function scoreRows(
+  rows: Row[],
+  o: { business: Business; scorer: Scorer; examples: Example[]; trails: Map<string, History>; postId?: string; dryRun?: boolean; context?: string },
+): Promise<{ scored: number; costUsd: number; results: (ScoreResult & { account_id: string })[] }> {
+  const mode = rows[0]?.source ?? "synthetic";
   const batches: Row[][] = [];
   for (let i = 0; i < rows.length; i += BATCH) batches.push(rows.slice(i, i + BATCH));
 
   let scored = 0;
   let total = 0;
+  const all: (ScoreResult & { account_id: string })[] = [];
   // A few batches at a time keeps a 300-person post to well under a minute.
   for (let i = 0; i < batches.length; i += 4) {
     await Promise.all(
       batches.slice(i, i + 4).map(async (batch) => {
-        const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`, trails.get(r.account_id)));
+        const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`, o.trails.get(r.account_id)));
         const byRef = new Map(inputs.map((inp, j) => [inp.ref, batch[j]]));
-        const { results, costUsd, model } = await scorer({ business, people: inputs, examples, context });
+        const { results, costUsd, model } = await o.scorer({ business: o.business, people: inputs, examples: o.examples, context: o.context });
         total += costUsd;
         await recordCall({
           platform: "anthropic",
@@ -326,9 +336,14 @@ export async function scorePost(postId: string, business: Business, opts: { resc
           status: 200,
           usage: {},
           costUsd,
-          postId,
-          note: `scored ${results.length} accounts`,
+          postId: o.postId,
+          note: o.dryRun ? `ICP preview on ${results.length} accounts` : `scored ${results.length} accounts`,
         });
+        for (const r of results) {
+          const row = byRef.get(r.ref);
+          if (row) all.push({ ...r, account_id: row.account_id });
+        }
+        if (o.dryRun) return;
         await tx(async (t) => {
           for (const r of results) {
             const row = byRef.get(r.ref);
@@ -338,7 +353,7 @@ export async function scorePost(postId: string, business: Business, opts: { resc
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,${SQL_NOW})
                ON CONFLICT (account_id, business_id) DO UPDATE SET verdict=excluded.verdict, score=excluded.score, role=excluded.role,
                  company=excluded.company, reason=excluded.reason, model=excluded.model, trail_posts=excluded.trail_posts, scored_at=excluded.scored_at`,
-              [row.account_id, business.id, r.verdict, Math.round(r.score), r.role, r.company, r.reason, model, trails.get(row.account_id)?.posts_engaged ?? 1],
+              [row.account_id, o.business.id, r.verdict, Math.round(r.score), r.role, r.company, r.reason, model, o.trails.get(row.account_id)?.posts_engaged ?? 1],
             );
             scored++;
           }
@@ -346,7 +361,99 @@ export async function scorePost(postId: string, business: Business, opts: { resc
       }),
     );
   }
-  return { scored, costUsd: total };
+  return { scored, costUsd: total, results: all };
+}
+
+function activeScorer(): Scorer {
+  const scorer = scorerOverride ?? (gates.autoQualification() ? claudeScorer : demoAiOn() ? demoScorer : null);
+  if (!scorer) throw new Error("AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY.");
+  return scorer;
+}
+
+/** Everyone this business has already scored, across all of the owner's posts (one row per person). */
+async function scoredPeople(businessId: number, owner: string, where = "", limit?: number) {
+  return q<Row & { verdict: Verdict; user_verdict: Verdict | null; reason: string | null }>(
+    `${ROW_SQL.replace("AS wrote", "AS wrote, s.verdict, s.user_verdict, s.reason")} JOIN posts p ON p.id = e.post_id AND p.owner_id = $2
+     JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $1
+     WHERE a.protected = 0 AND NOT ${REMOVED_SQL("a.id", "$2")} ${where}
+     GROUP BY a.id, s.verdict, s.user_verdict, s.reason, s.feedback_at, s.scored_at
+     ORDER BY s.feedback_at DESC NULLS LAST, s.scored_at DESC${limit ? ` LIMIT ${Math.floor(limit)}` : ""}`,
+    [businessId, owner],
+  );
+}
+
+/** How many people a business has scored and reviewed, and what re-scoring them all would cost. */
+export async function icpStats(businessId: number, owner: string) {
+  const r = await one<{ scored: number; reviewed: number }>(
+    `SELECT COUNT(DISTINCT s.account_id)::int AS scored, COUNT(DISTINCT s.account_id) FILTER (WHERE s.user_verdict IS NOT NULL)::int AS reviewed
+     FROM ai_scores s JOIN accounts a ON a.id = s.account_id AND a.protected = 0
+     WHERE s.business_id = $1 AND NOT ${REMOVED_SQL("s.account_id", "$2")} AND EXISTS (SELECT 1 FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $2 WHERE e.account_id = s.account_id)`,
+    [businessId, owner],
+  );
+  const scored = r?.scored ?? 0;
+  const reviewed = r?.reviewed ?? 0;
+  return { scored, reviewed, rescoreEstimate: estimateScoringCost(scored), previewPeople: previewSize(reviewed, scored), previewEstimate: estimateScoringCost(previewSize(reviewed, scored)) };
+}
+
+const PREVIEW_REVIEWED = 40;
+const PREVIEW_OTHERS = 20;
+const previewSize = (reviewed: number, scored: number) => Math.min(reviewed, PREVIEW_REVIEWED) + Math.min(scored - reviewed, PREVIEW_OTHERS);
+
+/** Re-scores everyone this business has scored, across all posts, with its current ICP. */
+export async function rescoreBusiness(business: Business, owner: string) {
+  const scorer = activeScorer();
+  const rows = await scoredPeople(business.id, owner);
+  if (!rows.length) return { scored: 0, costUsd: 0 };
+  if (rows.some((r) => r.source === "live")) await assertWithinBudget(estimateScoringCost(rows.length));
+  const examples = await feedbackExamples(business.id);
+  const trails = await trailFor(owner, "", rows.map((r) => r.account_id));
+  const { scored, costUsd } = await scoreRows(rows, { business, scorer, examples, trails });
+  return { scored, costUsd };
+}
+
+export interface Flip {
+  account_id: string;
+  username: string;
+  name: string | null;
+  before: Verdict;
+  after: Verdict;
+  yours: Verdict | null;
+  reason: string;
+}
+
+/**
+ * Dry run of a proposed ICP: scores the people you reviewed (up to 40) plus 20 others, without your
+ * corrections as examples so the ICP is judged on its own, and saves nothing. Returns who would flip
+ * and how often the AI would agree with your reviews before and after.
+ */
+export async function previewIcp(business: Business, owner: string) {
+  const scorer = activeScorer();
+  const reviewed = await scoredPeople(business.id, owner, "AND s.user_verdict IS NOT NULL", PREVIEW_REVIEWED);
+  const others = await scoredPeople(business.id, owner, "AND s.user_verdict IS NULL", PREVIEW_OTHERS);
+  const rows = [...reviewed, ...others];
+  if (!rows.length) throw new Error("Nobody has been scored for this business yet, so there is nothing to compare against.");
+  if (rows.some((r) => r.source === "live")) await assertWithinBudget(estimateScoringCost(rows.length));
+  const trails = await trailFor(owner, "", rows.map((r) => r.account_id));
+  const { results, costUsd } = await scoreRows(rows, { business, scorer, examples: [], trails, dryRun: true });
+  const byId = new Map(results.map((r) => [r.account_id, r]));
+  const flips: Flip[] = [];
+  let agreeBefore = 0;
+  let agreeAfter = 0;
+  for (const row of rows) {
+    const r = byId.get(row.account_id);
+    if (!r) continue;
+    if (row.user_verdict) {
+      if (row.verdict === row.user_verdict) agreeBefore++;
+      if (r.verdict === row.user_verdict) agreeAfter++;
+    }
+    if (r.verdict !== row.verdict) {
+      flips.push({ account_id: row.account_id, username: row.username, name: row.name, before: row.verdict, after: r.verdict, yours: row.user_verdict, reason: r.reason });
+    }
+  }
+  // Flips that fix a disagreement with you first, then ones that break an agreement, then the rest.
+  const rank = (f: Flip) => (f.yours ? (f.after === f.yours ? 0 : 1) : 2);
+  flips.sort((a, b) => rank(a) - rank(b));
+  return { tested: results.length, reviewed: reviewed.length, agreeBefore, agreeAfter, flips, costUsd };
 }
 
 /** The person's correction. Pass null to clear it. */
