@@ -293,7 +293,11 @@ export function competitorContext(username: string, company: string | null) {
  * (pass rescore to redo them all). Protected accounts are skipped: we store no profile for them.
  * Leads the owner removed are never sent, so removing "Not a fit" people also saves AI cost on rescans.
  */
-export async function scorePost(postId: string, business: Business, opts: { rescore?: boolean } = {}) {
+export async function scorePost(
+  postId: string,
+  business: Business,
+  opts: { rescore?: boolean; onProgress?: (done: number, total: number) => Promise<void> } = {},
+) {
   const scorer = activeScorer();
   const post = await one<{ owner_id: string | null; comp_username: string | null; comp_company: string | null }>(
     "SELECT p.owner_id, c.username AS comp_username, c.company AS comp_company FROM posts p LEFT JOIN competitors c ON c.id = p.competitor_id WHERE p.id = $1",
@@ -312,15 +316,28 @@ export async function scorePost(postId: string, business: Business, opts: { resc
     [postId, business.id, owner],
   );
   if (!rows.length) return { scored: 0, costUsd: 0 };
+  await opts.onProgress?.(0, rows.length);
   const examples = await feedbackExamples(business.id);
   const trails = await trailFor(owner, postId, rows.map((r) => r.account_id));
-  return scoreRows(rows, { business, owner, scorer, examples, trails, postId, context });
+  const onBatch = opts.onProgress && ((done: number) => opts.onProgress!(done, rows.length));
+  return scoreRows(rows, { business, owner, scorer, examples, trails, postId, context, onBatch });
 }
 
 /** Sends rows to Claude in batches of 25 (4 at a time), records the cost, and saves each verdict unless dryRun. */
 async function scoreRows(
   rows: Row[],
-  o: { business: Business; owner: string; scorer: Scorer; examples: Example[]; trails: Map<string, History>; postId?: string; dryRun?: boolean; context?: string },
+  o: {
+    business: Business;
+    owner: string;
+    scorer: Scorer;
+    examples: Example[];
+    trails: Map<string, History>;
+    postId?: string;
+    dryRun?: boolean;
+    context?: string;
+    /** After each batch is saved, with how many people are scored so far. */
+    onBatch?: (done: number) => Promise<void>;
+  },
 ): Promise<{ scored: number; costUsd: number; results: (ScoreResult & { account_id: string })[] }> {
   const mode = rows[0]?.source ?? "synthetic";
   const follows = await followsFor(o.owner, rows.map((r) => r.account_id));
@@ -380,6 +397,7 @@ async function scoreRows(
             scored++;
           }
         });
+        await o.onBatch?.(scored);
       }),
     );
   }

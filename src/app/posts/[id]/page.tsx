@@ -17,6 +17,8 @@ import { tweetText } from "@/lib/web";
 import { currentUser } from "@/lib/session";
 import { MonitorToggle } from "@/components/monitor-toggle";
 import { monitorDailyEstimate, monitorStopsAt } from "@/lib/monitor";
+import { scanState } from "@/lib/scans";
+import { ScanEmpty, ScanProgress } from "@/components/scan-progress";
 
 export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) {
   const { id } = await props.params;
@@ -34,6 +36,8 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const expectedPeople = estimate.lines.reduce((n, l) => n + l.userReads, 0);
   const analysed = Boolean(post.engagement_fetched_at);
   const me = await currentUser();
+  const scan = me ? await scanState(me.id, post.id) : undefined;
+  const scanning = Boolean(scan?.running);
   const media = parseMedia(post.media);
 
   const signals = [
@@ -64,7 +68,8 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
       </Link>
 
       {/* The post as X shows it, with one summary line and the post's actions as its footer. */}
-      <section className="overflow-hidden rounded-2xl border border-border bg-card">
+      {/* No overflow-hidden: the Find leads cost popover drops below the card. */}
+      <section className="relative rounded-2xl border border-border bg-card">
         <div className="px-5 pt-4 pb-3.5 [&_img]:max-h-[220px]!">
           <XPostCard
             compact
@@ -93,7 +98,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           </div>
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-4">
-          {analysed ? (
+          {analysed && !scanning ? (
             <div className="flex min-w-0 items-center gap-3 text-[13px] whitespace-nowrap">
               <VerdictBar qualified={summary.qualified} maybe={summary.maybe} not={summary.not} />
               <span className="tabular-nums">
@@ -119,6 +124,8 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
                 <Info className="size-3.5" />
               </span>
             </div>
+          ) : scanning ? (
+            <span className="text-[13px] text-muted-foreground">Progress below. Leads fill in as they&apos;re found.</span>
           ) : (
             <span className="text-[13px] text-muted-foreground">Not scanned yet. You&apos;ll see the cost before anything runs.</span>
           )}
@@ -135,7 +142,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
                 disabledReason={tooOld ? "Over 7 days old: X no longer returns its replies." : blockedReason}
               />
             )}
-            {analysed && aiOn && (
+            {analysed && aiOn && !scanning && (
               <ScoreMenu
                 postId={post.id}
                 unscored={summary.unscored + summary.returning}
@@ -154,14 +161,16 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               blockedReason={blockedReason}
               hideReview
               prominent
+              scan={scan}
             />
           </div>
         </div>
+        <ScanProgress postId={post.id} initial={scan} scoring={aiOn} />
       </section>
 
-      {analysed ? (
+      {analysed || rows.length > 0 ? (
         <div className="mt-5">
-          {!scoredAny && (
+          {!scoredAny && !scanning && (
             <p className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm text-muted-foreground">
               {aiOn ? "Nobody on this post has been scored yet. Use the button above to score them." : "AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY to sort people automatically."}
             </p>
@@ -174,9 +183,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           />
         </div>
       ) : (
-        <p className="mt-4 text-sm text-muted-foreground">
-          Nobody listed yet. Use <span className="font-medium text-foreground">Find leads</span> above to see who replied, quoted, reposted and liked, sorted by fit.
-        </p>
+        <ScanEmpty postId={post.id} initial={scan} />
       )}
     </div>
   );

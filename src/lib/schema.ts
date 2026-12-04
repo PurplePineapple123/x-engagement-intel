@@ -349,6 +349,21 @@ UPDATE engagements e SET found_at = COALESCE(p.engagement_fetched_at, p.fetched_
   FROM posts p WHERE e.found_at IS NULL AND p.id = e.post_id;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS leads_seen_at TEXT;
 
+-- A post's lead scan running in the background (POST /api/scan/run), polled by the post page for live progress.
+-- step is like/repost/quote/reply/scoring; counts is JSON people found per signal; error keeps the last failure.
+CREATE TABLE IF NOT EXISTS post_scans (
+  post_id TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+  owner_id TEXT NOT NULL,
+  running_at TEXT,
+  step TEXT,
+  counts TEXT,
+  found INTEGER NOT NULL DEFAULT 0,
+  scored INTEGER NOT NULL DEFAULT 0,
+  to_score INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  finished_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

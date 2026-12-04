@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { importEngagementAction } from "@/app/actions";
+import type { ScanState } from "@/lib/scans";
+import { scanRuns, useScan } from "./scan-runs";
 
 export interface Estimate {
   lines: { label: string; userReads: number; postReads: number; cost: number }[];
@@ -12,7 +13,8 @@ export interface Estimate {
 }
 
 /**
- * Two-step: first click shows the worst-case cost; second click runs it.
+ * Two-step: first click shows the worst-case cost; second click starts the scan in the background and,
+ * from a list, opens the post page, where its progress shows and leads fill in as they're found.
  * Already-analysed posts navigate straight to the audience view.
  */
 export function AnalyzeButton(props: {
@@ -31,32 +33,47 @@ export function AnalyzeButton(props: {
   prominent?: boolean;
   /** Posts list row: fixed-width primary action plus an icon-only refresh. */
   compact?: boolean;
+  /** The scan's state at render time, so a reload mid-scan keeps showing it. */
+  scan?: ScanState;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [pending, start] = useTransition();
+  const [starting, setStarting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const scan = useScan(props.postId, props.scan);
   const href = `/posts/${encodeURIComponent(props.postId)}`;
-  // Closing the popover mid-scan lets the scan keep going in the background; it then only refreshes the list.
-  const dismissed = useRef(false);
-  const done = () => (props.hideReview || dismissed.current ? router.refresh() : router.push(href));
   const close = () => {
-    if (pending) dismissed.current = true;
     setOpen(false);
+    setErr(null);
+  };
+  const confirm = async () => {
+    setStarting(true);
+    setErr(null);
+    const e = await scanRuns.start(props.postId);
+    setStarting(false);
+    if (e) return setErr(e);
+    setOpen(false);
+    if (!props.hideReview) router.push(href);
   };
 
-  if (pending && !open) {
-    return (
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)} title="Scanning in the background. Click to see the estimate.">
+  if (scan.running) {
+    // On the post page the progress strip carries the detail; elsewhere this opens it.
+    const label = scan.step === "scoring" ? "Scoring…" : scan.found ? `Found ${scan.found}…` : "Finding…";
+    return props.hideReview ? (
+      <Button size="sm" variant="outline" disabled className="h-8 rounded-lg px-3 text-[13px]">
         <Loader2 className="size-3.5 animate-spin" />
-        Scanning…
+        Finding leads…
       </Button>
-    );
-  }
-  if (err && !open) {
-    return (
-      <Button size="sm" variant="outline" className="border-rose-300 text-rose-700" onClick={() => setOpen(true)} title={err}>
-        Scan failed. Details
+    ) : (
+      <Button
+        size="sm"
+        variant="outline"
+        className={props.compact ? "w-[104px] rounded-full text-sky-700" : "text-sky-700"}
+        onClick={() => router.push(href)}
+        title="Finding leads in the background. Open the post to watch them come in."
+      >
+        <Loader2 className="size-3.5 animate-spin" />
+        {label}
       </Button>
     );
   }
@@ -105,7 +122,7 @@ export function AnalyzeButton(props: {
   }
   if (!open) {
     return (
-      <Button size="sm" onClick={() => setOpen(true)}>
+      <Button size="sm" className={props.prominent ? "h-8 rounded-lg px-3 text-[13px]" : undefined} onClick={() => setOpen(true)}>
         Find leads
       </Button>
     );
@@ -114,9 +131,8 @@ export function AnalyzeButton(props: {
   return (
     <div className="relative inline-block">
     <div className="fixed inset-0 z-10" onClick={close} aria-hidden />
-    <Button size="sm" variant="outline" disabled>
-      {pending && <Loader2 className="size-3.5 animate-spin" />}
-      {pending ? "Scanning…" : props.analysed ? "Refresh" : "Find leads"}
+    <Button size="sm" variant="outline" disabled className={props.prominent ? "h-8 rounded-lg px-3 text-[13px]" : undefined}>
+      {props.analysed ? "Refresh" : "Find leads"}
     </Button>
     <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
       <div className="mb-2 font-medium">{props.mode === "live" ? "Estimated cost (worst case)" : "Simulated cost (sample data, not billed)"}</div>
@@ -142,34 +158,14 @@ export function AnalyzeButton(props: {
       {props.blockedReason && <div className="mb-2 text-amber-700 dark:text-amber-400">{props.blockedReason}</div>}
       {over && <div className="mb-2 text-rose-600">Exceeds the remaining budget.</div>}
       {err && <div className="mb-2 text-rose-600">{err}</div>}
-      {pending && <div className="mb-2 text-muted-foreground">You can close this. The scan keeps running and this row updates when it&apos;s done.</div>}
+      {!err && <div className="mb-2 text-muted-foreground">It runs in the background. Leads show up as they&apos;re found, and you can keep using the app.</div>}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={close}>
-          {pending ? "Close" : "Cancel"}
+          Cancel
         </Button>
-        <Button
-          size="sm"
-          disabled={pending || over || Boolean(props.blockedReason)}
-          onClick={() =>
-            start(async () => {
-              dismissed.current = false;
-              setErr(null);
-              const r = await importEngagementAction(props.postId);
-              if (r.ok) {
-                setOpen(false);
-                done();
-              }
-              else setErr(r.error);
-            })
-          }
-        >
-          {pending ? (
-            <>
-              <Loader2 className="size-3.5 animate-spin" /> Running…
-            </>
-          ) : (
-            "Confirm and run"
-          )}
+        <Button size="sm" disabled={starting || over || Boolean(props.blockedReason)} onClick={confirm}>
+          {starting && <Loader2 className="size-3.5 animate-spin" />}
+          Confirm and run
         </Button>
       </div>
     </div>

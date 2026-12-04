@@ -63,6 +63,12 @@ export interface EngagementFetchResult {
   coverage: Record<EngagementType, { accessible: number; note: string }>;
 }
 
+/**
+ * Called as a scan moves through the signals: once with an empty batch when a signal starts, then with each
+ * page of people it returns, so the app can store and show leads while the rest is still being read.
+ */
+export type EngagementProgress = (type: EngagementType, batch: EngagedProfile[]) => Promise<void>;
+
 export interface EngagementSource {
   readonly platform: Platform;
   readonly mode: "live" | "synthetic";
@@ -74,7 +80,7 @@ export interface EngagementSource {
    * Everyone who engaged with a post. `dbPostId` is the app's id for the post (used to attribute costs);
    * it defaults to "x:<id>" for the user's own posts.
    */
-  engagement(post: PlatformPost, dbPostId?: string): Promise<EngagementFetchResult>;
+  engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress): Promise<EngagementFetchResult>;
   /** A public account by handle (competitor tracking). Null if it doesn't exist. */
   userByUsername(username: string): Promise<PlatformProfile | null>;
   /** Another account's newest original posts (no reposts or replies), optionally older than `until`. */

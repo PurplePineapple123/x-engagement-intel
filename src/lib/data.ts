@@ -350,6 +350,8 @@ export async function storeEngagement(
   src: DataMode,
   via: "historical_lookup" | "activity_event" | "synthetic",
   coverage?: object,
+  /** False while a scan is still streaming pages in: the post isn't marked scanned until the scan finishes. */
+  markScanned = true,
 ) {
   await tx(async (t) => {
     for (const e of engaged) {
@@ -361,6 +363,7 @@ export async function storeEngagement(
         [postId, `x:${e.profile.platformUserId}`, e.type, via, e.occurredAt, e.profile.protected ? null : (e.text ?? null), e.refPostId ?? null],
       );
     }
+    if (!markScanned) return;
     if (coverage) {
       await t.query(`UPDATE posts SET engagement_fetched_at = ${SQL_NOW}, coverage = $1 WHERE id = $2`, [JSON.stringify(coverage), postId]);
     } else {
@@ -369,7 +372,14 @@ export async function storeEngagement(
   });
 }
 
-export async function importEngagement(postId: string) {
+/** Progress of a scan: the signal being read, and the people found so far (per signal, and distinct in total). */
+export type ImportProgress = (p: { step: EngagementType; counts: Partial<Record<EngagementType, number>>; found: number }) => Promise<void>;
+
+/**
+ * Reads everyone who engaged with a post and stores them. Each page is stored as it arrives, so the
+ * post's lead list fills in while the scan is still running; `onProgress` reports each step.
+ */
+export async function importEngagement(postId: string, onProgress?: ImportProgress) {
   const row = await one<PostRow & { author_id: string; owner_id: string | null }>("SELECT * FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]);
   if (!row) throw new Error("Unknown post.");
   if (row.source === "live" && !gates.liveEngagement()) {
@@ -388,22 +398,32 @@ export async function importEngagement(postId: string) {
     reposts: row.reposts,
     quotes: row.quotes,
   };
-  // Snapshot X's real balance around a live scan so Economics can compare charged vs estimated.
-  if (row.source === "live") await snapshotBalance("before scan", { force: true });
-  const result = await s.engagement(post, postId);
-  if (row.source === "live") await snapshotBalance("after scan", { force: true });
-  let engaged = result.engaged;
+  // House accounts aren't leads on a competitor's post: the competitor itself, the other accounts you track, and you.
+  let house: Set<string> | null = null;
   if (row.competitor_id) {
-    // House accounts aren't leads: the competitor itself, the other accounts you track, and you.
-    const house = new Set(
+    house = new Set(
       (await q<{ platform_user_id: string }>("SELECT platform_user_id FROM competitors WHERE owner_id = $1", [row.owner_id])).map((r) => r.platform_user_id),
     );
     house.add(row.author_id);
     if (row.owner_id) house.add(row.owner_id);
-    engaged = engaged.filter((e) => !house.has(e.profile.platformUserId));
   }
-  await storeEngagement(postId, engaged, row.source, row.source === "live" ? "historical_lookup" : "synthetic", result.coverage);
-  return engaged.length;
+  const keep = (list: EngagedProfile[]) => (house ? list.filter((e) => !house.has(e.profile.platformUserId)) : list);
+  const via = row.source === "live" ? "historical_lookup" : "synthetic";
+  const counts: Partial<Record<EngagementType, number>> = {};
+  const people = new Set<string>();
+  // Snapshot X's real balance around a live scan so Economics can compare charged vs estimated.
+  if (row.source === "live") await snapshotBalance("before scan", { force: true });
+  const result = await s.engagement(post, postId, async (step, batch) => {
+    const fresh = keep(batch);
+    if (fresh.length) await storeEngagement(postId, fresh, row.source, via, undefined, false);
+    counts[step] = (counts[step] ?? 0) + fresh.length;
+    for (const e of fresh) people.add(e.profile.platformUserId);
+    await onProgress?.({ step, counts: { ...counts }, found: people.size });
+  });
+  if (row.source === "live") await snapshotBalance("after scan", { force: true });
+  // Pages were stored as they came; this marks the post scanned, with its coverage.
+  await storeEngagement(postId, [], row.source, via, result.coverage);
+  return keep(result.engaged).length;
 }
 
 // ---------- engagement trail ----------
