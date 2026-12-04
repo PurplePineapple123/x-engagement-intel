@@ -1,4 +1,5 @@
-import type { PlatformPost, PlatformProfile } from "../types";
+import type { PlatformPost, PlatformProfile, PostMedia } from "../types";
+import { decodeEntities } from "@/lib/web";
 
 export interface XUser {
   id: string;
@@ -19,6 +20,8 @@ export interface XPost {
   author_id?: string;
   created_at?: string;
   conversation_id?: string;
+  attachments?: { media_keys?: string[] };
+  entities?: { urls?: { url: string; expanded_url?: string; display_url?: string; media_key?: string }[] };
   public_metrics?: {
     like_count?: number;
     reply_count?: number;
@@ -44,12 +47,35 @@ export function mapUser(u: XUser): PlatformProfile {
   };
 }
 
-export function mapPost(p: XPost, username: string): PlatformPost {
+export interface XMedia {
+  media_key: string;
+  type: string;
+  url?: string;
+  preview_image_url?: string;
+}
+
+/** Readable post text: HTML entities decoded, media t.co links dropped, other t.co links expanded. */
+export function cleanPostText(p: XPost): string {
+  let text = p.text;
+  for (const u of p.entities?.urls ?? []) {
+    const isMedia = Boolean(u.media_key) || /\/(photo|video)\/\d+$/.test(u.expanded_url ?? "");
+    text = text.split(u.url).join(isMedia ? "" : (u.expanded_url ?? u.url));
+  }
+  return decodeEntities(text).replace(/[ \t]+$/gm, "").trim();
+}
+
+export function mapPost(p: XPost, username: string, media: XMedia[] = []): PlatformPost {
   const m = p.public_metrics ?? {};
+  const byKey = new Map(media.map((x) => [x.media_key, x]));
+  const attached: PostMedia[] = (p.attachments?.media_keys ?? [])
+    .map((k) => byKey.get(k))
+    .filter((x): x is XMedia => Boolean(x && (x.url || x.preview_image_url)))
+    .map((x) => ({ type: x.type, url: (x.url ?? x.preview_image_url)! }));
   return {
     platformPostId: p.id,
     authorId: p.author_id ?? "",
-    text: p.text,
+    text: cleanPostText(p),
+    media: attached,
     url: `https://x.com/${username}/status/${p.id}`,
     createdAt: p.created_at ?? new Date().toISOString(),
     impressions: m.impression_count ?? null,

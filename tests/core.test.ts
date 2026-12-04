@@ -404,3 +404,30 @@ test("bio handles and websites: company @s are found, own handle and emails igno
   assert.deepEqual(web.bioHandles({ username: "x", bio: null }), []);
   assert.equal(web.websiteFor({ website: null, bio: "Building acme.io, DM me" }), "https://acme.io");
 });
+
+test("post text: entities decoded, media links dropped, other links expanded; media mapped from includes", async () => {
+  const map = await import("../src/lib/platforms/x/map");
+  const p = map.mapPost(
+    {
+      id: "1",
+      text: "ecom &gt; tech &amp; more https://t.co/aaa https://t.co/pic",
+      attachments: { media_keys: ["3_1", "7_2"] },
+      entities: {
+        urls: [
+          { url: "https://t.co/aaa", expanded_url: "https://redux.co/blog" },
+          { url: "https://t.co/pic", expanded_url: "https://x.com/me/status/1/photo/1", media_key: "3_1" },
+        ],
+      },
+    },
+    "me",
+    [
+      { media_key: "3_1", type: "photo", url: "https://pbs.twimg.com/media/a.jpg" },
+      { media_key: "7_2", type: "video", preview_image_url: "https://pbs.twimg.com/thumb/b.jpg" },
+    ],
+  );
+  assert.equal(p.text, "ecom > tech & more https://redux.co/blog");
+  assert.deepEqual(p.media, [
+    { type: "photo", url: "https://pbs.twimg.com/media/a.jpg" },
+    { type: "video", url: "https://pbs.twimg.com/thumb/b.jpg" },
+  ]);
+});

@@ -28,6 +28,13 @@ export interface PlatformPost {
   replies: number;
   reposts: number;
   quotes: number;
+  /** Photos / video thumbnails attached to the post. */
+  media?: PostMedia[];
+}
+
+export interface PostMedia {
+  type: string;
+  url: string;
 }
 
 export interface EngagedProfile {
@@ -58,7 +65,8 @@ export interface EngagementSource {
   readonly platform: Platform;
   readonly mode: "live" | "synthetic";
   me(): Promise<PlatformProfile>;
-  recentPosts(limit: number): Promise<PlatformPost[]>;
+  /** Your newest posts, up to `limit`; with `since`, only posts created after it. */
+  recentPosts(limit: number, since?: Date): Promise<PlatformPost[]>;
   post(id: string): Promise<PlatformPost | null>;
   engagement(post: PlatformPost): Promise<EngagementFetchResult>;
 }

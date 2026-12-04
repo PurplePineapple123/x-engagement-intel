@@ -178,6 +178,8 @@ DELETE FROM connections;
 
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS owner_id TEXT;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS owner_id TEXT;
+-- Attached photos / video thumbnails as JSON [{type, url}].
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS media TEXT;
 ALTER TABLE api_calls ADD COLUMN IF NOT EXISTS owner_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_posts_owner ON posts(owner_id);
 CREATE INDEX IF NOT EXISTS idx_biz_owner ON businesses(owner_id);

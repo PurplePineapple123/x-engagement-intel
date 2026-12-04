@@ -12,7 +12,10 @@ export const USER_FIELDS = [
   "protected",
 ].join(",");
 
-export const POST_FIELDS = ["id", "text", "author_id", "created_at", "public_metrics", "conversation_id"].join(",");
+export const POST_FIELDS = ["id", "text", "author_id", "created_at", "public_metrics", "conversation_id", "attachments", "entities"].join(",");
+
+/** Photos and video thumbnails for your own posts, so the posts list can show them. */
+export const MEDIA_PARAMS = { expansions: "attachments.media_keys", "media.fields": "media_key,type,url,preview_image_url" };
 
 /** OAuth 2.0 scopes. Read-only. offline.access gives a refresh token (access tokens last 2h). */
 export const X_SCOPES = ["tweet.read", "users.read", "like.read", "offline.access"];

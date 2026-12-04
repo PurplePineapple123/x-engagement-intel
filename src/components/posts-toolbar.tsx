@@ -5,9 +5,12 @@ import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addPostAction, syncPostsAction, type ActionResult } from "@/app/actions";
+import type { SyncRange } from "@/lib/sync-ranges";
 
-export function PostsToolbar({ mode, syncEstimate }: { mode: "live" | "synthetic"; syncEstimate: string }) {
+export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"; syncOptions: { value: string; label: string; estimate: string }[] }) {
   const [pending, start] = useTransition();
+  const [range, setRange] = useState(syncOptions[0]?.value ?? "latest");
+  const syncEstimate = syncOptions.find((o) => o.value === range)?.estimate ?? "";
   const [url, setUrl] = useState("");
   const [msg, setMsg] = useState<ActionResult | null>(null);
   return (
@@ -29,10 +32,33 @@ export function PostsToolbar({ mode, syncEstimate }: { mode: "live" | "synthetic
             Add post
           </Button>
         </form>
-        <Button size="sm" disabled={pending} onClick={() => start(async () => setMsg(await syncPostsAction()))} title={syncEstimate}>
-          <RefreshCw className={pending ? "animate-spin" : ""} />
-          Sync recent posts
-        </Button>
+        <div className="flex">
+          <select
+            value={range}
+            onChange={(e) => {
+              setRange(e.target.value);
+              setMsg(null);
+            }}
+            aria-label="Which posts to sync"
+            className="h-8 rounded-l-lg border border-r-0 border-border bg-card px-2 text-sm"
+          >
+            {syncOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <Button
+            size="sm"
+            className="rounded-l-none"
+            disabled={pending}
+            onClick={() => start(async () => setMsg(await syncPostsAction(range as SyncRange)))}
+            title={syncEstimate}
+          >
+            <RefreshCw className={pending ? "animate-spin" : ""} />
+            Sync
+          </Button>
+        </div>
       </div>
       <div className="text-[11px] text-muted-foreground">
         {msg ? (msg.ok ? msg.message : <span className="text-rose-600">{msg.error}</span>) : mode === "live" ? syncEstimate : "Synthetic mode: no X API calls are made."}

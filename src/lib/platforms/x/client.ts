@@ -16,7 +16,7 @@ export class XApiError extends Error {
 
 export interface XResponse<T> {
   data?: T;
-  includes?: { users?: unknown[]; tweets?: unknown[] };
+  includes?: { users?: unknown[]; tweets?: unknown[]; media?: unknown[] };
   meta?: { next_token?: string; result_count?: number };
   errors?: unknown[];
 }
