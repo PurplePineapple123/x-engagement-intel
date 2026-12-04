@@ -488,3 +488,43 @@ test("post text: entities decoded, media links dropped, other links expanded; me
     { type: "video", url: "https://pbs.twimg.com/thumb/b.jpg" },
   ]);
 });
+
+test("X billing: expansions are charged, and a resource is charged once per UTC day", async () => {
+  const client = await import("../src/lib/platforms/x/client");
+  const day = new Date("2026-12-04T10:00:00Z");
+  const body = {
+    data: [{ id: "p1" }, { id: "p2" }],
+    includes: { users: [{ id: "u1" }, { id: "u1" }, { id: "u2" }], media: [{ media_key: "3_1" }] },
+  };
+  const first = await client.billNew(body, "post", day);
+  assert.deepEqual(first.usage, { userReads: 2, mediaReads: 1, postReads: 2 });
+  assert.equal(first.dup, 0);
+  assert.ok(Math.abs(m.costs.costOf(first.usage) - 0.035) < 1e-9);
+  // Same resources again that day: nothing new to charge.
+  const again = await client.billNew(body, "post", new Date("2026-12-04T23:59:00Z"));
+  assert.deepEqual(again.usage, { userReads: 0, mediaReads: 0, postReads: 0 });
+  assert.equal(again.dup, 5);
+  // Next UTC day: charged again.
+  const next = await client.billNew(body, "post", new Date("2026-12-05T00:01:00Z"));
+  assert.equal(next.usage.userReads, 2);
+  // Owned posts bill at the owned rate; a user list bills users.
+  const owned = await client.billNew({ data: [{ id: "o1" }] }, "owned", day);
+  assert.deepEqual(owned.usage, { userReads: 0, mediaReads: 0, ownedReads: 1 });
+  const likers = await client.billNew({ data: [{ id: "u9" }] }, "user", day);
+  assert.equal(likers.usage.userReads, 1);
+});
+
+test("reconciliation: balance drops vs the app's estimate, top-ups left out of totals", async () => {
+  const balance = await import("../src/lib/platforms/x/balance");
+  const ins = (total: number, est: number) =>
+    m.db.q("INSERT INTO x_balance (total_usd, prepaid_usd, free_usd, est_x_usd, reason) VALUES ($1,$1,0,$2,'test')", [total, est]);
+  await ins(10, 1.0);
+  await ins(9.5, 1.45); // X charged 0.50, app estimated 0.45
+  await ins(29.5, 1.45); // top-up of 20
+  await ins(29.2, 1.75); // X charged 0.30, app estimated 0.30
+  const r = await balance.reconciliation();
+  assert.equal(r.windows.length, 3);
+  assert.equal(r.windows[1].topUp, true);
+  assert.ok(Math.abs(r.charged - 0.8) < 1e-9);
+  assert.ok(Math.abs(r.estimated - 0.75) < 1e-9);
+});

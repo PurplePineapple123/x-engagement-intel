@@ -52,6 +52,8 @@ export interface Usage {
   postReads: number;
   userReads: number;
   ownedReads: number;
+  /** Photos / video objects returned through expansions (billed since 2026-11-22). */
+  mediaReads: number;
   events: number;
 }
 

@@ -8,7 +8,7 @@ import { SQL_NOW } from "./schema";
 import { gates } from "./config";
 import { assertWithinBudget, recordCall } from "./costs";
 import { X_PRICING } from "./platforms/x/pricing";
-import { xGet, len } from "./platforms/x/client";
+import { xGet } from "./platforms/x/client";
 import type { XPost } from "./platforms/x/map";
 import type { Business } from "./data";
 
@@ -165,7 +165,7 @@ Also give the company name, a one-sentence summary of what the company sells and
     const r = await xGet<XPost[]>(
       `/users/${userId}/tweets`,
       { max_results: String(POSTS), exclude: "retweets" },
-      { maxCostUsd: POSTS * X_PRICING.postRead, usage: (res) => ({ postReads: len(res.data) }), note: `post history ${accountId}` },
+      { maxCostUsd: POSTS * X_PRICING.postRead, bill: "post", note: `post history ${accountId}` },
     );
     return (r.data ?? []).map((p) => p.text);
   },

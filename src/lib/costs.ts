@@ -11,6 +11,7 @@ export function costOf(u: Partial<Usage>, eventType?: string): number {
     (u.postReads ?? 0) * X_PRICING.postRead +
     (u.userReads ?? 0) * X_PRICING.userRead +
     (u.ownedReads ?? 0) * X_PRICING.ownedRead +
+    (u.mediaReads ?? 0) * X_PRICING.mediaRead +
     ev
   );
 }
@@ -28,12 +29,14 @@ export async function recordCall(args: {
   costUsd?: number;
   /** Who pays. Defaults to the signed-in user; null for calls that belong to nobody. */
   ownerId?: string | null;
+  /** Resources in the response X had already billed earlier the same UTC day. */
+  dupResources?: number;
 }) {
   const owner = args.ownerId !== undefined ? args.ownerId : ((await currentUser())?.id ?? null);
   const cost = args.costUsd ?? costOf(args.usage, args.eventType);
   await q(
-    `INSERT INTO api_calls (platform, mode, endpoint, status, post_reads, user_reads, owned_reads, events, est_cost_usd, post_id, note, owner_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    `INSERT INTO api_calls (platform, mode, endpoint, status, post_reads, user_reads, owned_reads, events, est_cost_usd, post_id, note, owner_id, media_reads, dup_resources)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
     [
       args.platform,
       args.mode,
@@ -47,6 +50,8 @@ export async function recordCall(args: {
       args.postId ?? null,
       args.note ?? null,
       owner,
+      args.usage.mediaReads ?? 0,
+      args.dupResources ?? 0,
     ],
   );
   return cost;
@@ -62,6 +67,18 @@ export async function spend(mode: "live" | "synthetic", userId?: string) {
      FROM api_calls WHERE mode = $1 AND owner_id = $2`,
     [mode, owner],
   ))!;
+}
+
+/** The same spend split by provider (x, anthropic, firecrawl, hunter), plus X resources not charged thanks to same-day dedup. */
+export async function spendByPlatform(mode: "live" | "synthetic", userId?: string) {
+  const owner = userId ?? (await currentUser())?.id ?? "";
+  const rows = await q<{ platform: string; total: number; calls: number; media_reads: number; dup: number }>(
+    `SELECT platform, COALESCE(SUM(est_cost_usd),0)::float8 AS total, COUNT(*)::int AS calls,
+            COALESCE(SUM(media_reads),0)::int AS media_reads, COALESCE(SUM(dup_resources),0)::int AS dup
+     FROM api_calls WHERE mode = $1 AND owner_id = $2 GROUP BY platform ORDER BY total DESC`,
+    [mode, owner],
+  );
+  return rows;
 }
 
 /** Live spend across every user (what the shared X, Claude, Firecrawl and Hunter accounts are billed). */

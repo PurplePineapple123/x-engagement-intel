@@ -205,6 +205,28 @@ CREATE TABLE IF NOT EXISTS enrichments (
 -- so a new engagement on another post triggers a re-score that weighs the repeat engagement.
 ALTER TABLE ai_scores ADD COLUMN IF NOT EXISTS trail_posts INTEGER;
 
+-- Cost accuracy. X bills media from expansions, and bills each resource once per UTC day.
+ALTER TABLE api_calls ADD COLUMN IF NOT EXISTS media_reads INTEGER NOT NULL DEFAULT 0;
+-- Resources in the response that X already billed earlier the same UTC day (not charged again).
+ALTER TABLE api_calls ADD COLUMN IF NOT EXISTS dup_resources INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS x_seen (
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  rid TEXT NOT NULL,
+  PRIMARY KEY (day, kind, rid)
+);
+-- Snapshots of the real X credit balance (GET /2/usage/credits), with the app's own cumulative
+-- X estimate at the same moment, so any two snapshots give "X charged" vs "app estimated".
+CREATE TABLE IF NOT EXISTS x_balance (
+  id SERIAL PRIMARY KEY,
+  at TEXT NOT NULL DEFAULT ${NOW},
+  total_usd DOUBLE PRECISION NOT NULL,
+  prepaid_usd DOUBLE PRECISION,
+  free_usd DOUBLE PRECISION,
+  est_x_usd DOUBLE PRECISION NOT NULL,
+  reason TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

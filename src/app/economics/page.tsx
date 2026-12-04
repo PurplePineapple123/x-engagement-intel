@@ -2,8 +2,10 @@ import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { activeBusiness, costLedger, dataMode, economics, type EconRow } from "@/lib/data";
-import { budget, spend } from "@/lib/costs";
+import { budget, spend, spendByPlatform } from "@/lib/costs";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
+import { reconciliation, snapshotBalance } from "@/lib/platforms/x/balance";
+import { currentUser } from "@/lib/session";
 import { compact } from "@/lib/utils";
 
 function Row({ r, bold }: { r: EconRow; bold?: boolean }) {
@@ -22,7 +24,8 @@ function Row({ r, bold }: { r: EconRow; bold?: boolean }) {
         {r.reviewed ? <span className="text-muted-foreground"> ({Math.round((r.relevant / r.reviewed) * 100)}%)</span> : null}
       </TableCell>
       <TableCell className="text-right tabular-nums">{r.per1k === null ? "—" : r.per1k.toFixed(2)}</TableCell>
-      <TableCell className="text-right tabular-nums">${r.cost.toFixed(3)}</TableCell>
+      <TableCell className="text-right tabular-nums">${r.xCost.toFixed(3)}</TableCell>
+      <TableCell className="text-right tabular-nums">${r.aiCost.toFixed(3)}</TableCell>
       <TableCell className="text-right tabular-nums">{r.costPerRelevant === null ? "—" : `$${r.costPerRelevant.toFixed(3)}`}</TableCell>
       <TableCell className="text-right tabular-nums">{r.conversations}</TableCell>
       <TableCell className="text-right tabular-nums">{r.opportunities}</TableCell>
@@ -39,13 +42,22 @@ function Head() {
         <TableHead className="text-right">Impr.</TableHead>
         <TableHead className="text-right">Engagement</TableHead>
         <TableHead className="text-right">Accessible</TableHead>
-        <TableHead className="text-right">Reviewed</TableHead>
-        <TableHead className="text-right">Relevant</TableHead>
-        <TableHead className="text-right" title="Relevant accounts per 1,000 impressions">
-          Rel. / 1k impr.
+        <TableHead className="text-right" title="Scored by the AI or reviewed by you">
+          Reviewed
+        </TableHead>
+        <TableHead className="text-right" title="Qualified by the AI, or marked relevant by you. Your own call wins.">
+          Qualified
+        </TableHead>
+        <TableHead className="text-right" title="Qualified accounts per 1,000 impressions">
+          Qual. / 1k impr.
         </TableHead>
         <TableHead className="text-right">X cost</TableHead>
-        <TableHead className="text-right">Cost / relevant</TableHead>
+        <TableHead className="text-right" title="Claude scoring for this post">
+          AI cost
+        </TableHead>
+        <TableHead className="text-right" title="X + AI cost per qualified account">
+          Cost / qualified
+        </TableHead>
         <TableHead className="text-right">Convos</TableHead>
         <TableHead className="text-right">Opps</TableHead>
       </TableRow>
@@ -56,20 +68,38 @@ function Head() {
 export default async function EconomicsPage() {
   const biz = await activeBusiness();
   const mode = await dataMode();
-  const [e, b, s, ledger] = await Promise.all([economics(biz.id, mode), budget(), spend(mode), costLedger(mode, 40)]);
+  const me = await currentUser();
+  const admin = Boolean(me?.is_admin) && mode === "live";
+  // Admins see X's real balance; a page load records a snapshot at most every 5 minutes.
+  if (admin) await snapshotBalance("economics page");
+  const [e, b, s, byPlatform, ledger, recon] = await Promise.all([
+    economics(biz.id, mode),
+    budget(),
+    spend(mode),
+    spendByPlatform(mode),
+    costLedger(mode, 40),
+    admin ? reconciliation() : Promise.resolve(null),
+  ]);
+  const PLATFORM: Record<string, string> = { x: "X API", anthropic: "Claude (AI scoring)", firecrawl: "Firecrawl", hunter: "Hunter" };
+  const dup = byPlatform.reduce((n, p) => n + p.dup, 0);
   return (
     <div>
       <PageHeader
         title="Economics"
-        description={`${mode === "live" ? "Estimated X spend from metered calls" : "Simulated costs from synthetic runs (nothing billed)"}. Relevance is your manual classification for ${biz.name}.`}
+        description={`${mode === "live" ? "Your spend, metered per request" : "Simulated costs from synthetic runs (nothing billed)"}. Qualified uses the AI verdict for ${biz.name}, or your own call where you made one.`}
       />
       <div className="grid gap-4 px-6 py-4 md:grid-cols-4">
         <Stat label="Live budget remaining" value={`$${b.remaining.toFixed(2)}`} sub={`of $${b.limit.toFixed(2)} app-side cap`} />
-        <Stat label={mode === "live" ? "Estimated X spend" : "Simulated spend"} value={`$${s.total.toFixed(3)}`} sub={`${s.calls} requests`} />
-        <Stat label="Billable resources" value={`${s.user_reads + s.post_reads + s.owned_reads + s.events}`} sub={`${s.user_reads} user · ${s.post_reads} post · ${s.owned_reads} owned · ${s.events} events`} />
-        <Stat label="Cost per relevant account" value={e.total.costPerRelevant === null ? "—" : `$${e.total.costPerRelevant.toFixed(3)}`} sub={`${e.total.relevant} relevant of ${e.total.accessible} accessible`} />
+        <Stat label={mode === "live" ? "Your spend" : "Simulated spend"} value={`$${s.total.toFixed(3)}`} sub={`${s.calls} requests`} />
+        <Stat
+          label="By provider"
+          value={byPlatform.length ? byPlatform.map((p) => `$${p.total.toFixed(2)}`).join(" · ") : "—"}
+          sub={byPlatform.map((p) => PLATFORM[p.platform] ?? p.platform).join(" · ") || "No spend yet"}
+        />
+        <Stat label="Cost per qualified account" value={e.total.costPerRelevant === null ? "—" : `$${e.total.costPerRelevant.toFixed(3)}`} sub={`${e.total.relevant} qualified of ${e.total.accessible} found`} />
       </div>
       <div className="flex flex-col gap-4 px-6 pb-10">
+        {recon && <Reconciliation recon={recon} />}
         <Card>
           <CardHeader>
             <CardTitle>First experiment: content type vs. commercial value</CardTitle>
@@ -106,8 +136,9 @@ export default async function EconomicsPage() {
           <CardHeader>
             <CardTitle>Request ledger</CardTitle>
             <CardDescription>
-              Prices verified {X_PRICING.verifiedOn}: post read ${X_PRICING.postRead}, user read ${X_PRICING.userRead}, owned read ${X_PRICING.ownedRead}, like event $
-              {X_PRICING.events["like.create"]}. Engager lists are budgeted at the user-read rate until a live call confirms the billed unit. X deduplicates resources within a UTC day, so actual bills may be lower.
+              X prices verified {X_PRICING.verifiedOn}: post ${X_PRICING.postRead}, user ${X_PRICING.userRead}, owned post ${X_PRICING.ownedRead}, image or video $
+              {X_PRICING.mediaRead} (expansions bill since {X_PRICING.expansionsBilledSince}). X charges each resource once per UTC day, so repeats are not charged
+              {dup ? ` (${dup} skipped so far)` : ""}. Likers and reposters are charged at the user rate until X&apos;s balance shows otherwise. Claude, Firecrawl and Hunter are priced from each response.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -116,11 +147,15 @@ export default async function EconomicsPage() {
                 <TableRow>
                   <TableHead>When (UTC)</TableHead>
                   <TableHead>Endpoint</TableHead>
+                  <TableHead>Provider</TableHead>
                   <TableHead className="text-right">Status</TableHead>
                   <TableHead className="text-right">User</TableHead>
                   <TableHead className="text-right">Post</TableHead>
                   <TableHead className="text-right">Owned</TableHead>
-                  <TableHead className="text-right">Events</TableHead>
+                  <TableHead className="text-right">Media</TableHead>
+                  <TableHead className="text-right" title="Already charged earlier today, so free">
+                    Repeats
+                  </TableHead>
                   <TableHead className="text-right">Est. cost</TableHead>
                 </TableRow>
               </TableHeader>
@@ -128,18 +163,22 @@ export default async function EconomicsPage() {
                 {ledger.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell className="text-xs text-muted-foreground">{c.at}</TableCell>
-                    <TableCell className="font-mono text-xs">{c.endpoint}</TableCell>
+                    <TableCell className="max-w-64 truncate font-mono text-xs" title={c.note ?? undefined}>
+                      {c.endpoint}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{PLATFORM[c.platform] ?? c.platform}</TableCell>
                     <TableCell className="text-right text-xs">{c.status ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{c.user_reads}</TableCell>
                     <TableCell className="text-right tabular-nums">{c.post_reads}</TableCell>
                     <TableCell className="text-right tabular-nums">{c.owned_reads}</TableCell>
-                    <TableCell className="text-right tabular-nums">{c.events}</TableCell>
+                    <TableCell className="text-right tabular-nums">{c.media_reads}</TableCell>
+                    <TableCell className="text-right tabular-nums text-muted-foreground">{c.dup_resources || ""}</TableCell>
                     <TableCell className="text-right tabular-nums">${c.est_cost_usd.toFixed(3)}</TableCell>
                   </TableRow>
                 ))}
                 {ledger.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-6 text-center text-xs text-muted-foreground">
+                    <TableCell colSpan={10} className="py-6 text-center text-xs text-muted-foreground">
                       No requests yet.
                     </TableCell>
                   </TableRow>
@@ -160,6 +199,65 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: string
         <div className="text-xs text-muted-foreground">{label}</div>
         <div className="mt-1 text-xl font-semibold tabular-nums">{value}</div>
         <div className="mt-0.5 text-[11px] text-muted-foreground">{sub}</div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Reconciliation({ recon }: { recon: Awaited<ReturnType<typeof reconciliation>> }) {
+  const gap = recon.charged - recon.estimated;
+  const fmt = (iso: string) => iso.replace("T", " ").replace(/:\d\dZ$/, "");
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Checked against X&apos;s real balance</CardTitle>
+        <CardDescription>
+          Admin only. The app reads your X credit balance before and after every scan, and when you open this page (at most every 5 minutes). Between two readings, the
+          drop in balance is what X actually charged. Your X developer account also pays for any other apps on it, so their usage shows up here too. Windows with a top-up
+          are left out of the totals.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {!recon.latest ? (
+          <p className="text-sm text-muted-foreground">No balance reading yet. X didn&apos;t return one, or nothing has run since this was added.</p>
+        ) : (
+          <>
+            <div className="mb-4 grid gap-4 md:grid-cols-4">
+              <Stat label="X balance now" value={`$${recon.latest.total_usd.toFixed(2)}`} sub={`read ${fmt(recon.latest.at)} UTC`} />
+              <Stat label="X charged" value={`$${recon.charged.toFixed(3)}`} sub="sum of balance drops" />
+              <Stat label="App estimated (X only)" value={`$${recon.estimated.toFixed(3)}`} sub="same windows, all users" />
+              <Stat
+                label="Gap"
+                value={`${gap >= 0 ? "+" : "−"}$${Math.abs(gap).toFixed(3)}`}
+                sub={recon.estimated > 0 ? `X charged ${Math.round((recon.charged / recon.estimated) * 100)}% of the estimate` : "nothing estimated yet"}
+              />
+            </div>
+            {recon.windows.length > 0 && (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>From (UTC)</TableHead>
+                    <TableHead>To (UTC)</TableHead>
+                    <TableHead className="text-right">X charged</TableHead>
+                    <TableHead className="text-right">App estimated</TableHead>
+                    <TableHead className="text-right">Gap</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {recon.windows.map((w) => (
+                    <TableRow key={w.from + w.to} className={w.topUp ? "text-muted-foreground" : ""}>
+                      <TableCell className="text-xs">{fmt(w.from)}</TableCell>
+                      <TableCell className="text-xs">{fmt(w.to)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{w.topUp ? "top-up" : `$${w.charged.toFixed(3)}`}</TableCell>
+                      <TableCell className="text-right tabular-nums">${w.estimated.toFixed(3)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{w.topUp ? "—" : `${w.charged - w.estimated >= 0 ? "+" : "−"}$${Math.abs(w.charged - w.estimated).toFixed(3)}`}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </>
+        )}
       </CardContent>
     </Card>
   );
