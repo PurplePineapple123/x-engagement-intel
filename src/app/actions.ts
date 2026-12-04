@@ -38,6 +38,7 @@ import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
 import type { Business } from "@/lib/data";
 import { enrichLead, markQueued, type Enrichment } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
+import { setFollowerDaily } from "@/lib/followers";
 import { demoAiOn } from "@/lib/demo-ai";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
@@ -366,6 +367,13 @@ export async function setMonitorAction(postId: string, on: boolean): Promise<Act
     await assertOwnPost(postId);
     await setMonitor(postId, (await requireUser()).id, on);
     return on ? "Monitoring on. First check within the hour." : "Monitoring off.";
+  });
+}
+
+export async function setFollowerDailyAction(on: boolean): Promise<ActionResult> {
+  return run(async () => {
+    await setFollowerDaily(on);
+    return on ? "Checking your followers once a day." : "Daily follower check is off.";
   });
 }
 

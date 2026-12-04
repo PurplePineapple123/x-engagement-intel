@@ -17,8 +17,8 @@ export const POST_FIELDS = ["id", "text", "author_id", "created_at", "public_met
 /** Photos and video thumbnails for your own posts, so the posts list can show them. */
 export const MEDIA_PARAMS = { expansions: "attachments.media_keys", "media.fields": "media_key,type,url,preview_image_url" };
 
-/** OAuth 2.0 scopes. Read-only. offline.access gives a refresh token (access tokens last 2h). */
-export const X_SCOPES = ["tweet.read", "users.read", "like.read", "offline.access"];
+/** OAuth 2.0 scopes. Read-only. offline.access gives a refresh token (access tokens last 2h). follows.read lists your followers. */
+export const X_SCOPES = ["tweet.read", "users.read", "like.read", "follows.read", "offline.access"];
 
 export const X_AUTHORIZE_URL = "https://x.com/i/oauth2/authorize";
 export const X_TOKEN_URL = "https://api.x.com/2/oauth2/token";

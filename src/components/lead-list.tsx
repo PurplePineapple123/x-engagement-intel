@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, UserPlus, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -14,7 +14,7 @@ import { RichText } from "./x-post-card";
 import { LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LeadDrawer, loadTrail } from "./lead-drawer";
-import { ScoreBar, VerdictToggle, type Verdict } from "./verdict";
+import { ICON_BUTTON, OpenOnX, Tip, VerdictMenu, verdictForKey, type Verdict } from "./verdict";
 
 const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
   { value: "qualified", label: "Qualified", dot: "bg-emerald-500" },
@@ -25,12 +25,18 @@ const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
 
 // Soft tinted pills so signals stand out without shouting; colours follow X's own (reply blue, repost green, like pink).
 const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string; pill: string }> = {
+  follow: { icon: UserPlus, label: "Followed you", pill: "bg-amber-50 text-amber-800 ring-amber-200" },
   reply: { icon: MessageCircle, label: "Replied", pill: "bg-sky-50 text-sky-700 ring-sky-200" },
   quote: { icon: Quote, label: "Quoted", pill: "bg-violet-50 text-violet-700 ring-violet-200" },
   repost: { icon: Repeat2, label: "Reposted", pill: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
   like: { icon: Heart, label: "Liked", pill: "bg-rose-50 text-rose-700 ring-rose-200" },
 };
-const ENGAGEMENT_ORDER = ["reply", "quote", "repost", "like"];
+const ENGAGEMENT_ORDER = ["follow", "reply", "quote", "repost", "like"];
+
+const DAY = 86_400_000;
+/** A follow counts as new when a check saw it appear (not one of the followers there when tracking began). */
+const newFollowAt = (r: AudienceItem) => (r.followed_at && !r.follow_baseline ? new Date(r.followed_at).getTime() : null);
+const shortDate = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** Link to the reply or quote itself; falls back to an X search for rows imported before post ids were stored. */
 function writeHref(username: string, w: { type: string; id: string | null; post: string }) {
@@ -78,10 +84,11 @@ const SORTS = {
   followers_asc: { label: "Fewest followers", cmp: byNum((r) => r.followers, 1) },
   signals: { label: "Most engaged", cmp: byNum(signalsOf, -1) },
   wrote: { label: "Wrote something first", cmp: byNum((r) => (/reply|quote/.test(r.types) ? 1 : 0), -1) },
+  followed: { label: "Newest followers", cmp: byNum((r) => (r.followed_at ? (newFollowAt(r) ?? 0) : null), -1) },
   enrichment: { label: "Enrichment score", cmp: byNum((r) => enrichmentOf(r)?.total_score, -1) },
   name: { label: "Name A–Z", cmp: (a: AudienceItem, b: AudienceItem) => (a.name ?? a.username).localeCompare(b.name ?? b.username) },
 } as const;
-type SortKey = keyof typeof SORTS;
+export type SortKey = keyof typeof SORTS;
 
 /** The extra filters from the Filters panel. */
 function passes(r: AudienceItem, f: LeadFilterState) {
@@ -94,6 +101,9 @@ function passes(r: AudienceItem, f: LeadFilterState) {
   if (f.multiPost && posts.length < 2) return false;
   if (f.post && !posts.includes(f.post)) return false;
   if (f.website && !websiteFor(r)) return false;
+  const followed = f.followed ?? "any";
+  if (followed === "yes" && !r.followed_at) return false;
+  if ((followed === "7" || followed === "30") && !((newFollowAt(r) ?? 0) >= Date.now() - Number(followed) * DAY)) return false;
   const e = enrichmentOf(r);
   if (f.email && !e?.email) return false;
   if (f.enrichment === "enriched" && !e) return false;
@@ -106,12 +116,16 @@ export function LeadList({
   items,
   postLabels,
   enrich,
+  initialSort = "fit",
+  initialFilters,
   view = "active",
   removedCount = 0,
 }: {
   items: AudienceItem[];
   postLabels?: Record<string, string>;
   enrich?: EnrichConfig;
+  initialSort?: SortKey;
+  initialFilters?: Partial<LeadFilterState>;
   /** "removed" lists the leads you removed, with Restore instead of Remove. */
   view?: "active" | "removed";
   /** How many leads are removed (shown as a link to the Removed view). */
@@ -178,7 +192,7 @@ export function LeadList({
     });
   };
   const [q, setQ] = useState("");
-  const [filters, setFiltersRaw] = useState<LeadFilterState>(NO_FILTERS);
+  const [filters, setFiltersRaw] = useState<LeadFilterState>({ ...NO_FILTERS, ...initialFilters });
   // Keep the list at least as tall as it was before a filter change, so a shorter result
   // doesn't shrink the page under the cursor and make the browser jump the scroll position.
   const listRef = useRef<HTMLUListElement>(null);
@@ -194,7 +208,7 @@ export function LeadList({
     hold();
     setFiltersRaw(v);
   };
-  const [sort, setSort] = useState<SortKey>("fit");
+  const [sort, setSort] = useState<SortKey>(initialSort);
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
   // The lead shown in the quick-view panel on the right, if any.
@@ -265,7 +279,7 @@ export function LeadList({
 
   // How many people (in the ticked verdicts) gave each signal, for the quick chips.
   const signalCounts = useMemo(() => {
-    const c: Record<string, number> = { reply: 0, quote: 0, repost: 0, like: 0 };
+    const c: Record<string, number> = { follow: 0, reply: 0, quote: 0, repost: 0, like: 0 };
     for (const r of rows) {
       if (!shown.has(verdictOf(r) ?? "unscored")) continue;
       for (const t of r.types ? r.types.split(",") : []) if (t in c) c[t]++;
@@ -298,6 +312,10 @@ export function LeadList({
       apply({ id: r.account_id, verdict: v });
       await userVerdictAction(r.account_id, v);
     });
+  const correctRef = useRef(correct);
+  useEffect(() => {
+    correctRef.current = correct;
+  });
 
   // ---- quick view ----
   const openRow = openId ? rows.find((r) => r.account_id === openId) : undefined;
@@ -350,11 +368,30 @@ export function LeadList({
       } else if (e.key === "k" || (openId && e.key === "ArrowUp")) {
         e.preventDefault();
         step(-1);
+      } else if (openId && verdictForKey(e.key)) {
+        // 1 / 2 / 3: Qualified / Maybe / Not a fit for the lead in the quick view.
+        const row = rows.find((r) => r.account_id === openId);
+        if (row?.ai_verdict) {
+          e.preventDefault();
+          correctRef.current(row, verdictForKey(e.key)!);
+        }
+      } else if (openId && e.key === "e") {
+        const t = document.querySelector<HTMLButtonElement>("[data-lead-drawer] [data-enrich-trigger]");
+        if (t && !t.disabled) {
+          e.preventDefault();
+          t.click();
+        }
+      } else if (openId && e.key === "o") {
+        const row = rows.find((r) => r.account_id === openId);
+        if (row) {
+          e.preventDefault();
+          window.open(`https://x.com/${row.username}`, "_blank", "noopener,noreferrer");
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openId, step]);
+  }, [openId, step, rows]);
   // Clicking anywhere that isn't the panel or a lead card closes it.
   useEffect(() => {
     if (!openId) return;
@@ -376,7 +413,7 @@ export function LeadList({
   return (
     <div>
       {/* One toolbar: verdicts, how they engaged, search, then filters, sort and enrich. */}
-      <div className="mb-3 flex flex-wrap items-center gap-1.5 xl:flex-nowrap [&>*]:shrink-0">
+      <div className="mb-3 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0">
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Show verdicts">
           {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
             const on = shown.has(f.value);
@@ -439,7 +476,7 @@ export function LeadList({
           </div>
         )}
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Filter by how they engaged">
-          {ENGAGEMENT_ORDER.map((t) => {
+          {ENGAGEMENT_ORDER.filter((t) => t !== "follow" || (signalCounts.follow > 0 && rows.some((r) => !r.followed_at))).map((t) => {
             const e = ENGAGEMENT[t];
             const Icon = e.icon;
             const on = filters.signals.includes(t);
@@ -519,7 +556,7 @@ export function LeadList({
         </div>
       )}
 
-      <ul ref={listRef} style={minH ? { minHeight: minH } : undefined} className="divide-y divide-border self-start overflow-hidden rounded-xl border border-border bg-card">
+      <ul ref={listRef} style={minH ? { minHeight: minH } : undefined} className="divide-y divide-border self-start rounded-xl border border-border bg-card [&>li:first-child]:rounded-t-xl [&>li:last-child]:rounded-b-xl">
         {visible.map((r) => {
           const v = verdictOf(r);
           const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
@@ -543,7 +580,7 @@ export function LeadList({
               }}
               aria-current={openId === r.account_id || undefined}
               className={cn(
-                "group relative grid cursor-pointer grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 transition-colors",
+                "group/lead group relative grid cursor-pointer grid-cols-[1fr_auto] gap-x-4 px-5 py-4 transition-colors",
                 openId === r.account_id
                   ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]"
                   : selected.has(r.account_id)
@@ -631,10 +668,27 @@ export function LeadList({
                   <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                     {types.map((t) => {
                       const E = ENGAGEMENT[t];
+                      const at = t === "follow" ? newFollowAt(r) : null;
                       return (
-                        <span key={t} className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset", E.pill)}>
+                        <span
+                          key={t}
+                          className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset", E.pill)}
+                          title={
+                            t === "follow"
+                              ? at
+                                ? `First seen following you on ${shortDate(at)}. X doesn’t give the exact follow date.`
+                                : "Already followed you when tracking started. X doesn’t say when they followed."
+                              : undefined
+                          }
+                        >
                           <E.icon className="size-3.5" />
-                          {E.label}
+                          {t === "follow"
+                            ? at
+                              ? `Followed you · ${shortDate(at)}`
+                              : r.followed_at
+                                ? `Follows you · since before ${shortDate(new Date(r.followed_at).getTime())}`
+                                : "Follows you"
+                            : E.label}
                         </span>
                       );
                     })}
@@ -644,7 +698,6 @@ export function LeadList({
                       </span>
                     )}
                     {r.via && !(postLabels && r.post_ids && !r.post_ids.includes(",")) && <ViaBadge via={r.via} />}
-                    {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
                     {removedView && r.reengaged ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800" title="They replied or quoted one of your posts after you removed them">
                         Engaged again
@@ -658,34 +711,41 @@ export function LeadList({
                 </div>
               </div>
 
-              <div className="flex flex-col items-end gap-2">
-                {r.ai_score != null && v && <ScoreBar score={r.ai_score} verdict={v} />}
-                {r.ai_verdict && !removedView && <VerdictToggle value={v} ai={r.ai_verdict as Verdict} onChange={(k) => correct(r, k)} />}
-                {enrich && !removedView && r.source === "live" && !r.protected && (
-                  <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
-                )}
-                {r.source === "live" && (
-                  <a
-                    href={`https://x.com/${r.username}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    Open on X <ExternalLink className="size-3" />
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => act([r.account_id])}
+              {/* One quiet row: icon actions that surface on hover (always on the open lead), then the verdict pill. */}
+              <div className="flex items-center gap-0.5 self-start">
+                <div
                   className={cn(
-                    "inline-flex items-center gap-1 text-xs",
-                    removedView ? "font-medium text-foreground hover:underline" : "text-muted-foreground hover:text-foreground",
+                    "flex items-center gap-0.5 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/lead:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:has-[[aria-expanded=true]]:opacity-100",
+                    openId === r.account_id && "[@media(hover:hover)]:opacity-100",
                   )}
-                  title={removedView ? "Put them back in your leads" : "Remove from your leads. They stay gone on rescans; restore any time."}
                 >
-                  {removedView ? <RotateCcw className="size-3" /> : <EyeOff className="size-3" />}
-                  {removedView ? "Restore" : "Remove"}
-                </button>
+                  {enrich && !removedView && r.source === "live" && !r.protected && (
+                    <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="icon" />
+                  )}
+                  {r.source === "live" && <OpenOnX username={r.username} />}
+                  {!removedView && (
+                    <Tip label="Remove from leads">
+                      <button type="button" onClick={() => act([r.account_id])} aria-label="Remove from leads" className={ICON_BUTTON}>
+                        <EyeOff className="size-3.5" />
+                      </button>
+                    </Tip>
+                  )}
+                </div>
+                {removedView ? (
+                  <button
+                    type="button"
+                    onClick={() => act([r.account_id])}
+                    className="ml-1 inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-foreground ring-1 ring-border ring-inset hover:bg-muted"
+                    title="Put them back in your leads"
+                  >
+                    <RotateCcw className="size-3" />
+                    Restore
+                  </button>
+                ) : (
+                  r.ai_verdict && (
+                    <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} className="ml-1" />
+                  )
+                )}
               </div>
             </li>
           );
@@ -761,13 +821,14 @@ function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
 const SORT_GROUPS: { label: string; keys: SortKey[] }[] = [
   { label: "Fit", keys: ["fit", "enrichment"] },
   { label: "Followers", keys: ["followers", "followers_asc"] },
-  { label: "Engagement", keys: ["signals", "wrote"] },
+  { label: "Engagement", keys: ["signals", "wrote", "followed"] },
   { label: "Other", keys: ["name"] },
 ];
 const SORT_HINT: Partial<Record<SortKey, string>> = {
   fit: "Your corrections first, then the AI score",
   signals: "Most signals across your posts",
   wrote: "Replies and quotes before likes and reposts",
+  followed: "Most recent follows first",
 };
 
 /** Sort picker in the same popover style as Filters. */

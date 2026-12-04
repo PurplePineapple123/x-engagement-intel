@@ -79,4 +79,11 @@ export interface EngagementSource {
   userByUsername(username: string): Promise<PlatformProfile | null>;
   /** Another account's newest original posts (no reposts or replies), optionally older than `until`. */
   userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]>;
+  /** One page of the connected account's followers (X lists them newest first). */
+  followers(maxResults: number, paginationToken?: string): Promise<FollowerPage>;
+}
+
+export interface FollowerPage {
+  profiles: PlatformProfile[];
+  nextToken?: string;
 }

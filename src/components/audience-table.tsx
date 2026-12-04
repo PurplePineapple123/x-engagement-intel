@@ -14,6 +14,10 @@ export interface AudienceItem {
   enrichment?: string | null;
   /** Competitor handles (comma list) whose posts they engaged with. */
   via?: string | null;
+  /** When a follower check first saw them follow you (null: not a follower). */
+  followed_at?: string | null;
+  /** 1 when they already followed before tracking started. */
+  follow_baseline?: number | null;
   /** Engagement trail across all of your posts. */
   trail_posts?: number;
   trail_replies?: number;

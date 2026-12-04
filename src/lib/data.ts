@@ -330,7 +330,7 @@ export function previewEngagementImport(post: PostRow, likesReadable: boolean | 
 
 // ---------- engagement ----------
 
-async function upsertAccount(t: Queryable, p: PlatformProfile, src: DataMode) {
+export async function upsertAccount(t: Queryable, p: PlatformProfile, src: DataMode) {
   // Protected accounts: keep only the id/handle needed for counting; never store their profile content.
   const safe = p.protected ? { ...p, name: null, bio: null, website: null } : p;
   await t.query(
@@ -469,6 +469,8 @@ export interface Person {
   last_seen: string | null;
   /** Set when the signed-in user removed this lead. */
   removed_at: string | null;
+  followed_at: string | null;
+  follow_baseline: number | null;
   /** Every engagement on the signed-in user's posts, newest first. */
   events: TrailEvent[];
 }
@@ -486,17 +488,19 @@ export async function getPerson(accountId: string, businessId: number): Promise<
        CASE e.type WHEN 'reply' THEN 0 WHEN 'quote' THEN 1 WHEN 'repost' THEN 2 ELSE 3 END`,
     [accountId, owner],
   );
-  if (!events.length) return null;
   const row = await one<Omit<Person, "events">>(
     `WITH trail AS (${TRAIL_SQL("$3")})
      SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.source,
        s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict, s.scored_at,
        COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
        COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
-       (SELECT rl.removed_at FROM removed_leads rl WHERE rl.account_id = a.id AND rl.owner_id = $3) AS removed_at
+       (SELECT rl.removed_at FROM removed_leads rl WHERE rl.account_id = a.id AND rl.owner_id = $3) AS removed_at,
+       f.first_seen_at AS followed_at, f.baseline AS follow_baseline
      FROM accounts a LEFT JOIN trail t ON t.account_id = a.id
+     LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $3
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
-     WHERE a.id = $1`,
+     WHERE a.id = $1 AND (t.account_id IS NOT NULL OR f.account_id IS NOT NULL
+       OR EXISTS (SELECT 1 FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $3 WHERE e.account_id = a.id))`,
     [accountId, businessId, owner],
   );
   return row ? { ...row, events } : null;
@@ -549,6 +553,10 @@ export interface AudienceRow {
   reengaged: number;
   /** Competitor handles whose posts they engaged with (comma list), null if only your own posts. */
   via: string | null;
+  /** When a follower check first saw them follow you; null if they don't (or haven't been seen to). */
+  followed_at: string | null;
+  /** 1 when they already followed you before tracking started, so the date is when tracking began. */
+  follow_baseline: number | null;
 }
 
 export interface Write {
@@ -564,10 +572,18 @@ export interface Write {
  * Leads who engaged with the signed-in user's posts. Removed leads are hidden unless `removed: "only"`
  * (the Removed view) or `removed: "include"`.
  */
-export async function audience(opts: { businessId: number; postId?: string; mode?: DataMode; removed?: "hide" | "only" | "include" }): Promise<AudienceRow[]> {
+export async function audience(opts: {
+  businessId: number;
+  postId?: string;
+  mode?: DataMode;
+  removed?: "hide" | "only" | "include";
+  followersOnly?: boolean;
+}): Promise<AudienceRow[]> {
   const mode = opts.mode ?? (await dataMode());
   const params: unknown[] = [env.profileMaxAgeDays(), opts.businessId, mode, await me()];
-  let where = "a.source = $3";
+  // Everyone who engaged with your posts or follows you. A follow shows up as the "follow" signal.
+  let where = "a.source = $3 AND (e.account_id IS NOT NULL OR f.account_id IS NOT NULL)";
+  if (opts.followersOnly) where += " AND f.account_id IS NOT NULL";
   const removed = opts.removed ?? "hide";
   if (removed === "hide") where += " AND rl.account_id IS NULL";
   if (removed === "only") where += " AND rl.account_id IS NOT NULL";
@@ -578,7 +594,9 @@ export async function audience(opts: { businessId: number; postId?: string; mode
   return q<AudienceRow>(
     `WITH trail AS (${TRAIL_SQL("$4", "$3")})
      SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.avatar_url, a.followers, a.verified, a.protected, a.fetched_at, a.source,
-       string_agg(DISTINCT e.type, ',') AS types, string_agg(DISTINCT e.post_id, ',') AS post_ids,
+       concat_ws(',', NULLIF(string_agg(DISTINCT e.type, ','), ''), CASE WHEN f.account_id IS NOT NULL THEN 'follow' END) AS types,
+       COALESCE(string_agg(DISTINCT e.post_id, ','), '') AS post_ids,
+       f.first_seen_at AS followed_at, f.baseline AS follow_baseline,
        (a.source = 'live' AND now() - a.fetched_at::timestamptz > make_interval(days => $1::int))::int AS stale,
        r.classification, r.status, r.notes,
        s.verdict AS ai_verdict, s.score AS ai_score, s.role AS ai_role, s.company AS ai_company, s.reason AS ai_reason, s.user_verdict,
@@ -593,8 +611,8 @@ export async function audience(opts: { businessId: number; postId?: string; mode
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
        rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged
      FROM accounts a
-     JOIN engagements e ON e.account_id = a.id
-     JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4
+     LEFT JOIN (engagements e JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4) ON e.account_id = a.id
+     LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $4
      LEFT JOIN competitors comp ON comp.id = mine.competitor_id
      LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
@@ -602,7 +620,7 @@ export async function audience(opts: { businessId: number; postId?: string; mode
      LEFT JOIN trail t ON t.account_id = a.id
      LEFT JOIN removed_leads rl ON rl.account_id = a.id AND rl.owner_id = $4
      WHERE ${where}
-     GROUP BY a.id, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data,
+     GROUP BY a.id, f.account_id, f.first_seen_at, f.baseline, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data,
        t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen, rl.account_id, rl.removed_at
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
@@ -791,7 +809,7 @@ export async function deleteAccount(platformUserId: string) {
 export async function deletePostAndEngagement(platformPostId: string) {
   await tx(async (t) => {
     await t.query("DELETE FROM posts WHERE id = $1", [`x:${platformPostId}`]);
-    await t.query("DELETE FROM accounts WHERE id NOT IN (SELECT DISTINCT account_id FROM engagements)");
+    await t.query("DELETE FROM accounts WHERE id NOT IN (SELECT DISTINCT account_id FROM engagements) AND id NOT IN (SELECT account_id FROM follows)");
   });
 }
 
@@ -802,7 +820,13 @@ export async function purgeXData(mode: DataMode, ownerId?: string) {
     await t.query("DELETE FROM posts WHERE source = $1 AND owner_id = $2", [mode, owner]);
     await t.query("DELETE FROM competitors WHERE source = $1 AND owner_id = $2", [mode, owner]);
     // Profiles are shared between users: drop only those nobody's posts reference any more.
-    await t.query("DELETE FROM accounts WHERE source = $1 AND id NOT IN (SELECT DISTINCT account_id FROM engagements)", [mode]);
+    await t.query("DELETE FROM follows WHERE owner_id = $1 AND account_id IN (SELECT id FROM accounts WHERE source = $2)", [owner, mode]);
+    if (mode === "live") await t.query("DELETE FROM follower_sync WHERE owner_id = $1", [owner]);
+    // Profiles are shared between users: drop only those nobody's posts or follows reference any more.
+    await t.query(
+      "DELETE FROM accounts WHERE source = $1 AND id NOT IN (SELECT DISTINCT account_id FROM engagements) AND id NOT IN (SELECT account_id FROM follows)",
+      [mode],
+    );
   });
 }
 

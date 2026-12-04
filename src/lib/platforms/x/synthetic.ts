@@ -1,7 +1,7 @@
 import "server-only";
 import { recordCall } from "@/lib/costs";
 import { ENGAGER_USER_UNIT, X_PRICING } from "./pricing";
-import type { EngagedProfile, EngagementFetchResult, EngagementSource, EngagementType, PlatformPost, PlatformProfile } from "../types";
+import type { EngagedProfile, EngagementFetchResult, EngagementSource, EngagementType, FollowerPage, PlatformPost, PlatformProfile } from "../types";
 
 /**
  * Synthetic X data for building and testing without credentials or approval.
@@ -269,6 +269,24 @@ function sampleEngagers(category: "broad" | "industry" | "product" | null, count
   return out;
 }
 
+/**
+ * Synthetic followers: a fixed slice of the pool, newest first. Each check that starts from the first
+ * page adds a few new followers, so the demo shows "new since last check".
+ */
+const FOLLOWER_ORDER = (() => {
+  const r = rng(7);
+  const xs = POOL.filter((p) => p.archetype !== "consumer" || r() > 0.6);
+  for (let i = xs.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [xs[i], xs[j]] = [xs[j], xs[i]];
+  }
+  return xs;
+})();
+let followerChecks = 0;
+export function resetSyntheticFollowersForTests() {
+  followerChecks = 0;
+}
+
 export class SyntheticXSource implements EngagementSource {
   readonly platform = "x" as const;
   readonly mode = "synthetic" as const;
@@ -339,6 +357,19 @@ export class SyntheticXSource implements EngagementSource {
     }
     await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/tweets", status: 200, usage: { postReads: posts.length } });
     return posts;
+  }
+
+
+  async followers(maxResults: number, paginationToken?: string): Promise<FollowerPage> {
+    if (!paginationToken) followerChecks++;
+    // Oldest followers sit at the end of FOLLOWER_ORDER; each check reveals 6 more from the front.
+    const total = Math.min(FOLLOWER_ORDER.length, 140 + (followerChecks - 1) * 6);
+    const list = FOLLOWER_ORDER.slice(FOLLOWER_ORDER.length - total);
+    const start = Number(paginationToken ?? 0);
+    const page = list.slice(start, start + maxResults).map(({ archetype, ...p }) => (void archetype, p));
+    await recordCall({ platform: "x", mode: "synthetic", endpoint: "GET /users/:id/followers", status: 200, usage: { ownedReads: page.length } });
+    const next = start + maxResults;
+    return { profiles: page, nextToken: next < list.length ? String(next) : undefined };
   }
 
   async engagement(post: PlatformPost, dbPostId?: string): Promise<EngagementFetchResult> {

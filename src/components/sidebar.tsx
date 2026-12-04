@@ -2,14 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Building2, Crosshair, FileText, LogOut, Plug, UserPlus, Users } from "lucide-react";
+import { BarChart3, Building2, Crosshair, FileText, Loader2, LogOut, Plug, UserCheck, UserPlus, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
+import { runLabel, useFollowerRun } from "./follower-run";
+import type { FollowerRun } from "@/lib/followers";
 
 const NAV = [
   { href: "/", label: "Posts", icon: FileText },
   { href: "/audience", label: "All leads", icon: Users },
   { href: "/competitors", label: "Competitors", icon: Crosshair },
+  { href: "/followers", label: "Followers", icon: UserCheck },
   { href: "/economics", label: "Economics", icon: BarChart3 },
   { href: "/business", label: "Business & ICP", icon: Building2 },
   { href: "/connect", label: "Connection & compliance", icon: Plug },
@@ -20,7 +23,9 @@ export function Sidebar(props: {
   businessName: string;
   budget: { limit: number; spent: number; remaining: number };
   user: { username: string; avatar: string | null; admin: boolean; connected: boolean };
+  followerRun?: FollowerRun;
 }) {
+  const { run } = useFollowerRun(props.followerRun);
   const nav = props.user.admin ? [...NAV, { href: "/team", label: "Team", icon: UserPlus }] : NAV;
   const path = usePathname();
   const pct = Math.min(100, (props.budget.spent / props.budget.limit) * 100);
@@ -49,6 +54,11 @@ export function Sidebar(props: {
             >
               <Icon className="size-4" />
               {label}
+              {href === "/followers" && run.running && (
+                <span className="ml-auto" title={`${runLabel(run)}…`}>
+                  <Loader2 className="size-3.5 animate-spin" />
+                </span>
+              )}
             </Link>
           );
         })}
