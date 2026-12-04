@@ -52,6 +52,9 @@ export interface EnrichmentView {
   cost_usd: number;
   error: string | null;
   site_error?: string | null;
+  inbox_checked?: boolean;
+  domain_checked?: boolean;
+  website_source?: string | null;
 }
 
 /** Turns a raw provider error into one short line; the full text stays behind "Details". */
@@ -222,7 +225,7 @@ export function noEmailText(s: EmailState, domain: string | null) {
     case "not_found":
       return `No email found at ${domain ?? "their company"}`;
     case "no_name":
-      return "Couldn't tell their full name to look it up";
+      return `No email found at ${domain ?? "their company"} (no full name to guess theirs)`;
     case "no_domain":
       return "No company website to search";
     case "off":
@@ -235,10 +238,15 @@ export function noEmailText(s: EmailState, domain: string | null) {
   }
 }
 
-/** Whether "Find email" makes sense for this result: never asked, or skipped by an older run. */
-export function canFindEmail(s: EmailState, domain: string | null) {
-  return s.kind === "not_asked" || s.kind === "off" || s.kind === "error" || ((s.kind === "not_passed" || s.kind === "no_name") && Boolean(domain));
+/** Whether "Find email" makes sense for this result: never asked, skipped by an older run, or the company inbox is still unchecked. */
+export function canFindEmail(s: EmailState, domain: string | null, e?: EnrichmentView | null) {
+  if (s.kind === "not_found" || s.kind === "no_name") return Boolean(domain) && !e?.inbox_checked;
+  if (s.kind === "no_domain") return Boolean(e) && !e?.domain_checked;
+  return s.kind === "not_asked" || s.kind === "off" || s.kind === "error" || (s.kind === "not_passed" && Boolean(domain));
 }
+
+/** After a miss on their own address, the button looks for the company's shared inbox instead. */
+export const emailButtonInbox = (s: EmailState) => s.kind === "not_found" || s.kind === "no_name";
 
 /** Their LinkedIn profile as a small link chip. */
 export function LinkedInChip({ url, className }: { url: string; className?: string }) {
@@ -274,7 +282,7 @@ const FIELD_NAME: Record<Field, string> = { email: "email", linkedin: "LinkedIn"
  * background; only charged when something is found. A lead that hasn't been enriched gets the company
  * check first (about a cent), since the email needs their domain.
  */
-export function FindFieldButton({ id, field, config, enriched }: { id: string; field: Field; config?: EnrichConfig; enriched: boolean }) {
+export function FindFieldButton({ id, field, config, enriched, inbox }: { id: string; field: Field; config?: EnrichConfig; enriched: boolean; inbox?: boolean }) {
   const runs = useEnrichRuns();
   const [msg, setMsg] = useState<string | null>(null);
   if (!config) return null;
@@ -288,10 +296,14 @@ export function FindFieldButton({ id, field, config, enriched }: { id: string; f
     : !enriched && config.blocked
       ? config.blocked
       : null;
-  const who = field === "email" ? "Hunter: their name at the company, then anyone it knows there (them or a shared inbox)" : "People Data Labs: matches their X profile, name and company to a LinkedIn profile";
+  const who = inbox
+    ? "Their own address wasn't found. Looks for a company inbox (hello@, founders@, contact@): Hunter's list for the domain, then their website's contact and about pages (free)"
+    : field === "email"
+      ? "Hunter: their name at the company, then anyone it knows there (them or a shared inbox), then their website's contact page"
+      : "People Data Labs: matches their X profile, name and company to a LinkedIn profile";
   const title =
     blocked ??
-    `${who}. $${price.toFixed(2)}${field === "email" ? " (up to $" + (price * 2).toFixed(2) + " if it also checks the company list)" : ""}, only charged when it finds one.${enriched ? "" : " Checks their company first (about $0.01)."}`;
+    `${who}. $${price.toFixed(2)}${field === "email" && !inbox ? " (up to $" + (price * 2).toFixed(2) + " if it also checks the company list)" : ""}, only charged when it finds one.${enriched ? "" : " Checks their company first (about $0.01)."}`;
   return (
     <span className="inline-flex items-center gap-2">
       <button
@@ -311,7 +323,7 @@ export function FindFieldButton({ id, field, config, enriched }: { id: string; f
         ) : (
           <Mail className="size-3 text-muted-foreground" />
         )}
-        {running ? "Finding…" : `Find ${FIELD_NAME[field]}`}
+        {running ? "Finding…" : inbox ? "Find company inbox" : `Find ${FIELD_NAME[field]}`}
         {!running && <span className="font-normal text-muted-foreground tabular-nums">${price.toFixed(2)}</span>}
       </button>
       {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
@@ -355,6 +367,11 @@ export function EnrichmentDetails({ e }: { e: EnrichmentView }) {
       </summary>
       <div className="mt-1.5 space-y-1.5 pl-4">
         {e.company_summary && <p>{e.company_summary}</p>}
+        {e.website_source && e.domain && (
+          <p>
+            Company site {e.domain}, from {e.website_source}.
+          </p>
+        )}
         <p className="tabular-nums">
           Score {round(e.total_score)}, passes at {round(e.threshold)} · cost ${e.cost_usd.toFixed(3)}
         </p>
@@ -412,8 +429,11 @@ export function EnrichmentResult({ id, e, config }: { id: string; e: EnrichmentV
       </span>
       {s.email ? (
         <EmailChip s={s} />
-      ) : canFindEmail(s, e.domain) && config ? (
-        <FindFieldButton id={id} field="email" config={config} enriched />
+      ) : canFindEmail(s, e.domain, e) && config ? (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {emailButtonInbox(s) && <span className="text-xs text-muted-foreground">No personal email</span>}
+          <FindFieldButton id={id} field="email" config={config} enriched inbox={emailButtonInbox(s)} />
+        </span>
       ) : (
         <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
           <MailX className="size-3.5" />

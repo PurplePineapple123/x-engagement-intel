@@ -336,7 +336,11 @@ export function LeadList({
     }
     return c;
   }, [rows, shown, fresh]);
-  const visible = useMemo(() => {
+  // The order you're looking at holds still when data refreshes under you (an enrich or Find email landing):
+  // it only re-sorts when you change the sort, filters or search. New people go to the end until then.
+  const [order, setOrder] = useState<{ key: string; pos: Map<string, number> } | null>(null);
+  const orderKey = JSON.stringify([sort, filters, q, [...shown].sort(), cutoff, removedView]);
+  const sorted = useMemo(() => {
     const needle = q.toLowerCase();
     const cmp = SORTS[sort].cmp;
     return rows
@@ -353,6 +357,14 @@ export function LeadList({
           (removedView ? (b.reengaged ?? 0) - (a.reengaged ?? 0) : 0) || cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b),
       );
   }, [rows, shown, q, sort, filters, removedView, cutoff]);
+  // Taken during render (React's "adjust state when an input changes" pattern), so the first paint is already in order.
+  if (order?.key !== orderKey) setOrder({ key: orderKey, pos: new Map(sorted.map((r, i) => [r.account_id, i])) });
+  const held = order?.key === orderKey ? order.pos : null;
+  const visible = useMemo(() => {
+    if (!held) return sorted;
+    const at = (r: AudienceItem) => held.get(r.account_id) ?? Number.MAX_SAFE_INTEGER;
+    return [...sorted].sort((a, b) => at(a) - at(b));
+  }, [sorted, held]);
 
   const correct = (r: AudienceItem, value: Verdict) =>
     start(async () => {
