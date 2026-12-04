@@ -1212,6 +1212,13 @@ test("followers: first check is a capped baseline, later checks find new followe
     assert.ok(all.some((r) => r.account_id === fresh[0].account_id));
     const person = await m.data.getPerson(fresh[0].account_id, biz.id);
     assert.ok(person && person.followed_at && person.events.length === 0);
+
+    // A follower who never engaged can be removed from leads, and restored.
+    assert.equal(await m.data.removeLeads([fresh[0].account_id]), 1, "followers can be removed");
+    assert.ok(!(await m.data.audience({ businessId: biz.id, mode: "synthetic", removed: "hide" })).some((r) => r.account_id === fresh[0].account_id));
+    assert.equal(await m.data.removedLeadCount([fresh[0].account_id]), 1);
+    assert.equal(await m.data.restoreLeads([fresh[0].account_id]), 1);
+    assert.equal(await m.data.removedLeadCount([fresh[0].account_id]), 0);
   } finally {
     scoring.setScorerForTests(null);
   }
