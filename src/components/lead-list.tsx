@@ -3,17 +3,17 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, CheckCheck, ChevronDown, ExternalLink, Heart, MessageCircle, Quote, Repeat2, Search, Sparkles } from "lucide-react";
+import { ArrowDownUp, Check, CheckCheck, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
-import { markLeadsSeenAction, userVerdictAction } from "@/app/actions";
+import { markLeadsSeenAction, removeLeadsAction, restoreLeadsAction, userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
 import { RichText } from "./x-post-card";
 import { activeFilterCount, LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
-
-type Verdict = "qualified" | "maybe" | "not";
+import { LeadDrawer, loadTrail } from "./lead-drawer";
+import { ScoreBar, VerdictToggle, type Verdict } from "./verdict";
 
 const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
   { value: "qualified", label: "Qualified", dot: "bg-emerald-500" },
@@ -21,12 +21,6 @@ const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
   { value: "not", label: "Not a fit", dot: "bg-zinc-400" },
   { value: "unscored", label: "Not scored", dot: "bg-zinc-200" },
 ];
-
-const VERDICT_STYLE: Record<Verdict, { label: string; on: string; bar: string }> = {
-  qualified: { label: "Qualified", on: "bg-emerald-600 text-white border-emerald-600", bar: "bg-emerald-500" },
-  maybe: { label: "Maybe", on: "bg-amber-500 text-white border-amber-500", bar: "bg-amber-400" },
-  not: { label: "Not a fit", on: "bg-zinc-700 text-white border-zinc-700", bar: "bg-zinc-300" },
-};
 
 // Soft tinted pills so signals stand out without shouting; colours follow X's own (reply blue, repost green, like pink).
 const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string; pill: string }> = {
@@ -126,16 +120,59 @@ export function LeadList({
   postLabels,
   enrich,
   fresh,
+  view = "active",
+  removedCount = 0,
 }: {
   items: AudienceItem[];
   postLabels?: Record<string, string>;
   enrich?: EnrichConfig;
   fresh?: FreshConfig;
+  /** "removed" lists the leads you removed, with Restore instead of Remove. */
+  view?: "active" | "removed";
+  /** How many leads are removed (shown as a link to the Removed view). */
+  removedCount?: number;
 }) {
   const [, start] = useTransition();
-  const [rows, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
+  const removedView = view === "removed";
+  const [optimistic, apply] = useOptimistic(items, (state: AudienceItem[], p: { id: string; verdict: string | null }) =>
     state.map((r) => (r.account_id === p.id ? { ...r, user_verdict: p.verdict } : r)),
   );
+  // Removing (or restoring) takes people off this list straight away; the server refresh then agrees.
+  const [gone, setGone] = useState<Set<string>>(new Set());
+  const rows = useMemo(() => (gone.size ? optimistic.filter((r) => !gone.has(r.account_id)) : optimistic), [optimistic, gone]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [toast, setToast] = useState<{ text: string; ids: string[]; error?: boolean } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = (t: { text: string; ids: string[]; error?: boolean }) => {
+    setToast(t);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 8000);
+  };
+  const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+  /** Removes (or, in the Removed view, restores) people, with Undo. */
+  const act = (ids: string[], undo = false) => {
+    if (!ids.length) return;
+    const restoring = removedView !== undo;
+    hold();
+    setGone((g) => {
+      const next = new Set(g);
+      for (const id of ids) {
+        if (undo) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+    setSelected((s) => (s.size ? new Set([...s].filter((id) => !ids.includes(id))) : s));
+    start(async () => {
+      const r = await (restoring ? restoreLeadsAction(ids) : removeLeadsAction(ids));
+      if (!r.ok) {
+        setGone((g) => new Set([...g].filter((id) => !ids.includes(id))));
+        showToast({ text: "Couldn't save that. Try again.", ids: [], error: true });
+      } else if (!undo) {
+        showToast({ text: `${restoring ? "Restored" : "Removed"} ${people(ids.length)}.`, ids });
+      } else setToast(null);
+    });
+  };
   const counts = useMemo(() => {
     const c = { qualified: 0, maybe: 0, not: 0, unscored: 0 };
     for (const r of rows) c[verdictOf(r) ?? "unscored"]++;
@@ -143,8 +180,9 @@ export function LeadList({
   }, [rows]);
   // Multi-select: show anyone whose verdict is ticked. Defaults to Qualified + Maybe when anything is scored.
   const [shown, setShown] = useState<Set<string>>(
-    () => new Set(counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
+    () => new Set(!removedView && counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
   );
+  const [confirmNot, setConfirmNot] = useState(false);
   const toggle = (k: string) => {
     hold();
     setShown((prev) => {
@@ -185,13 +223,15 @@ export function LeadList({
   const markSeen = () => startMarking(async () => void (await markLeadsSeenAction(fresh?.now)));
   const chooseSort = (k: SortKey) => setSort(k);
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
+  // The lead shown in the quick-view panel on the right, if any.
+  const [openId, setOpenId] = useState<string | null>(null);
 
   // Come back to the same spot: opening a person and pressing Back restores the ticked verdicts,
   // filters, search, sort and the lead you were on (kept per page for this browser tab).
   const memKey = `leads:${usePathname()}`;
-  const ui = useRef({ shown, q, filters, sort, freshMode });
+  const ui = useRef({ shown, q, filters, sort, openId, freshMode });
   useEffect(() => {
-    ui.current = { shown, q, filters, sort, freshMode };
+    ui.current = { shown, q, filters, sort, openId, freshMode };
   });
   const last = useRef<string | null>(null);
   const restored = useRef(false);
@@ -200,18 +240,18 @@ export function LeadList({
   const remember = useCallback(
     (withSpot = false) => {
       if (!restored.current) return;
-      const { shown, q, filters, sort, freshMode } = ui.current;
+      const { shown, q, filters, sort, openId, freshMode } = ui.current;
       try {
         const prev = JSON.parse(sessionStorage.getItem(memKey) ?? "{}");
         const el = last.current ? document.getElementById(`lead-${last.current}`) : null;
         const spot = withSpot ? { y: window.scrollY, last: last.current, top: el?.getBoundingClientRect().top } : { y: prev.y, last: prev.last, top: prev.top };
-        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, freshMode, ...spot }));
+        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, open: openId, freshMode, ...spot }));
       } catch {}
     },
     [memKey],
   );
   useEffect(() => {
-    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; freshMode?: FreshMode | null; y?: number; last?: string | null; top?: number } | null = null;
+    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; open?: string | null; freshMode?: FreshMode | null; y?: number; last?: string | null; top?: number } | null = null;
     try {
       saved = JSON.parse(sessionStorage.getItem(memKey) ?? "null");
     } catch {}
@@ -225,6 +265,7 @@ export function LeadList({
       setFiltersRaw({ ...NO_FILTERS, ...saved.filters });
       if (saved.sort in SORTS) setSort(saved.sort);
       if (saved.freshMode && saved.freshMode in FRESH_LABEL) setFreshModeRaw(saved.freshMode);
+      if (saved.open) setOpenId(saved.open);
       /* eslint-enable react-hooks/set-state-in-effect */
       const { y = 0, last: id = null, top = 120 } = saved;
       last.current = id;
@@ -247,7 +288,7 @@ export function LeadList({
       window.removeEventListener("touchmove", stop);
     };
   }, [memKey]);
-  useEffect(() => remember(), [shown, q, filters, sort, freshMode, remember]);
+  useEffect(() => remember(), [shown, q, filters, sort, openId, freshMode, remember]);
 
   // How many people (in the ticked verdicts) gave each signal, for the quick chips.
   const signalCounts = useMemo(() => {
@@ -284,8 +325,12 @@ export function LeadList({
         if (!needle) return true;
         return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
       })
-      .sort((a, b) => cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b));
-  }, [rows, shown, q, sort, filters, cutoff]);
+      .sort(
+        (a, b) =>
+          // In Removed, people who engaged again come first.
+          (removedView ? (b.reengaged ?? 0) - (a.reengaged ?? 0) : 0) || cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b),
+      );
+  }, [rows, shown, q, sort, filters, removedView, cutoff]);
 
   const correct = (r: AudienceItem, value: Verdict) =>
     start(async () => {
@@ -293,6 +338,80 @@ export function LeadList({
       apply({ id: r.account_id, verdict: v });
       await userVerdictAction(r.account_id, v);
     });
+
+  // ---- quick view ----
+  const openRow = openId ? rows.find((r) => r.account_id === openId) : undefined;
+  const openIdx = openId ? visible.findIndex((r) => r.account_id === openId) : -1;
+  // Where the open lead last sat in the list, so J/K still work after a correction filters it out.
+  const lastIdx = useRef(0);
+  useEffect(() => {
+    if (openIdx >= 0) lastIdx.current = openIdx;
+  }, [openIdx]);
+  const show = useCallback((id: string | null, reveal = false) => {
+    setOpenId(id);
+    if (!id) return;
+    last.current = id;
+    if (!reveal) return;
+    // Stepping with the keyboard: bring the lead into view (centred) only if it isn't already fully visible.
+    const el = document.getElementById(`lead-${id}`);
+    const box = el?.getBoundingClientRect();
+    if (el && box && (box.top < 0 || box.bottom > window.innerHeight)) el.scrollIntoView({ block: box.height > window.innerHeight ? "start" : "center" });
+  }, []);
+  const step = useCallback(
+    (dir: 1 | -1) => {
+      if (!visible.length) return;
+      let i: number;
+      if (openIdx >= 0) i = openIdx + dir;
+      // The open lead dropped out of the list: the next one now sits at its old index.
+      else if (openId) i = dir === 1 ? lastIdx.current : lastIdx.current - 1;
+      else i = 0;
+      i = Math.max(0, Math.min(visible.length - 1, i));
+      show(visible[i].account_id, true);
+    },
+    [visible, openIdx, openId, show],
+  );
+  // Load the neighbours' trails in the background so J/K feels instant.
+  useEffect(() => {
+    if (openIdx < 0) return;
+    for (const n of [visible[openIdx + 1], visible[openIdx - 1]]) if (n) loadTrail(n.account_id);
+  }, [openIdx, visible]);
+  // J/K or arrows to move, Esc to close. Ignored while typing or with a modifier held.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (e.key === "Escape" && openId) {
+        e.preventDefault();
+        setOpenId(null);
+      } else if (e.key === "j" || (openId && e.key === "ArrowDown")) {
+        e.preventDefault();
+        step(1);
+      } else if (e.key === "k" || (openId && e.key === "ArrowUp")) {
+        e.preventDefault();
+        step(-1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openId, step]);
+  // Clicking anywhere that isn't the panel or a lead card closes it.
+  useEffect(() => {
+    if (!openId) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.isConnected || t.closest("[data-lead-drawer],[data-lead-card]")) return;
+      setOpenId(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [openId]);
+  /** Avatar and name open the quick view; Cmd/Ctrl/middle-click still opens the full page in a new tab. */
+  const quick = (id: string) => (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    show(id);
+  };
 
   return (
     <div>
@@ -331,8 +450,48 @@ export function LeadList({
               </label>
             );
           })}
+          {!removedView && counts.not > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setConfirmNot((o) => !o)}
+                className="inline-flex h-[34px] items-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="Remove everyone marked Not a fit from your leads"
+              >
+                <EyeOff className="size-3.5" />
+                Clear out Not a fit
+              </button>
+              {confirmNot && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setConfirmNot(false)} />
+                  <div className="absolute left-0 z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
+                    <div className="text-sm font-medium">Remove {people(counts.not)} marked Not a fit?</div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      They leave {postLabels ? "All leads and every post" : "this post and All leads"}, stay gone on rescans, and won&apos;t be scored by AI
+                      again. You can restore them any time from Removed.
+                    </p>
+                    <div className="mt-3 flex justify-end gap-2">
+                      <button type="button" onClick={() => setConfirmNot(false)} className="h-8 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground">
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmNot(false);
+                          act(rows.filter((r) => verdictOf(r) === "not").map((r) => r.account_id));
+                        }}
+                        className="h-8 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:bg-foreground/90"
+                      >
+                        Remove {counts.not}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
-        {enrich && (
+        {enrich && !removedView && (
           <div className="ml-auto">
             <EnrichButton
               ids={visible.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id)}
@@ -386,6 +545,11 @@ export function LeadList({
             className="h-9 w-72 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
           />
         </label>
+        {!removedView && removedCount > 0 && (
+          <Link href="/audience/removed" className="ml-auto text-sm text-muted-foreground hover:text-foreground hover:underline">
+            Removed <span className="tabular-nums">{removedCount}</span>
+          </Link>
+        )}
       </div>
 
       {fresh && freshMode && (
@@ -423,6 +587,30 @@ export function LeadList({
           </button>
         </div>
       )}
+      {selected.size > 0 && (
+        <div className="sticky top-2 z-10 mb-2 flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-2 text-sm shadow-md">
+          <span className="font-medium tabular-nums">{selected.size} selected</span>
+          {visible.length > selected.size && (
+            <button type="button" onClick={() => setSelected(new Set(visible.map((r) => r.account_id)))} className="text-muted-foreground hover:text-foreground hover:underline">
+              Select all {visible.length} shown
+            </button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" onClick={() => setSelected(new Set())} className="h-8 rounded-md px-3 text-muted-foreground hover:text-foreground">
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => act([...selected])}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 font-medium text-background hover:bg-foreground/90"
+            >
+              {removedView ? <RotateCcw className="size-3.5" /> : <EyeOff className="size-3.5" />}
+              {removedView ? "Restore" : "Remove"} {selected.size}
+            </button>
+          </div>
+        </div>
+      )}
+
       <ul ref={listRef} style={minH && visible.length ? { minHeight: minH } : undefined} className="divide-y divide-border self-start overflow-hidden rounded-xl border border-border bg-card">
         {visible.map((r) => {
           const v = verdictOf(r);
@@ -434,18 +622,50 @@ export function LeadList({
             <li
               key={r.account_id}
               id={`lead-${r.account_id}`}
+              data-lead-card
               onClickCapture={() => {
                 last.current = r.account_id;
                 remember(true);
               }}
-              className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 hover:bg-muted/30">
+              onClick={(e) => {
+                // The card body opens the quick view; links, buttons and text selection keep their own behaviour.
+                if ((e.target as Element).closest("a,button,input,label,select,textarea,details,[role=menu]")) return;
+                if (window.getSelection()?.toString()) return;
+                show(openId === r.account_id ? null : r.account_id);
+              }}
+              aria-current={openId === r.account_id || undefined}
+              className={cn(
+                "group relative grid cursor-pointer grid-cols-[1fr_auto] gap-x-6 gap-y-2 px-5 py-5 transition-colors",
+                openId === r.account_id
+                  ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]"
+                  : selected.has(r.account_id)
+                    ? "bg-sky-50/40 hover:bg-sky-50/60"
+                    : "hover:bg-muted/30",
+              )}>
+              <input
+                type="checkbox"
+                aria-label={`Select @${r.username}`}
+                checked={selected.has(r.account_id)}
+                onChange={() =>
+                  setSelected((s) => {
+                    const next = new Set(s);
+                    if (next.has(r.account_id)) next.delete(r.account_id);
+                    else next.add(r.account_id);
+                    return next;
+                  })
+                }
+                className={cn(
+                  "absolute top-[30px] left-1 size-3.5 cursor-pointer accent-foreground transition-opacity",
+                  selected.size ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                )}
+              />
               <div className="flex min-w-0 gap-3">
-                <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="shrink-0 self-start rounded-full hover:opacity-90" title="See their engagement trail">
+                <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="shrink-0 self-start rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
                   <Avatar src={r.avatar_url} name={r.username} size={40} />
                 </Link>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 leading-6">
-                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} className="text-[15px] font-semibold hover:underline" title="See their engagement trail">
+                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="text-[15px] font-semibold hover:underline" title="Quick view (Cmd-click for full profile)">
                       {r.name ?? `@${r.username}`}
                     </Link>
                     <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="text-sm text-muted-foreground hover:text-sky-600 hover:underline" title="Open their X profile">
@@ -517,6 +737,12 @@ export function LeadList({
                       </span>
                     )}
                     {r.user_verdict && <span className="text-violet-600">You corrected this</span>}
+                    {removedView && r.reengaged ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800" title="They replied or quoted one of your posts after you removed them">
+                        Engaged again
+                      </span>
+                    ) : null}
+                    {removedView && r.removed_at && <span>Removed {fmtShort(r.removed_at)}</span>}
                     <TrailBadge r={r} showCount={!postLabels} />
                   </div>
                   <EnrichProgress id={r.account_id} />
@@ -525,32 +751,9 @@ export function LeadList({
               </div>
 
               <div className="flex flex-col items-end gap-2">
-                {r.ai_score != null && v && (
-                  <div className="flex items-center gap-2" title="AI fit score">
-                    <div className="h-1.5 w-20 rounded-full bg-muted">
-                      <div className={cn("h-1.5 rounded-full", VERDICT_STYLE[v].bar)} style={{ width: `${r.ai_score}%` }} />
-                    </div>
-                    <span className="w-6 text-right text-sm font-medium tabular-nums">{r.ai_score}</span>
-                  </div>
-                )}
-                {r.ai_verdict && (
-                  <div className="inline-flex overflow-hidden rounded-md border border-border text-xs">
-                    {(Object.keys(VERDICT_STYLE) as Verdict[]).map((k) => (
-                      <button
-                        key={k}
-                        onClick={() => correct(r, k)}
-                        title={k === r.ai_verdict ? "AI's verdict" : `Mark as ${VERDICT_STYLE[k].label}`}
-                        className={cn(
-                          "border-l border-border px-2 py-1 first:border-l-0",
-                          v === k ? VERDICT_STYLE[k].on : "bg-background text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {VERDICT_STYLE[k].label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {enrich && r.source === "live" && !r.protected && (
+                {r.ai_score != null && v && <ScoreBar score={r.ai_score} verdict={v} />}
+                {r.ai_verdict && !removedView && <VerdictToggle value={v} ai={r.ai_verdict as Verdict} onChange={(k) => correct(r, k)} />}
+                {enrich && !removedView && r.source === "live" && !r.protected && (
                   <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="xs" />
                 )}
                 {r.source === "live" && (
@@ -563,13 +766,27 @@ export function LeadList({
                     Open on X <ExternalLink className="size-3" />
                   </a>
                 )}
+                <button
+                  type="button"
+                  onClick={() => act([r.account_id])}
+                  className={cn(
+                    "inline-flex items-center gap-1 text-xs",
+                    removedView ? "font-medium text-foreground hover:underline" : "text-muted-foreground hover:text-foreground",
+                  )}
+                  title={removedView ? "Put them back in your leads" : "Remove from your leads. They stay gone on rescans; restore any time."}
+                >
+                  {removedView ? <RotateCcw className="size-3" /> : <EyeOff className="size-3" />}
+                  {removedView ? "Restore" : "Remove"}
+                </button>
               </div>
             </li>
           );
         })}
         {visible.length === 0 && (
           <li className="px-5 py-12 text-center text-sm text-muted-foreground">
-            {shown.size === 0
+            {removedView && !rows.length
+              ? "You haven't removed anyone."
+              : shown.size === 0
               ? "Tick a verdict above to see people."
               : freshMode && !q && activeFilterCount(filters) === 0
                 ? freshMode === "seen"
@@ -579,9 +796,39 @@ export function LeadList({
           </li>
         )}
       </ul>
+
+      {toast && (
+        <div role="status" className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm text-white shadow-lg">
+          <span>{toast.text}</span>
+          {toast.ids.length > 0 && (
+            <button type="button" onClick={() => act(toast.ids, true)} className="font-medium text-sky-300 hover:text-sky-200">
+              Undo
+            </button>
+          )}
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss" className="text-white/60 hover:text-white">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+      {openRow && (
+        <LeadDrawer
+          r={openRow}
+          verdict={verdictOf(openRow)}
+          position={openIdx}
+          total={visible.length}
+          enrich={enrich}
+          enrichment={enrichmentOf(openRow)}
+          onCorrect={(k) => correct(openRow, k)}
+          onStep={step}
+          onClose={() => setOpenId(null)}
+          onOpenFull={() => remember(true)}
+        />
+      )}
     </div>
   );
 }
+
+const fmtShort = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** "Engaged with 4 of your posts since Mar 2": shown only for people who keep coming back. */
 function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {

@@ -243,6 +243,17 @@ CREATE TABLE IF NOT EXISTS enrich_progress (
   PRIMARY KEY (account_id, business_id)
 );
 
+-- Leads the person removed ("not a fit", or just not wanted). Per user, keyed on the X account, so rescans,
+-- auto-monitor and All leads never bring them back, and they're skipped before AI scoring.
+CREATE TABLE IF NOT EXISTS removed_leads (
+  owner_id TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  removed_at TEXT NOT NULL DEFAULT ${NOW},
+  PRIMARY KEY (owner_id, account_id)
+);
+-- When on, a removed person who later replies or quotes is flagged as "re-engaged" instead of staying silently hidden.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS resurface_removed INTEGER NOT NULL DEFAULT 1;
+
 -- New leads: when the app first found each engagement (not when it happened on X), so a rescan,
 -- auto-monitor run or new scan can show "new since you last checked". Rows from before this column
 -- existed take their post's scan time. users.leads_seen_at is the person's "Mark all seen" time.

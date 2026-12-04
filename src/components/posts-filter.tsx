@@ -1,7 +1,9 @@
 "use client";
 
+import { useCallback, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowDownUp, CalendarRange } from "lucide-react";
+import { DateRangePicker, formatRange } from "@/components/date-range-picker";
 import { cn } from "@/lib/utils";
 
 export const DATE_PRESETS = [
@@ -35,45 +37,55 @@ export function PostsFilter({ range, from, to, sort, shown, total }: { range: st
     }
     router.replace(`${path}?${next.toString()}`, { scroll: false });
   };
+  const [picking, setPicking] = useState(false);
+  const close = useCallback(() => setPicking(false), []);
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-sm">
-        {DATE_PRESETS.map((p) => (
-          <button
-            key={p.value}
-            type="button"
-            onClick={() => set({ range: p.value, ...(p.value === "custom" ? {} : { from: null, to: null }) })}
-            className={cn(
-              "border-r border-border px-3 py-1.5 last:border-r-0",
-              range === p.value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
-      {range === "custom" && (
-        <div className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-          <CalendarRange className="size-4" />
-          <input
-            type="date"
-            value={from}
-            max={to || undefined}
-            onChange={(e) => set({ from: e.target.value })}
-            className="h-8 rounded-md border border-border bg-card px-2 text-sm text-foreground"
-            aria-label="From date"
-          />
-          to
-          <input
-            type="date"
-            value={to}
-            min={from || undefined}
-            onChange={(e) => set({ to: e.target.value })}
-            className="h-8 rounded-md border border-border bg-card px-2 text-sm text-foreground"
-            aria-label="To date"
-          />
+      <div className="relative">
+        <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-sm">
+          {DATE_PRESETS.map((p) =>
+            p.value === "custom" ? (
+              <button
+                key={p.value}
+                type="button"
+                data-range-trigger
+                onClick={() => setPicking((o) => !o)}
+                aria-expanded={picking}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5",
+                  range === "custom" ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <CalendarRange className="size-3.5" />
+                {range === "custom" ? formatRange(from, to) : p.label}
+              </button>
+            ) : (
+              <button
+                key={p.value}
+                type="button"
+                onClick={() => set({ range: p.value, from: null, to: null })}
+                className={cn(
+                  "border-r border-border px-3 py-1.5",
+                  range === p.value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {p.label}
+              </button>
+            ),
+          )}
         </div>
-      )}
+        <DateRangePicker
+          key={`${from}|${to}|${picking}`}
+          open={picking}
+          from={from}
+          to={to}
+          onClose={close}
+          onApply={(f, t) => {
+            setPicking(false);
+            set({ range: "custom", from: f, to: t });
+          }}
+        />
+      </div>
       <span className="text-xs text-muted-foreground tabular-nums">
         {shown === total ? `${total} posts` : `${shown} of ${total} posts`}
       </span>
