@@ -552,6 +552,60 @@ export async function scoreFollowers(owner: string, business: Business, mode: "l
   return { scored, costUsd };
 }
 
+/** Context line for people found following a competitor rather than engaging with a post. */
+export function competitorFollowContext(username: string, company: string | null) {
+  return `Context: these people follow @${username}${company ? ` (${company})` : ""}, a competitor or adjacent brand the founder tracks; they were not found on the founder's own posts. Following a competitor shows interest in the category, a weaker signal than engaging with a post, so judge each mainly on their profile: a clearly fitting buyer is a good lead, a thin profile is at most "maybe". People who work for that competitor, bots and fans with no business role are "not". Their "history" (if any) is about the founder's own posts.`;
+}
+
+/** Followers of one of $1's competitors ($5) with no verdict yet for business $2, from data source $3, at most $4. */
+const COMPETITOR_FOLLOWER_ROWS = `SELECT a.id AS account_id, a.username, a.name, a.bio, a.website, a.followers, a.verified, a.protected, a.source,
+    COALESCE(string_agg(DISTINCT e.type, ','), '') AS types,
+    string_agg(DISTINCT e.content, E'\\n---\\n') AS wrote
+  FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1
+  JOIN accounts a ON a.id = cf.account_id
+  LEFT JOIN (engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $1) ON e.account_id = a.id
+  LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
+  WHERE cf.competitor_id = $5 AND ($3::text IS NULL OR a.source = $3) AND a.protected = 0 AND s.account_id IS NULL
+    AND NOT ${REMOVED_SQL("a.id", "$1")}
+  GROUP BY a.id, cf.first_seen_at ORDER BY cf.first_seen_at DESC LIMIT $4`;
+
+export async function competitorFollowersToScore(owner: string, businessId: number, mode: "live" | "synthetic", competitorId: number, limit = 1000) {
+  return q<Row>(COMPETITOR_FOLLOWER_ROWS, [owner, businessId, mode, limit, competitorId]);
+}
+
+/** Scores a competitor's followers who have no verdict yet, told they were found following that competitor. */
+export async function scoreCompetitorFollowers(
+  owner: string,
+  business: Business,
+  mode: "live" | "synthetic",
+  competitorId: number,
+  opts: { onProgress?: (done: number, total: number) => Promise<void> } = {},
+) {
+  const comp = await one<{ username: string; company: string | null }>("SELECT username, company FROM competitors WHERE id = $1 AND owner_id = $2", [
+    competitorId,
+    owner,
+  ]);
+  if (!comp) return { scored: 0, costUsd: 0 };
+  const scorer = activeScorer();
+  const rows = await competitorFollowersToScore(owner, business.id, mode, competitorId);
+  if (!rows.length) return { scored: 0, costUsd: 0 };
+  if (mode === "live") await assertWithinBudget(estimateScoringCost(rows.length));
+  await opts.onProgress?.(0, rows.length);
+  const examples = await feedbackExamples(business.id);
+  const trails = await trailFor(owner, "", rows.map((r) => r.account_id));
+  const onBatch = opts.onProgress && ((done: number) => opts.onProgress!(done, rows.length));
+  const { scored, costUsd } = await scoreRows(rows, {
+    business,
+    owner,
+    scorer,
+    examples,
+    trails,
+    context: competitorFollowContext(comp.username, comp.company),
+    onBatch,
+  });
+  return { scored, costUsd };
+}
+
 /** The person's correction. Pass null to clear it. */
 export async function setUserVerdict(accountId: string, businessId: number, verdict: Verdict | null) {
   await q(

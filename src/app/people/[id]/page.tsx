@@ -79,6 +79,20 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
                 {p.follow_baseline ? `Follows you · since before ${fmtDate(p.followed_at)}` : `Followed you · ${fmtDate(p.followed_at)}`}
               </span>
             )}
+            {p.competitorFollows.map((cf) => (
+              <span
+                key={cf.username}
+                className="mt-1.5 mr-1.5 inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-800 ring-1 ring-violet-200 ring-inset"
+                title={
+                  cf.baseline
+                    ? `Among @${cf.username}'s newest followers when you started tracking them. X doesn't say when they followed.`
+                    : `First seen following @${cf.username} by a follower check. X doesn't give the exact follow date.`
+                }
+              >
+                <UserPlus className="size-3.5" />
+                {cf.baseline ? `Follows @${cf.username} · since before ${fmtDate(cf.first_seen_at)}` : `Followed @${cf.username} · ${fmtDate(cf.first_seen_at)}`}
+              </span>
+            ))}
             {p.bio && <p className="mt-2 text-sm text-muted-foreground">{p.bio}</p>}
             {p.website && (
               <a href={p.website} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm text-muted-foreground underline-offset-2 hover:underline">

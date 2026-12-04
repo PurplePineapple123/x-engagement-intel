@@ -72,6 +72,8 @@ export interface CompetitorCard {
   scanned: number;
   people: number;
   qualified: number;
+  new_followers: number;
+  fw_started_at: string | null;
 }
 
 /** Tracked accounts grouped by company. Clicking one filters the posts below to it. */
@@ -183,7 +185,7 @@ function CompetitorChip({ c, active, loadEstimate }: { c: CompetitorCard; active
         active ? "border-foreground/40 bg-accent" : "border-border hover:bg-muted/40",
       )}
     >
-      <Link href={active ? "/competitors" : `/competitors?c=${c.id}`} scroll={false} className="flex min-w-0 items-center gap-2" title={active ? "Show all" : "Show only this account's posts"}>
+      <Link href={active ? "/competitors" : `/competitors?c=${c.id}`} scroll={false} className="flex min-w-0 items-center gap-2" title={active ? "Show all" : "Show this account's posts and track its new followers"}>
         <Avatar src={c.avatar_url} name={c.username} size={28} />
         <div className="min-w-0 leading-tight">
           <div className="truncate text-sm font-semibold">{c.name ?? c.username}</div>
@@ -198,6 +200,7 @@ function CompetitorChip({ c, active, loadEstimate }: { c: CompetitorCard; active
         </div>
         <div className="tabular-nums">
           {c.scanned}/{c.posts} scanned
+          {c.fw_started_at ? ` · +${c.new_followers} followers` : ""}
         </div>
       </div>
       <div className="ml-1 flex items-center">
