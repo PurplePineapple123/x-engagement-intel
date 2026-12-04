@@ -25,6 +25,7 @@ import {
   addCompetitor,
   removeCompetitor,
   setCompetitorCompany,
+  renameCompetitorGroup,
   syncCompetitorPosts,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
@@ -393,6 +394,13 @@ export async function syncCompetitorPostsAction(competitorId: number, older = fa
   return run(async () => {
     const n = await syncCompetitorPosts(competitorId, { older });
     return n ? `Loaded ${n} ${older ? "older " : ""}post${n === 1 ? "" : "s"}.` : older ? "No older posts found." : "No posts found.";
+  });
+}
+
+export async function renameCompetitorGroupAction(ids: number[], company: string): Promise<ActionResult> {
+  return run(async () => {
+    await renameCompetitorGroup((Array.isArray(ids) ? ids : []).map(Number).slice(0, 50), String(company ?? ""));
+    revalidatePath("/competitors");
   });
 }
 

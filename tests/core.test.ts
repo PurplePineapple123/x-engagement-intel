@@ -645,6 +645,16 @@ test("competitor suggestions: AI list is checked on X, tracked for free, and tra
     } finally {
       scoring.setScorerForTests(null);
     }
+    // Added from the search box with no company: it takes the AI suggestion's company; groups can be renamed or merged.
+    const two = await m.data.addCompetitor("rivaltwo", null);
+    const comps = () => m.data.listCompetitors(biz.id, "synthetic");
+    assert.equal((await comps()).find((c) => c.id === two.id)!.company, "Rival Two");
+    const plain = await m.data.addCompetitor("plain_rival", null);
+    assert.equal((await comps()).find((c) => c.id === plain.id)!.company, null, "no guess: the group shows the account's name");
+    await m.data.renameCompetitorGroup([plain.id], "Rival Two");
+    assert.equal((await comps()).filter((c) => c.company === "Rival Two").length, 2, "renaming to another group's name merges them");
+    await m.data.removeCompetitor(two.id);
+    await m.data.removeCompetitor(plain.id);
     await m.data.removeCompetitor(tracked[0].id);
   } finally {
     ca.setCompetitorAskerForTests(null);

@@ -4,7 +4,6 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Loader2, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { control } from "@/components/ui/control";
 import { addSuggestionAction, dismissSuggestionAction, findCompetitorsAction, trackSuggestionsAction } from "@/app/actions";
 import type { CompetitorSuggestion } from "@/lib/competitor-ai";
@@ -38,7 +37,6 @@ export function CompetitorPicker(props: {
   live?: boolean;
 }) {
   const [handle, setHandle] = useState("");
-  const [company, setCompany] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const open = props.suggestions.filter((s) => !s.tracked);
@@ -52,13 +50,12 @@ export function CompetitorPicker(props: {
   const add = () =>
     start(async () => {
       setErr(null);
-      const r = await addSuggestionAction(handle, company);
+      const r = await addSuggestionAction(handle, "");
       if (!r.ok) return setErr(r.error);
       const fresh = r.suggestions.find((s) => !props.suggestions.some((o) => o.id === s.id) && !s.tracked);
       props.onChange(r.suggestions);
       if (fresh) props.onSelect(new Set([...props.selected, fresh.id]));
       setHandle("");
-      setCompany("");
     });
 
   return (
@@ -153,7 +150,6 @@ export function CompetitorPicker(props: {
               live={Boolean(props.live)}
               className="h-8 min-w-0 flex-1 [&_input]:text-[13px]"
             />
-            <Input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company (optional)" className="h-8 w-36 text-[13px]" />
             <button type="submit" className={control} disabled={pending || !handle.trim()}>
               {pending ? <Loader2 className="animate-spin" /> : <Plus />} Add
             </button>

@@ -67,7 +67,7 @@ export default async function CompetitorsPage(props: PageProps<"/competitors">) 
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null;
   const aiOn = gates.autoQualification();
   const pageCost = COMPETITOR_PAGE * (X_PRICING.postRead + X_PRICING.mediaRead);
-  const addEstimate = `Looks up the account and reads its ${COMPETITOR_PAGE} newest posts: ≤ $${(X_PRICING.userRead + pageCost).toFixed(2)}.`;
+  const addEstimate = `Track reads the account's ${COMPETITOR_PAGE} newest posts: ≤ $${(X_PRICING.userRead + pageCost).toFixed(2)}. Founders who tag their company in their bio join its group.`;
   const loadEstimate = `Reads up to ${COMPETITOR_PAGE} posts: ≤ $${pageCost.toFixed(2)}.`;
 
   const suggestions = await listSuggestions(biz.id, mode);
@@ -110,7 +110,7 @@ export default async function CompetitorsPage(props: PageProps<"/competitors">) 
         <div className="rounded-xl border border-dashed border-border bg-card px-6 py-12 text-center">
           <p className="text-sm font-medium">No competitors yet</p>
           <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-            Add a competitor&apos;s brand account and its founders, e.g. a brand handle plus the CEO&apos;s, with the same company name so they group together.
+            Search for a competitor&apos;s brand account and its founders. Founders who tag the brand in their bio are grouped with it; click a group&apos;s name to rename it or merge groups.
           </p>
         </div>
       ) : (

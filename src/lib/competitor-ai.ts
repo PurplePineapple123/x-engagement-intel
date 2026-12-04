@@ -1,13 +1,14 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { q } from "./db";
+import { one, q } from "./db";
 import { env, gates } from "./config";
 import { assertWithinBudget, recordCall } from "./costs";
 import { readCompanySite } from "./enrichment";
 import { demoAiOn } from "./demo-ai";
 import { activeBusiness, dataMode, source, type DataMode } from "./data";
 import { requireUser } from "./session";
+import { bioHandles } from "./web";
 import { X_PRICING } from "./platforms/x/pricing";
 
 /**
@@ -287,11 +288,21 @@ export async function addSuggestion(handleInput: string, company: string): Promi
   const p = await (await source()).userByUsername(h);
   if (!p) throw new Error(`@${h} wasn't found on X.`);
   if (p.protected) throw new Error(`@${p.username} is protected, so X doesn't share their posts or engagement.`);
+  // No company given: a founder who tags a listed brand in their bio joins that brand's company.
+  let group = company.trim().slice(0, 120);
+  const tags = bioHandles({ bio: p.bio, username: p.username }, 5).map((t) => t.toLowerCase());
+  if (!group && tags.length) {
+    const brand = await one<{ company: string }>(
+      "SELECT company FROM competitor_suggestions WHERE owner_id = $1 AND business_id = $2 AND source = $3 AND LOWER(username) = ANY($4::text[]) ORDER BY id LIMIT 1",
+      [user.id, biz.id, mode, tags],
+    );
+    group = brand?.company ?? "";
+  }
   await q(
     `INSERT INTO competitor_suggestions (owner_id, business_id, company, username, role, platform_user_id, name, bio, avatar_url, followers, verified, source)
      VALUES ($1,$2,$3,$4,'brand',$5,$6,$7,$8,$9,1,$10)
      ON CONFLICT (owner_id, business_id, username, source) DO UPDATE SET dismissed = 0, company = excluded.company`,
-    [user.id, biz.id, company.trim().slice(0, 120) || p.name || p.username, p.username, p.platformUserId, p.name, p.bio, p.avatarUrl, p.followers, mode],
+    [user.id, biz.id, group || p.name || p.username, p.username, p.platformUserId, p.name, p.bio, p.avatarUrl, p.followers, mode],
   );
   return listSuggestions(biz.id, mode);
 }
