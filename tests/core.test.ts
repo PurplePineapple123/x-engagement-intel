@@ -578,6 +578,22 @@ test("competitors: track an account, scan its post into labelled leads, keep own
     m.session.setUserForTests("42");
   }
 
+  // Account search: known leads match for free; X search adds more and marks tracked ones.
+  assert.equal(m.data.accountQuery("https://x.com/Eight_Sleep?s=1"), "Eight_Sleep");
+  assert.equal(m.data.accountQuery("a"), "a");
+  assert.deepEqual(await m.data.searchAccounts("e", { x: true }), { known: [], x: null }, "one letter searches nothing");
+  const lead = rows[0];
+  const calls = () => count(`SELECT COUNT(*)::int AS n FROM api_calls WHERE endpoint = 'GET /users/search'`);
+  const before = await calls();
+  const local = await m.data.searchAccounts(lead.username, { x: false });
+  assert.ok(local.known.some((h) => h.username === lead.username && h.from === "lead"), JSON.stringify({ lead: lead.username, local }));
+  assert.equal(local.x, null);
+  assert.equal(await calls(), before, "known-only search makes no X call");
+  const found = await m.data.searchAccounts("eightsleep", { x: true });
+  assert.equal(await calls(), before + 1);
+  assert.ok(found.x!.length > 0 && found.x!.length <= m.data.ACCOUNT_SEARCH_MAX);
+  assert.ok(found.x!.find((h) => h.username === "eightsleep")!.tracked);
+
   await m.data.removeCompetitor(added.id);
   assert.equal((await m.data.listCompetitors(biz.id, "synthetic")).length, 0);
   assert.equal(await count(`SELECT COUNT(*)::int AS n FROM posts WHERE id LIKE 'cx:42:%'`), 0);

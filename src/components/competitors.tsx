@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { History, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { addCompetitorAction, removeCompetitorAction, syncCompetitorPostsAction, type ActionResult } from "@/app/actions";
 import { cn, compact } from "@/lib/utils";
 import { Avatar } from "./avatar";
+import { AccountSearch } from "./account-search";
 
 /** Handle + optional company, with the cost of the lookup and first page of posts shown up front. */
 export function AddCompetitor({ estimate, live }: { estimate: string; live: boolean }) {
@@ -17,6 +18,9 @@ export function AddCompetitor({ estimate, live }: { estimate: string; live: bool
   const [handle, setHandle] = useState("");
   const [company, setCompany] = useState("");
   const [msg, setMsg] = useState<ActionResult | null>(null);
+  const companyRef = useRef<HTMLInputElement>(null);
+  // Bumped after each Track so the search forgets cached results (their "Tracked" marks are stale).
+  const [round, setRound] = useState(0);
   return (
     <div className="flex w-full flex-col items-end gap-1 sm:w-auto">
       <form
@@ -28,13 +32,27 @@ export function AddCompetitor({ estimate, live }: { estimate: string; live: bool
             setMsg(r);
             if (r.ok) {
               setHandle("");
+              setCompany("");
+              setRound((n) => n + 1);
               router.push(r.id ? `/competitors?c=${r.id}` : "/competitors", { scroll: false });
             }
           });
         }}
       >
-        <Input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@handle or profile URL" className="h-9 w-full bg-card text-sm sm:w-52" />
+        <AccountSearch
+          key={round}
+          value={handle}
+          onChange={(v) => {
+            setHandle(v);
+            setMsg(null);
+          }}
+          onPick={() => companyRef.current?.focus()}
+          placeholder="Search accounts or @handle"
+          live={live}
+          className="h-9 w-full sm:w-60"
+        />
         <Input
+          ref={companyRef}
           value={company}
           onChange={(e) => setCompany(e.target.value)}
           placeholder="Company (optional)"

@@ -83,6 +83,8 @@ export interface EngagementSource {
   engagement(post: PlatformPost, dbPostId?: string, onProgress?: EngagementProgress): Promise<EngagementFetchResult>;
   /** A public account by handle (competitor tracking). Null if it doesn't exist. */
   userByUsername(username: string): Promise<PlatformProfile | null>;
+  /** Accounts whose name, handle or bio match `query` (X user search). Billed per account returned. */
+  searchUsers(query: string, maxResults: number): Promise<PlatformProfile[]>;
   /** Another account's newest original posts (no reposts or replies), optionally older than `until`. */
   userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]>;
   /** One page of the connected account's followers (X lists them newest first). */

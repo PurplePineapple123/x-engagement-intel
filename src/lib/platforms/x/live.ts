@@ -104,6 +104,17 @@ export class LiveXSource implements EngagementSource {
     }
   }
 
+  async searchUsers(query: string, maxResults: number): Promise<PlatformProfile[]> {
+    requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
+    await this.conn();
+    const r = await xGet<XUser[]>(
+      "/users/search",
+      { query, max_results: String(maxResults), "user.fields": USER_FIELDS },
+      { maxCostUsd: maxResults * X_PRICING.userRead, bill: "user", note: "account search" },
+    );
+    return (r.data ?? []).map(mapUser);
+  }
+
   async userPosts(user: { platformUserId: string; username: string }, limit: number, until?: Date): Promise<PlatformPost[]> {
     requireGate(gates.liveEngagement(), "X_LIVE_ENGAGEMENT");
     await this.conn();
