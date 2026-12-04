@@ -112,7 +112,7 @@ export function FollowerPanel(p: FollowerPanelProps) {
         <Stat n={p.newThisWeek} label="new this week" strong />
         {p.aiOn && <Stat n={p.newQualifiedThisWeek} label="qualified" dot="bg-emerald-500" />}
         <Stat n={p.total} label={`tracked${p.startedAt ? ` since ${new Date(p.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}`} />
-        <span className="text-xs text-muted-foreground" title={p.lastNote ?? undefined}>
+        <span className="max-w-xs min-w-0 truncate text-xs text-muted-foreground" title={p.lastNote ?? undefined}>
           {p.lastAt ? `Last check ${ago(p.lastAt)}${p.lastNote ? `: ${p.lastNote}` : ""}` : null}
         </span>
         <div className="ml-auto flex items-center gap-2">

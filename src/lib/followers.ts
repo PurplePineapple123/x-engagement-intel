@@ -163,14 +163,12 @@ export async function checkFollowers(opts: { limit?: number } = {}): Promise<Che
     scored = s.scored;
     aiCost = s.costUsd;
   }
-  const note = first
-    ? `Started tracking with your ${read} newest followers.`
-    : `${added} new follower${added === 1 ? "" : "s"} (read ${read}).`;
+  const note = first ? `started with your newest ${read}` : `${added} new`;
   await q(
     `INSERT INTO follower_sync (owner_id, last_at, last_new, last_note, started_at) VALUES ($1, ${SQL_NOW}, $2, $3, ${SQL_NOW})
      ON CONFLICT (owner_id) DO UPDATE SET last_at = excluded.last_at, last_new = excluded.last_new, last_note = excluded.last_note,
        started_at = COALESCE(follower_sync.started_at, excluded.started_at)`,
-    [owner, first ? 0 : added, note + (scored ? ` Scored ${scored}.` : "")],
+    [owner, first ? 0 : added, note],
   );
   return { read, newFollowers: first ? 0 : added, first, scored, aiCost };
 }

@@ -1,24 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink, Heart, MessageCircle, Quote, Repeat2, UserPlus } from "lucide-react";
+import { ArrowLeft, ExternalLink, UserPlus } from "lucide-react";
 import { Avatar } from "@/components/avatar";
 import { activeBusiness, getPerson, type TrailEvent } from "@/lib/data";
 import { cn, compact, fmtDate } from "@/lib/utils";
 import { currentUser } from "@/lib/session";
-import { parseMedia } from "@/components/post-media";
-import { EmbeddedTweet, Tweet } from "@/components/tweet";
-
-const TYPE = {
-  reply: { icon: MessageCircle, label: "Replied", verb: "replied to" },
-  quote: { icon: Quote, label: "Quoted", verb: "quoted" },
-  repost: { icon: Repeat2, label: "Reposted", verb: "reposted" },
-  like: { icon: Heart, label: "Liked", verb: "liked" },
-} as const;
-
-const joinWords = (w: (string | undefined)[]) => {
-  const xs = w.filter((x): x is string => Boolean(x));
-  return xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
-};
+import { groupByPost, PersonTrail } from "@/components/person-trail";
+import { RemoveLeadButton } from "@/components/remove-lead";
 
 const VERDICT: Record<string, { label: string; cls: string }> = {
   qualified: { label: "Qualified", cls: "bg-emerald-600 text-white" },
@@ -36,9 +24,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
   if (!p) notFound();
 
   // Group the events by the post they were on; events are already newest first.
-  const byPost = new Map<string, TrailEvent[]>();
-  for (const e of p.events) byPost.set(e.post_id, [...(byPost.get(e.post_id) ?? []), e]);
-  const posts = [...byPost.values()];
+  const posts = groupByPost(p.events);
 
   const first = p.first_seen ? new Date(p.first_seen).getTime() : null;
   const last = p.last_seen ? new Date(p.last_seen).getTime() : null;
@@ -97,8 +83,14 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
                 Open on X <ExternalLink className="size-3" />
               </a>
             )}
+            <RemoveLeadButton id={p.account_id} removed={Boolean(p.removed_at)} />
           </div>
         </div>
+        {p.removed_at && (
+          <p className="mt-4 rounded-lg bg-muted px-4 py-2.5 text-sm text-muted-foreground">
+            You removed this lead on {fmtDate(p.removed_at)}. They&apos;re hidden from your lists and skipped on rescans.
+          </p>
+        )}
         {p.ai_reason && (
           <p className="mt-4 rounded-lg bg-muted px-4 py-3 text-sm">
             <span className="font-medium">Why: </span>
@@ -110,7 +102,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
 
       {posts.length === 0 && <div className="h-6" />}
       <section className={cn("my-6 grid grid-cols-2 gap-3 md:grid-cols-4", posts.length === 0 && "hidden")}>
-        <Tile label="Posts engaged" value={String(p.trail_posts)} sub={byPost.size > 1 ? "Repeat engager" : "First time"} />
+        <Tile label="Posts engaged" value={String(p.trail_posts)} sub={posts.length > 1 ? "Repeat engager" : "First time"} />
         <Tile
           label="Engagements"
           value={String(p.trail_likes + p.trail_replies + p.trail_reposts + p.trail_quotes)}
@@ -146,64 +138,13 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
       )}
 
       <h2 className="mb-2 text-sm font-medium">Engagement trail</h2>
-      {posts.length === 0 && (
+      {posts.length === 0 ? (
         <p className="rounded-xl border border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
           No engagement on the posts you’ve scanned yet. They show up here because they follow you.
         </p>
+      ) : (
+        <PersonTrail person={person} owner={owner} events={p.events} />
       )}
-      <ol className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-        {posts.map((evs) => {
-          const post = evs[0];
-          const live = post.post_source === "live";
-          const writes = evs.filter((e) => e.content && (e.type === "reply" || e.type === "quote"));
-          const light = evs.filter((e) => !writes.includes(e));
-          const yours = (
-            <EmbeddedTweet
-              author={owner}
-              text={post.post_text}
-              media={parseMedia(post.post_media)}
-              createdAt={post.post_created_at}
-              href={`/posts/${encodeURIComponent(post.post_id)}`}
-            />
-          );
-          const social = light.length ? (
-            <>
-              {light.map((e) => {
-                const T = TYPE[e.type as keyof typeof TYPE];
-                return T ? <T.icon key={e.type} className="size-3.5" /> : null;
-              })}
-              <span>
-                {person.name ?? person.username} {joinWords(light.map((e) => TYPE[e.type as keyof typeof TYPE]?.verb).filter(Boolean))} your post
-              </span>
-            </>
-          ) : null;
-          return (
-            <li key={post.post_id} className="px-4 py-3">
-              {writes.length === 0 ? (
-                <>
-                  <div className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">{social}</div>
-                  {yours}
-                </>
-              ) : (
-                <div className="space-y-4">
-                  {writes.map((e, i) => (
-                    <Tweet
-                      key={e.type}
-                      author={person}
-                      text={e.content}
-                      createdAt={e.occurred_at ?? post.post_created_at}
-                      url={live && e.ref_post_id ? `https://x.com/${p.username}/status/${e.ref_post_id}` : null}
-                      social={i === 0 ? social : null}
-                      replyingTo={e.type === "reply" ? owner.username : null}
-                      quoted={yours}
-                    />
-                  ))}
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
       <p className="mt-2 text-xs text-muted-foreground">
         Covers the posts you’ve scanned. X doesn’t timestamp likes, so a like is dated by the post it was on.
       </p>

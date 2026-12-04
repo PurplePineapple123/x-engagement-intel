@@ -1,6 +1,7 @@
+import { demoAiOn } from "@/lib/demo-ai";
 import Link from "next/link";
-import { BarChart2, Heart, MessageCircle, Repeat2 } from "lucide-react";
-import { Tweet } from "@/components/tweet";
+import { BarChart2, Heart, MessageCircle, Play, Quote, Repeat2 } from "lucide-react";
+import { tweetDate, tweetText } from "@/lib/web";
 import { MediaBackfill, PostsToolbar, SyncOlderButton } from "@/components/posts-toolbar";
 import { CategorySelect } from "@/components/category-select";
 import { AnalyzeButton } from "@/components/analyze-button";
@@ -59,10 +60,8 @@ export default async function PostsPage(props: PageProps<"/">) {
     estimate: `Reads up to ${r.limit} of your posts${r.days ? ` from the ${r.label.toLowerCase()}` : ""}: ≤ $${(r.limit * (unit + X_PRICING.mediaRead)).toFixed(3)} (images included).`,
   }));
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null;
-  const aiOn = gates.autoQualification();
+  const aiOn = gates.autoQualification() || demoAiOn();
   const missingMedia = mode === "live" ? await postsMissingMedia() : 0;
-  const u = await currentUser();
-  const author = { name: u?.name ?? null, username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
 
   return (
     <div className="mx-auto max-w-6xl px-8 py-6">
@@ -77,42 +76,28 @@ export default async function PostsPage(props: PageProps<"/">) {
       {missingMedia > 0 && <MediaBackfill count={missingMedia} />}
       <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
 
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+      <ul className="overflow-hidden rounded-xl border border-border bg-card">
+        {posts.length > 0 && (
+          <li className="hidden items-center gap-4 border-b border-border bg-muted/40 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground md:flex">
+            <span className="flex-1">Post</span>
+            <span className="w-40">Leads found</span>
+            <span className="w-[148px]" />
+          </li>
+        )}
         {posts.map((p) => {
           const est = previewEngagementImport(p);
           const people = est.lines.reduce((n, l) => n + l.userReads, 0);
+          const href = `/posts/${encodeURIComponent(p.id)}`;
           return (
-            <li key={p.id} className="relative flex justify-between gap-6 px-4 py-3 hover:bg-muted/30">
-              <div className="pointer-events-none relative z-10 min-w-0 max-w-[600px] flex-1 [&_a]:pointer-events-auto [&_select]:pointer-events-auto">
-                <Tweet
-                  author={author}
-                  text={p.text}
-                  media={parseMedia(p.media)}
-                  createdAt={p.created_at}
-                  url={p.source === "live" ? p.url : null}
-                  clamp
-                  footer={
-                    <div className="mt-2 flex max-w-md items-center justify-between text-[13px] text-muted-foreground">
-                      <Stat icon={MessageCircle} n={p.replies} title="Replies" />
-                      <Stat icon={Repeat2} n={p.reposts + p.quotes} title="Reposts and quotes" />
-                      <Stat icon={Heart} n={p.likes} title="Likes" />
-                      <Stat icon={BarChart2} n={p.impressions} title="Views" />
-                      <CategorySelect postId={p.id} value={p.category} />
-                    </div>
-                  }
-                />
+            <li key={p.id} className="group relative flex items-center gap-4 border-b border-border px-4 py-2.5 transition-colors last:border-b-0 hover:bg-muted/50">
+              <Link href={href} className="absolute inset-0 z-0" aria-label="Open post" />
+              <PostRowBody post={p} />
+              <div className="relative z-10 hidden w-40 shrink-0 md:block">
+                <LeadResults post={p} href={href} />
               </div>
-              <Link href={`/posts/${encodeURIComponent(p.id)}`} className="absolute inset-0 z-0" aria-label="Open post" />
-              <div className="relative z-10 flex w-44 shrink-0 flex-col items-end justify-center gap-1.5 text-right">
-                {p.engagement_fetched_at ? (
-                  <Link href={`/posts/${encodeURIComponent(p.id)}`} className="leading-tight hover:underline">
-                    <span className="text-lg font-semibold text-emerald-600 tabular-nums">{p.qualified}</span>
-                    <span className="text-xs text-muted-foreground"> qualified of {p.accessible}</span>
-                  </Link>
-                ) : (
-                  <span className="text-xs text-muted-foreground">Not scanned</span>
-                )}
+              <div className="relative z-10 w-[148px] shrink-0">
                 <AnalyzeButton
+                  compact
                   postId={p.id}
                   analysed={Boolean(p.engagement_fetched_at)}
                   mode={p.source}
@@ -140,10 +125,91 @@ export default async function PostsPage(props: PageProps<"/">) {
   );
 }
 
+/** Thumbnail, two-line text, then date · stats · tag. Clicks fall through to the row link except on the tag. */
+function PostRowBody({ post: p }: { post: PostRow }) {
+  const media = parseMedia(p.media);
+  const first = media[0];
+  const text = tweetText(p.text);
+  return (
+    <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3.5 [&_a]:pointer-events-auto [&_select]:pointer-events-auto">
+      <div className="relative size-16 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
+        {first ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={first.url} alt="" loading="lazy" className="size-full object-cover" />
+            {first.type !== "photo" && (
+              <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                <Play className="size-4 fill-white text-white" />
+              </span>
+            )}
+            {media.length > 1 && (
+              <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1 text-[10px] font-medium leading-4 text-white">+{media.length - 1}</span>
+            )}
+          </>
+        ) : (
+          <span className="flex size-full items-center justify-center text-muted-foreground/50">
+            <Quote className="size-5" />
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="line-clamp-2 min-h-10 text-[14px] leading-5 text-foreground" title={text}>
+          {text || <span className="text-muted-foreground">(no text)</span>}
+        </p>
+        <div className="mt-1.5 flex items-center gap-3.5 text-[12px] text-muted-foreground">
+          {p.source === "live" && p.url ? (
+            <a href={p.url} target="_blank" rel="noreferrer" className="w-14 shrink-0 hover:text-foreground hover:underline" title={`${new Date(p.created_at).toLocaleString()} · open on X`}>
+              {tweetDate(p.created_at)}
+            </a>
+          ) : (
+            <span className="w-14 shrink-0">{tweetDate(p.created_at)}</span>
+          )}
+          <Stat icon={MessageCircle} n={p.replies} title="Replies" />
+          <Stat icon={Repeat2} n={p.reposts + p.quotes} title="Reposts and quotes" />
+          <Stat icon={Heart} n={p.likes} title="Likes" />
+          <Stat icon={BarChart2} n={p.impressions} title="Views" />
+          <span className="ml-1 hidden sm:inline">
+            <CategorySelect postId={p.id} value={p.category} />
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Qualified / maybe pills and the scanned count, or a quiet "Not scanned". */
+function LeadResults({ post: p, href }: { post: PostRow; href: string }) {
+  if (!p.engagement_fetched_at) return <span className="text-[12px] text-muted-foreground/70">Not scanned</span>;
+  return (
+    <Link href={href} className="block space-y-1 rounded-md hover:opacity-80">
+      <div className="flex items-center gap-1">
+        <span
+          className={p.qualified > 0 ? "inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200" : "inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"}
+          title="Qualified"
+        >
+          <span className={p.qualified > 0 ? "size-1.5 rounded-full bg-emerald-500" : "size-1.5 rounded-full bg-muted-foreground/40"} />
+          <span className="tabular-nums">{p.qualified}</span> qualified
+        </span>
+        <span
+          className={p.maybe > 0 ? "inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-200" : "inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"}
+          title="Maybe"
+        >
+          <span className={p.maybe > 0 ? "size-1.5 rounded-full bg-amber-400" : "size-1.5 rounded-full bg-muted-foreground/40"} />
+          <span className="tabular-nums">{p.maybe}</span> maybe
+        </span>
+      </div>
+      <div className="text-[11px] text-muted-foreground">
+        of <span className="tabular-nums">{p.accessible}</span> {p.accessible === 1 ? "person" : "people"}
+        {p.monitor ? <span title="Auto-monitor is on"> · auto</span> : null}
+      </div>
+    </Link>
+  );
+}
+
 function Stat({ icon: Icon, n, title }: { icon: typeof Heart; n: number | null; title: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5" title={title}>
-      <Icon className="size-4" />
+    <span className="inline-flex w-12 shrink-0 items-center gap-1" title={title}>
+      <Icon className="size-3.5" />
       <span className="tabular-nums">{compact(n)}</span>
     </span>
   );

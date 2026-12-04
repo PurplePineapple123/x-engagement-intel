@@ -265,6 +265,16 @@ CREATE TABLE IF NOT EXISTS follower_sync (
 );
 -- 1 when the score already knew the person follows the owner; a new follow re-scores them.
 ALTER TABLE ai_scores ADD COLUMN IF NOT EXISTS followed INTEGER;
+-- Leads the person removed ("not a fit", or just not wanted). Per user, keyed on the X account, so rescans,
+-- auto-monitor and All leads never bring them back, and they're skipped before AI scoring.
+CREATE TABLE IF NOT EXISTS removed_leads (
+  owner_id TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  removed_at TEXT NOT NULL DEFAULT ${NOW},
+  PRIMARY KEY (owner_id, account_id)
+);
+-- When on, a removed person who later replies or quotes is flagged as "re-engaged" instead of staying silently hidden.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS resurface_removed INTEGER NOT NULL DEFAULT 1;
 
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);

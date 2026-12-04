@@ -20,7 +20,7 @@ export function CategorySelect({ postId, value }: { postId: string; value: strin
       onChange={(e) => start(async () => void (await setCategoryAction(postId, e.target.value)))}
       aria-label="Experiment category"
       title="Tag this post to compare post types on Economics"
-      className={value ? "h-6 border-transparent bg-muted px-1.5 text-muted-foreground hover:border-border" : "h-6 border-transparent bg-transparent px-1 text-muted-foreground/70 hover:border-border hover:text-foreground"}
+      className={value ? "field-sizing-content h-6 border-transparent bg-muted px-1.5 text-muted-foreground hover:border-border" : "field-sizing-content h-6 border-transparent bg-transparent px-1 text-muted-foreground/70 hover:border-border hover:text-foreground"}
     >
       {CATEGORIES.map((c) => (
         <option key={c.value} value={c.value}>
