@@ -77,7 +77,7 @@ export function LeadDrawer({
 
   const engagements = (r.trail_likes ?? 0) + (r.trail_replies ?? 0) + (r.trail_reposts ?? 0) + (r.trail_quotes ?? 0);
   const stats = [
-    r.followed_at ? (r.follow_baseline ? "follows you" : `followed you ${shortDate(r.followed_at)}`) : null,
+    r.followed_at ? (r.follow_baseline ? `follows you since before ${shortDate(r.followed_at)}` : `followed you ${shortDate(r.followed_at)}`) : null,
     r.trail_posts ? `${r.trail_posts} post${r.trail_posts === 1 ? "" : "s"}` : null,
     engagements ? `${engagements} engagement${engagements === 1 ? "" : "s"}` : null,
     r.first_seen ? `first ${shortDate(r.first_seen)}` : null,

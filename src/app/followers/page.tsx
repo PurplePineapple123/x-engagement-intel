@@ -36,8 +36,12 @@ export default async function FollowersPage() {
           lastNote={st.lastNote}
           unscored={st.unscored}
           aiOn={st.aiOn}
+          run={st.run}
           remaining={b.remaining}
-          firstRun={FOLLOWERS.firstRunOptions.map((size) => ({ size, cost: est(true, size).worst }))}
+          firstRun={FOLLOWERS.firstRunOptions.map((size) => {
+            const e = est(true, size);
+            return { size, cost: e.worst, x: e.x, ai: e.ai };
+          })}
           check={est(false)}
           scoreCost={st.aiOn ? estimateScoringCost(st.unscored) : 0}
         />

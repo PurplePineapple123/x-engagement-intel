@@ -413,7 +413,7 @@ export function LeadList({
   return (
     <div>
       {/* One toolbar: verdicts, how they engaged, search, then filters, sort and enrich. */}
-      <div className="mb-3 flex flex-wrap items-center gap-1.5 xl:flex-nowrap [&>*]:shrink-0">
+      <div className="mb-3 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0">
         <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Show verdicts">
           {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
             const on = shown.has(f.value);
@@ -673,10 +673,22 @@ export function LeadList({
                         <span
                           key={t}
                           className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset", E.pill)}
-                          title={t === "follow" ? (at ? `First seen following you on ${shortDate(at)}` : "Already followed you when follower tracking started") : undefined}
+                          title={
+                            t === "follow"
+                              ? at
+                                ? `First seen following you on ${shortDate(at)}. X doesn’t give the exact follow date.`
+                                : "Already followed you when tracking started. X doesn’t say when they followed."
+                              : undefined
+                          }
                         >
                           <E.icon className="size-3.5" />
-                          {t === "follow" ? (at ? `Followed you · ${shortDate(at)}` : "Follows you") : E.label}
+                          {t === "follow"
+                            ? at
+                              ? `Followed you · ${shortDate(at)}`
+                              : r.followed_at
+                                ? `Follows you · since before ${shortDate(new Date(r.followed_at).getTime())}`
+                                : "Follows you"
+                            : E.label}
                         </span>
                       );
                     })}

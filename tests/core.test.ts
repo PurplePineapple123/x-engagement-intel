@@ -769,6 +769,46 @@ test("followers: daily check is scheduled, runs from the cron and stops on budge
   await followers.setFollowerDaily(false);
 });
 
+test("followers: a background run holds one slot per user, records progress, and keeps its error", async () => {
+  await connect("77", "fol", false);
+  const followers = await import("../src/lib/followers");
+  assert.equal(await followers.claimFollowerRun("77"), true);
+  assert.equal(await followers.claimFollowerRun("77"), false, "a second run waits for the first");
+  assert.equal((await followers.followerRun("77")).running, true);
+  const later = new Date(Date.now() + 11 * 60_000);
+  assert.equal((await followers.followerRun("77", later)).running, false, "a run stuck past 10 minutes counts as dead");
+  // The cron skips a user whose own check is running.
+  await followers.setFollowerDaily(true);
+  await m.db.q("UPDATE follower_sync SET next_at = $1 WHERE owner_id = '77'", [new Date(Date.now() - 1000).toISOString()]);
+  assert.equal((await followers.runDueFollowerChecks()).length, 0);
+  await followers.setFollowerDaily(false);
+
+  await followers.runFollowerJob("77", "check");
+  const done = await followers.followerRun("77");
+  assert.equal(done.running, false);
+  assert.equal(done.error, null);
+  const row = await m.db.one<{ run_phase: string | null; run_done: number; last_at: string | null }>("SELECT run_phase, run_done, last_at FROM follower_sync WHERE owner_id = '77'");
+  assert.ok(row!.last_at && row!.run_done > 0, "the check ran and reported how many it read");
+
+  // A failure frees the slot and is kept for the panel.
+  const scoring = await import("../src/lib/scoring");
+  scoring.setScorerForTests(async () => {
+    throw new Error("scorer down");
+  });
+  try {
+    await m.db.q("DELETE FROM ai_scores WHERE account_id IN (SELECT account_id FROM follows WHERE owner_id = '77')");
+    assert.equal(await followers.claimFollowerRun("77", "scoring"), true);
+    await followers.runFollowerJob("77", "score");
+    const failed = await followers.followerRun("77");
+    assert.equal(failed.running, false);
+    assert.match(failed.error ?? "", /scorer down/);
+    assert.equal(await followers.claimFollowerRun("77"), true, "a new run can start after a failure");
+    assert.equal((await followers.followerRun("77")).error, null, "starting again clears the old error");
+  } finally {
+    scoring.setScorerForTests(null);
+  }
+});
+
 test("live followers: need follows.read, use /users/{id}/followers, and bill owned reads for the app owner", async () => {
   await connect();
   process.env.X_LIVE_OWN_READS = "on";
