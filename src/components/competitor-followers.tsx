@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, Loader2, RefreshCw, UserPlus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Loader2, MoreHorizontal, RefreshCw, UserPlus } from "lucide-react";
 import { setCompetitorFollowerDailyAction } from "@/app/actions";
+import { Popover } from "@/components/ui/popover";
+import { control } from "@/components/ui/control";
 import { cn } from "@/lib/utils";
 
 export interface CompetitorFollowersProps {
@@ -46,9 +46,15 @@ const ago = (iso: string) => {
 };
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
 
-/** New followers of one tracked competitor: start, check now, daily check with a cap, cost shown first. */
-export function CompetitorFollowers(p: CompetitorFollowersProps) {
+/**
+ * New followers of one tracked competitor, as a cell in the competitors table: a toggle to start watching,
+ * then "+N this week" with a Daily switch and a small menu for the per-check cap and Check now. Costs sit in
+ * tooltips and the menu, never in a paragraph on the page.
+ */
+export function CompetitorFollowersCell(p: CompetitorFollowersProps) {
   const router = useRouter();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const [size, setSize] = useState(p.starts[1]?.size ?? p.starts[0]?.size ?? 50);
   const [err, setErr] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -65,6 +71,7 @@ export function CompetitorFollowers(p: CompetitorFollowersProps) {
   const begin = async (startSize?: number) => {
     setErr(null);
     setStarting(true);
+    setOpen(false);
     const r = await fetch("/api/competitors/followers", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -86,152 +93,132 @@ export function CompetitorFollowers(p: CompetitorFollowersProps) {
     });
 
   const error = err ?? p.runError;
-  const wrap = "mb-4 rounded-xl border border-border bg-card px-4 py-3";
-
-  if (p.live && !p.scopeOk) {
-    return (
-      <div className={cn(wrap, "flex flex-wrap items-center gap-3 border-amber-200 bg-amber-50/60 text-sm")}>
-        <UserPlus className="size-4 text-amber-700" />
-        <span className="flex-1 text-amber-900">Sign in with X once more so the app can read @{p.username}&apos;s followers (X&apos;s follows.read permission).</span>
-        <a href="/api/auth/x/login" className="rounded-lg bg-foreground px-3 py-1.5 text-sm font-medium text-background hover:opacity-90">
-          Sign in with X
-        </a>
-      </div>
-    );
-  }
-
-  const progress = (
-    <span className="inline-flex items-center gap-2 text-xs text-muted-foreground" title="Runs in the background. You can leave this page.">
-      <Loader2 className="size-3.5 animate-spin" />
-      {p.runDone ? `Read ${p.runDone} followers…` : "Reading followers…"}
-    </span>
-  );
-
-  if (!p.started) {
-    const s = p.starts.find((x) => x.size === size) ?? p.starts[0];
-    const tooMuch = p.live && s.cost > p.remaining + 1e-9;
-    return (
-      <div className={wrap}>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium">Track new followers of @{p.username}</div>
-            <p className="mt-0.5 max-w-xl text-xs text-muted-foreground">
-              {p.followers ? `They have ${p.followers.toLocaleString("en-US")} followers, so the app never reads them all. ` : ""}
-              It reads their newest followers now{p.aiOn ? " and scores them for fit" : ""}, then each check only reads until it reaches someone it has
-              already seen. Everyone found joins All leads, marked via @{p.username}.
-            </p>
-          </div>
-          {running ? (
-            progress
-          ) : (
-            <div className="flex flex-col items-end gap-1">
-              <div className="flex">
-                <select
-                  value={size}
-                  onChange={(e) => setSize(Number(e.target.value))}
-                  aria-label="How many of their newest followers to read first"
-                  className="h-8 rounded-l-lg border border-r-0 border-border bg-card px-2 text-sm"
-                >
-                  {p.starts.map((x) => (
-                    <option key={x.size} value={x.size}>
-                      Newest {x.size}
-                      {p.live ? ` · ≈ ${money(x.cost)}` : ""}
-                    </option>
-                  ))}
-                </select>
-                <Button size="sm" className="rounded-l-none" disabled={tooMuch} onClick={() => begin(size)}>
-                  <UserPlus />
-                  Track followers
-                </Button>
-              </div>
-              <span className="text-[11px] tabular-nums text-muted-foreground">
-                {p.live ? `Then ≈ ${money(p.check.typical)} a quiet day if you turn on the daily check` : "Synthetic mode: no X API calls are made."}
-              </span>
-            </div>
-          )}
-        </div>
-        {tooMuch && !running && <p className="mt-2 text-xs text-rose-600">That’s more than the {money(p.remaining)} left in your spending cap.</p>}
-        {error && !running && <p className="mt-2 text-xs text-rose-600">{error}</p>}
-      </div>
-    );
-  }
-
   const worst = p.check.worstByCap[p.cap] ?? 0;
+  const startCost = p.starts.find((x) => x.size === size) ?? p.starts[0];
+  const tooMuch = p.live && startCost.cost > p.remaining + 1e-9;
+  const explain = `Reads @${p.username}'s newest followers${p.aiOn ? " and scores them for fit" : ""}, then each check stops at the first follower it has already seen. Everyone found joins Leads, marked via @${p.username}.`;
+
+  if (p.live && !p.scopeOk)
+    return (
+      <a href="/api/auth/x/login" className="relative z-10 text-[12px] font-medium text-amber-800 hover:underline" data-tip="X needs the follows.read permission: sign in with X once more">
+        Sign in to watch
+      </a>
+    );
+
+  if (running)
+    return (
+      <span className="relative z-10 inline-flex items-center gap-1.5 text-[12px] text-muted-foreground" data-tip="Runs in the background. You can leave this page.">
+        <Loader2 className="size-3.5 animate-spin" />
+        {p.runDone ? `Read ${p.runDone}…` : "Reading…"}
+      </span>
+    );
+
+  if (!p.started)
+    return (
+      <div className="relative z-10">
+        <button ref={anchor} type="button" onClick={() => setOpen((o) => !o)} className={cn(control, "h-7 px-2 text-[12px]")} data-tip={explain}>
+          <UserPlus /> Watch
+        </button>
+        {error && <div className="mt-1 max-w-48 truncate text-[11px] text-rose-600" title={error}>{error}</div>}
+        <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end" className="w-72 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl">
+          <div className="font-medium">Watch @{p.username}&apos;s new followers</div>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">{explain}</p>
+          <label className="mt-3 block text-[12px] text-muted-foreground">
+            Start with their newest
+            <select
+              value={size}
+              onChange={(e) => setSize(Number(e.target.value))}
+              className="mt-1 h-8 w-full rounded-md border border-border bg-card px-2 text-[13px] text-foreground"
+            >
+              {p.starts.map((x) => (
+                <option key={x.size} value={x.size}>
+                  {x.size} followers{p.live ? ` · ≈ ${money(x.cost)}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          {tooMuch && <p className="mt-2 text-[12px] text-rose-600">That&apos;s more than the {money(p.remaining)} left in your spending cap.</p>}
+          <div className="mt-3 flex items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">{p.live ? `Daily check after: ≈ ${money(p.check.typical)} a quiet day` : "Synthetic mode: no X calls"}</span>
+            <button
+              type="button"
+              disabled={tooMuch}
+              onClick={() => begin(size)}
+              className="ml-auto h-8 rounded-md bg-foreground px-3 text-[13px] font-medium text-background hover:bg-foreground/85 disabled:opacity-50"
+            >
+              Start
+            </button>
+          </div>
+        </Popover>
+      </div>
+    );
+
   return (
-    <div className={wrap}>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <span className="text-sm font-medium">New followers of @{p.username}</span>
-        <Link href="/audience" className="inline-flex items-baseline gap-1.5 text-sm hover:underline" title="They're in All leads, marked via this account">
-          <span className="text-lg font-semibold tabular-nums">{p.newThisWeek}</span>
-          <span className="text-muted-foreground">this week</span>
-        </Link>
-        {p.aiOn && (
-          <span className="inline-flex items-baseline gap-1.5 text-sm">
-            <span className="size-2 self-center rounded-full bg-emerald-500" />
-            <span className="font-semibold tabular-nums">{p.newQualifiedThisWeek}</span>
-            <span className="text-muted-foreground">qualified</span>
+    <div className="relative z-10 flex items-center gap-2">
+      <span
+        className="text-[13px] tabular-nums"
+        data-tip={`${p.total} tracked${p.startedAt ? ` since ${new Date(p.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}${p.lastAt ? ` · last check ${ago(p.lastAt)}${p.lastNote ? `: ${p.lastNote}` : ""}` : ""}`}
+      >
+        <span className="font-medium">+{p.newThisWeek}</span>
+        <span className="text-muted-foreground"> wk</span>
+        {p.aiOn && p.newQualifiedThisWeek > 0 && (
+          <span className="ml-1.5 inline-flex items-center gap-1 font-medium">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
+            {p.newQualifiedThisWeek}
           </span>
         )}
-        <span className="text-sm text-muted-foreground">
-          <span className="font-semibold tabular-nums text-foreground">{p.total}</span> tracked
-          {p.startedAt ? ` since ${new Date(p.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={p.daily}
+        aria-label="Check daily"
+        disabled={pending}
+        onClick={() => setDaily(!p.daily)}
+        data-tip={
+          p.daily
+            ? `Daily check on${p.nextAt ? `, next ${when(p.nextAt)}` : ""}. Click to turn off.`
+            : p.live
+              ? `Check once a day: ≈ ${money(p.check.typical)} a quiet day (≈ ${money(p.check.perMonth)}/month), never more than ${money(worst)} a check.`
+              : "Check once a day."
+        }
+        className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-muted-foreground disabled:opacity-50"
+      >
+        Daily
+        <span className={cn("relative h-4 w-7 rounded-full transition-colors", p.daily ? "bg-foreground" : "bg-zinc-300")}>
+          <span className={cn("absolute top-0.5 size-3 rounded-full bg-white transition-all", p.daily ? "left-3.5" : "left-0.5")} />
         </span>
-        {running ? (
-          progress
-        ) : (
-          <span className="max-w-xs min-w-0 truncate text-xs text-muted-foreground" title={p.lastNote ?? undefined}>
-            {p.lastAt ? `Last check ${ago(p.lastAt)}${p.lastNote ? `: ${p.lastNote}` : ""}` : null}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-2">
+      </button>
+      <button ref={anchor} type="button" onClick={() => setOpen((o) => !o)} title="Follower check settings" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+        <MoreHorizontal className="size-3.5" />
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end" className="w-64 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl">
+        <div className="font-medium">@{p.username}&apos;s followers</div>
+        <p className="mt-0.5 text-[12px] text-muted-foreground">
+          {p.total} tracked · {p.newThisWeek} new this week
+          {p.lastAt ? ` · last check ${ago(p.lastAt)}` : ""}
+        </p>
+        <label className="mt-3 block text-[12px] text-muted-foreground">
+          Most followers one check reads
           <select
             value={p.cap}
             disabled={pending}
             onChange={(e) => setDaily(p.daily, Number(e.target.value))}
-            aria-label="Most followers one check reads"
-            title={p.live ? `The most one check reads. At this cap a check never costs more than ${money(worst)}.` : "The most one check reads."}
-            className="h-8 rounded-lg border border-border bg-card px-2 text-sm"
+            className="mt-1 h-8 w-full rounded-md border border-border bg-card px-2 text-[13px] text-foreground"
           >
             {p.capOptions.map((c) => (
               <option key={c} value={c}>
-                Cap {c}/check{p.live ? ` · ≤ ${money(p.check.worstByCap[c] ?? 0)}` : ""}
+                {c}
+                {p.live ? ` · never more than ${money(p.check.worstByCap[c] ?? 0)}` : ""}
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={p.daily}
-            disabled={pending}
-            onClick={() => setDaily(!p.daily)}
-            title={
-              p.live
-                ? `Checks once a day on its own. A quiet day is about ${money(p.check.typical)} (≈ ${money(p.check.perMonth)}/month); it stops by itself at your spending cap.`
-                : "Checks once a day on its own."
-            }
-            className={cn(
-              "inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-sm transition-colors disabled:opacity-50",
-              p.daily ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-border bg-card text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <CalendarClock className="size-4" />
-            {p.daily ? (p.nextAt ? `Daily · next ${when(p.nextAt)}` : "Daily check on") : p.live ? `Check daily · ≈ ${money(p.check.typical)}/day` : "Check daily"}
-            <span className={cn("relative h-4 w-7 rounded-full transition-colors", p.daily ? "bg-emerald-500" : "bg-zinc-300")}>
-              <span className={cn("absolute top-0.5 size-3 rounded-full bg-white transition-all", p.daily ? "left-3.5" : "left-0.5")} />
-            </span>
-          </button>
-          <Button
-            size="sm"
-            disabled={running}
-            onClick={() => begin()}
-            title={p.live ? `Usually ≈ ${money(p.check.typical)}; never more than ${money(worst)}.` : undefined}
-          >
-            {running ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            {running ? "Checking…" : "Check now"}
-          </Button>
-        </div>
-      </div>
-      {error && !running && <p className="mt-2 text-xs text-rose-600">{error}</p>}
+        </label>
+        <button type="button" onClick={() => begin()} className={cn(control, "mt-3 w-full justify-center")} title={p.live ? `Usually ≈ ${money(p.check.typical)}; never more than ${money(worst)}.` : undefined}>
+          <RefreshCw /> Check now
+        </button>
+        {error && <p className="mt-2 text-[12px] text-rose-600">{error}</p>}
+      </Popover>
     </div>
   );
 }
