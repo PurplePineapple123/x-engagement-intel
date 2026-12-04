@@ -159,7 +159,10 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at TEXT
 );
 
--- Invite-only: an X handle must be listed here (or be an admin) to sign in for the first time.
+-- Blocked users can't sign in or use the app (with open sign-up, removing someone would just let them sign up again).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked INTEGER NOT NULL DEFAULT 0;
+
+-- Invite-only mode (OPEN_SIGNUP=off): an X handle must be listed here (or be an admin) to sign in for the first time.
 CREATE TABLE IF NOT EXISTS invites (
   username TEXT PRIMARY KEY,
   invited_by TEXT,

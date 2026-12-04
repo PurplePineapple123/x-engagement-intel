@@ -4,6 +4,7 @@ import { currentUser } from "@/lib/session";
 
 const ERRORS: Record<string, string> = {
   not_invited: "This app is invite-only. Ask the person who shared it with you to invite your X handle.",
+  blocked: "This account doesn't have access. Ask the person who shared the app with you.",
   credentials: "Sign-in isn't configured yet (X app keys are missing).",
   invalid_state: "The sign-in link expired. Try again.",
   token_exchange_failed: "X didn't complete the sign-in. Try again.",
@@ -25,7 +26,7 @@ export default async function LoginPage(props: PageProps<"/login">) {
         {error && (
           <div className="mb-4 rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700">
             {ERRORS[error] ?? error}
-            {error === "not_invited" && handle && <div className="mt-1 text-xs">Signed in on X as @{handle}.</div>}
+            {(error === "not_invited" || error === "blocked") && handle && <div className="mt-1 text-xs">Signed in on X as @{handle}.</div>}
           </div>
         )}
         <a
@@ -41,7 +42,10 @@ export default async function LoginPage(props: PageProps<"/login">) {
             </button>
           </form>
         )}
-        <p className="mt-6 text-xs text-muted-foreground">Invite-only. We read your posts and their public engagement. We never post for you.</p>
+        <p className="mt-6 text-xs text-muted-foreground">
+          {env.openSignup() ? "Sign in with your X account to start." : "Invite-only."} We read your posts and their public engagement. We never post for
+          you.
+        </p>
       </div>
     </div>
   );

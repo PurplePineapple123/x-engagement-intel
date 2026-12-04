@@ -277,15 +277,43 @@ test("session cookies: valid ones verify; tampered, foreign and expired ones don
   assert.equal(m.session.verifySession(undefined), null);
 });
 
-test("invite-only sign-in: strangers refused, invited handles and ADMIN_X_USERNAMES allowed", async () => {
+test("open sign-up: strangers get in with a small cap; blocked users are refused and lose their session", async () => {
   const who = (id: string, username: string) => ({ id, username, name: null, avatarUrl: null });
-  assert.deepEqual(await m.oauth.maySignIn(who("500", "stranger")), { ok: false, admin: false });
+  assert.deepEqual(await m.oauth.maySignIn(who("600", "newcomer")), { ok: true, admin: false });
+  await m.oauth.saveUser(null, who("600", "newcomer"), false);
+  assert.equal((await m.session.loadUser("600"))?.budget_usd, 2, "new accounts start at NEW_USER_BUDGET_USD");
+  await m.db.q("UPDATE users SET budget_usd = 7 WHERE id = '600'");
+  await m.oauth.saveUser(null, who("600", "newcomer"), false);
+  assert.equal((await m.session.loadUser("600"))?.budget_usd, 7, "signing in again keeps an admin-set cap");
+  await m.db.q("UPDATE users SET blocked = 1 WHERE id = '600'");
+  assert.deepEqual(await m.oauth.maySignIn(who("600", "newcomer")), { ok: false, admin: false, reason: "blocked" });
+  assert.equal(await m.session.loadUser("600"), null, "a blocked user's session stops working");
+});
+
+test("global cap: live work is refused for everyone once all users together reach GLOBAL_BUDGET_USD", async () => {
+  process.env.GLOBAL_BUDGET_USD = "1";
+  try {
+    await m.costs.recordCall({ platform: "x", mode: "live", endpoint: "test", usage: {}, costUsd: 0.9, ownerId: "someone-else" });
+    const b = await m.costs.budget();
+    assert.ok(b.remaining <= 0.1 + 1e-9 && b.globalBound);
+    await assert.rejects(m.costs.assertWithinBudget(0.5), /overall spending limit/);
+  } finally {
+    process.env.GLOBAL_BUDGET_USD = "50";
+    await m.db.q("DELETE FROM api_calls WHERE owner_id = 'someone-else'");
+  }
+});
+
+test("invite-only sign-in (OPEN_SIGNUP=off): strangers refused, invited handles and ADMIN_X_USERNAMES allowed", async () => {
+  const who = (id: string, username: string) => ({ id, username, name: null, avatarUrl: null });
+  process.env.OPEN_SIGNUP = "off";
+  assert.deepEqual(await m.oauth.maySignIn(who("500", "stranger")), { ok: false, admin: false, reason: "not_invited" });
   await m.db.q("INSERT INTO invites (username) VALUES ('friend')");
   assert.deepEqual(await m.oauth.maySignIn(who("501", "Friend")), { ok: true, admin: false });
   process.env.ADMIN_X_USERNAMES = "@Boss";
   assert.deepEqual(await m.oauth.maySignIn(who("502", "boss")), { ok: true, admin: true });
   delete process.env.ADMIN_X_USERNAMES;
   assert.deepEqual(await m.oauth.maySignIn(who("42", "me")), { ok: true, admin: false }, "existing users can always sign back in");
+  delete process.env.OPEN_SIGNUP;
 });
 
 test("users are isolated: posts, leads, business and spend are per user", async () => {

@@ -73,21 +73,26 @@ export interface XMe {
   avatarUrl: string | null;
 }
 
-/** Who may sign in: existing users, invited handles, and admins named in ADMIN_X_USERNAMES. */
-export async function maySignIn(me: XMe): Promise<{ ok: boolean; admin: boolean }> {
+/**
+ * Who may sign in: admins named in ADMIN_X_USERNAMES always; blocked users never; everyone else when sign-up
+ * is open (the default), or only existing users and invited handles when OPEN_SIGNUP=off.
+ */
+export async function maySignIn(me: XMe): Promise<{ ok: boolean; admin: boolean; reason?: "blocked" | "not_invited" }> {
   const handle = me.username.toLowerCase();
   const admin = env.adminUsernames().includes(handle);
   if (admin) return { ok: true, admin };
-  if (await one("SELECT id FROM users WHERE id = $1", [me.id])) return { ok: true, admin: false };
+  const existing = await one<{ blocked: number }>("SELECT blocked FROM users WHERE id = $1", [me.id]);
+  if (existing?.blocked) return { ok: false, admin: false, reason: "blocked" };
+  if (existing || env.openSignup()) return { ok: true, admin: false };
   if (await one("SELECT username FROM invites WHERE username = $1", [handle])) return { ok: true, admin: false };
-  return { ok: false, admin: false };
+  return { ok: false, admin: false, reason: "not_invited" };
 }
 
 /** Creates or updates the user on sign-in and stores their X tokens (encrypted). */
 export async function saveUser(t: TokenResponse | null, me: XMe, admin: boolean) {
   await q(
-    `INSERT INTO users (id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes, is_admin, last_login_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,${SQL_NOW})
+    `INSERT INTO users (id, username, name, avatar_url, access_token_enc, refresh_token_enc, expires_at, scopes, is_admin, budget_usd, last_login_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,${SQL_NOW})
      ON CONFLICT(id) DO UPDATE SET username=excluded.username, name=excluded.name, avatar_url=excluded.avatar_url,
        access_token_enc=COALESCE(excluded.access_token_enc, users.access_token_enc),
        refresh_token_enc=COALESCE(excluded.refresh_token_enc, users.refresh_token_enc),
@@ -103,6 +108,8 @@ export async function saveUser(t: TokenResponse | null, me: XMe, admin: boolean)
       t ? Date.now() + t.expires_in * 1000 : null,
       t?.scope ?? null,
       admin ? 1 : 0,
+      // New non-admin accounts start with a small cap; an existing user's cap is never changed here.
+      admin ? null : env.newUserBudgetUsd(),
     ],
   );
   // Data from before multi-user has no owner: it belongs to the first admin who signs in.

@@ -30,8 +30,8 @@ export async function GET(req: Request) {
     const who = { id: me.platformUserId, username: me.username, name: me.name, avatarUrl: me.avatarUrl };
     const access = await maySignIn(who);
     await recordCall({ platform: "x", mode: "live", endpoint: "GET /users/me", status: res.status, usage: { userReads: 1 }, ownerId: access.ok ? who.id : null, note: access.ok ? "sign-in" : `sign-in refused @${who.username}` });
-    // Not invited: keep nothing of theirs (the token is simply dropped).
-    if (!access.ok) return back(`error=not_invited&handle=${encodeURIComponent(who.username)}`);
+    // Refused (blocked, or not invited in invite-only mode): keep nothing of theirs (the token is simply dropped).
+    if (!access.ok) return back(`error=${access.reason ?? "not_invited"}&handle=${encodeURIComponent(who.username)}`);
     await saveUser(token, who, access.admin);
     await startSession(who.id);
     return NextResponse.redirect(new URL("/", req.url));

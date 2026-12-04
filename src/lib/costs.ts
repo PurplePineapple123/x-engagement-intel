@@ -64,12 +64,23 @@ export async function spend(mode: "live" | "synthetic", userId?: string) {
   ))!;
 }
 
-/** Each user has their own live spend cap (APP_BUDGET_USD, or a per-user override set by an admin). */
+/** Live spend across every user (what the shared X, Claude, Firecrawl and Hunter accounts are billed). */
+export async function globalSpend() {
+  return (await one<{ total: number }>("SELECT COALESCE(SUM(est_cost_usd),0)::float8 AS total FROM api_calls WHERE mode = 'live'"))!.total;
+}
+
+/**
+ * Each user has their own live spend cap (APP_BUDGET_USD, or a per-user override set by an admin).
+ * All users together also share GLOBAL_BUDGET_USD; `remaining` is whichever is smaller.
+ */
 export async function budget() {
   const u = await currentUser();
   const limit = u?.budget_usd ?? env.budgetUsd();
   const live = (await spend("live")).total;
-  return { limit, spent: live, remaining: Math.max(0, limit - live) };
+  const globalLimit = env.globalBudgetUsd();
+  const globalRemaining = Math.max(0, globalLimit - (await globalSpend()));
+  const own = Math.max(0, limit - live);
+  return { limit, spent: live, remaining: Math.min(own, globalRemaining), globalLimit, globalRemaining, globalBound: globalRemaining < own };
 }
 
 export class BudgetExceededError extends Error {}
@@ -77,6 +88,11 @@ export class BudgetExceededError extends Error {}
 /** Throws unless the worst-case estimate fits in the remaining live budget. */
 export async function assertWithinBudget(estimateUsd: number) {
   const b = await budget();
+  if (estimateUsd > b.remaining + 1e-9 && b.globalBound) {
+    throw new BudgetExceededError(
+      `The app has reached its overall spending limit ($${b.globalLimit.toFixed(2)} across all users). Ask the admin to raise it.`,
+    );
+  }
   if (estimateUsd > b.remaining + 1e-9) {
     throw new BudgetExceededError(
       `Estimated cost $${estimateUsd.toFixed(3)} exceeds remaining budget $${b.remaining.toFixed(3)} of $${b.limit.toFixed(2)}.`,
