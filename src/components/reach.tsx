@@ -2,7 +2,7 @@
 
 import { Download, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import type { AudienceItem } from "./audience-table";
-import { canFindEmail, canFindLinkedIn, EmailChip, emailState, EnrichButton, FindEmailButton, FindLinkedInButton, LinkedInChip, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { canFindEmail, canFindLinkedIn, EmailChip, emailState, FindFieldButton, LinkedInChip, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LinkedInLogo, XLogo } from "./verdict";
 import { cn } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -33,10 +33,18 @@ const outline =
  * The quick view's contact block, modelled on a CRM side panel: where they work, their email
  * (with Copy, Email, or Find email when we don't have it), phone (not wired yet).
  */
-export function ContactRows({ r, e, config }: { r: AudienceItem; e: EnrichmentView | null; config?: EnrichConfig }) {
+export function ContactRows({
+  r,
+  e,
+  config,
+}: {
+  r: Pick<AudienceItem, "account_id" | "website" | "bio" | "ai_company" | "source" | "protected">;
+  e: EnrichmentView | null;
+  config?: EnrichConfig;
+}) {
   const site = websiteFor(r);
   const s = e ? emailState(e) : null;
-  const canEnrich = config && r.source === "live" && !r.protected;
+  const canLook = config && r.source === "live" && !r.protected;
   return (
     <dl className="mt-4 grid grid-cols-[88px_1fr] items-center gap-x-3 gap-y-2.5 text-sm">
       <dt className="text-xs text-muted-foreground">Works at</dt>
@@ -49,17 +57,10 @@ export function ContactRows({ r, e, config }: { r: AudienceItem; e: EnrichmentVi
       <dd className="flex min-w-0 flex-wrap items-center gap-2">
         {s?.email ? (
           <EmailChip s={s} />
-        ) : s && e ? (
-          <>
-            <span className="text-xs text-muted-foreground">{noEmailText(s, e.domain)}</span>
-            {canFindEmail(s, e.domain) && <FindEmailButton id={r.account_id} config={config} label={s.kind === "not_found" ? "Try company inbox" : "Find email"} />}
-          </>
-        ) : canEnrich ? (
-          <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-            <EnrichButton ids={[r.account_id]} config={config} label="Enrich to find it" size="xs" />
-          </span>
+        ) : canLook && (!s || !e || canFindEmail(s, e.domain)) ? (
+          <FindFieldButton id={r.account_id} field="email" config={config} enriched={Boolean(e)} />
         ) : (
-          <span className="text-xs text-muted-foreground">Not looked up</span>
+          <span className="text-xs text-muted-foreground">{s ? noEmailText(s, e?.domain ?? null) : "Not looked up"}</span>
         )}
       </dd>
 
@@ -67,13 +68,10 @@ export function ContactRows({ r, e, config }: { r: AudienceItem; e: EnrichmentVi
       <dd className="flex min-w-0 flex-wrap items-center gap-2">
         {e?.linkedin_url ? (
           <LinkedInChip url={e.linkedin_url} />
-        ) : e ? (
-          <>
-            <span className="text-xs text-muted-foreground">{noLinkedInText(e)}</span>
-            {canFindLinkedIn(e) && <FindLinkedInButton id={r.account_id} config={config} />}
-          </>
+        ) : canLook && canFindLinkedIn(e) ? (
+          <FindFieldButton id={r.account_id} field="linkedin" config={config} enriched={Boolean(e)} />
         ) : (
-          <span className="text-xs text-muted-foreground">Not looked up</span>
+          <span className="text-xs text-muted-foreground">{e ? noLinkedInText(e) : "Not looked up"}</span>
         )}
       </dd>
 
@@ -94,10 +92,6 @@ function noLinkedInText(e: EnrichmentView) {
   switch (e.linkedin_outcome) {
     case "not_found":
       return "No LinkedIn match found";
-    case "not_passed":
-      return "Not looked up: they didn't pass your rules";
-    case "off":
-      return "LinkedIn lookup is off";
     default:
       return "Not looked up";
   }

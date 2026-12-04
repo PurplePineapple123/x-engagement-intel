@@ -1,10 +1,8 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import { findEmailAction, findLinkedInAction } from "@/app/actions";
-import { Building2, Check, ChevronRight, CircleDashed, Copy, Loader2, Mail, MailX, Search, Sparkles, TriangleAlert } from "lucide-react";
-import { enrichRuns, useEnrichRuns, type Step } from "./enrich-runs";
+import { useRef, useState } from "react";
+import { Building2, Check, ChevronRight, CircleDashed, Copy, Loader2, Mail, MailX, Sparkles, TriangleAlert } from "lucide-react";
+import { enrichRuns, useEnrichRuns, type Field, type Step } from "./enrich-runs";
 import { Button } from "@/components/ui/button";
 import { control } from "@/components/ui/control";
 import { Popover } from "@/components/ui/popover";
@@ -46,9 +44,9 @@ export interface EnrichmentView {
   email: string | null;
   email_score: number | null;
   email_kind?: "person" | "inbox" | null;
-  email_outcome?: "found" | "inbox" | "not_found" | "not_passed" | "off" | "no_domain" | "no_name";
+  email_outcome?: "not_asked" | "found" | "inbox" | "not_found" | "not_passed" | "off" | "no_domain" | "no_name";
   linkedin_url?: string | null;
-  linkedin_outcome?: "found" | "not_found" | "not_passed" | "off";
+  linkedin_outcome?: "not_asked" | "found" | "not_found" | "not_passed" | "off";
   linkedin_source?: "profile" | "hunter" | "pdl" | null;
   steps: string[];
   cost_usd: number;
@@ -73,10 +71,13 @@ export function EnrichButton({
   config,
   label = "Enrich",
   size = "sm",
+  fields,
 }: {
   ids: string[];
   config: EnrichConfig;
   label?: string;
+  /** Only these contact fields (bulk Find email / Find LinkedIn), each priced on its own. */
+  fields?: Field[];
   /** "icon": a quiet icon-only button with a tooltip, for lead cards and the quick view. */
   size?: "sm" | "xs" | "icon";
 }) {
@@ -86,7 +87,20 @@ export function EnrichButton({
   const [batch, setBatch] = useState<string[]>([]);
   const runs = useEnrichRuns();
   const n = Math.min(ids.length, 25);
-  const total = config.estimate.total * n;
+  const lines = fields?.length
+    ? fields.map((f) =>
+        f === "email"
+          ? { label: "Email (Hunter, only if found; up to 2 lookups)", cost: fieldPrice("email", config) * 2 }
+          : { label: "LinkedIn (People Data Labs, only if found)", cost: fieldPrice("linkedin", config) },
+      )
+    : config.estimate.lines;
+  const total = lines.reduce((sum, l) => sum + l.cost, 0) * n;
+  const fieldOff = fields?.some((f) => !(f === "email" ? config.emailLookup : config.linkedinLookup))
+    ? fields.includes("linkedin") && !config.linkedinLookup
+      ? "LinkedIn lookup isn't set up yet: add PDL_API_KEY and LINKEDIN_LOOKUP=on in Vercel."
+      : "Email lookup isn't set up yet (Hunter key)."
+    : null;
+  const blocked = fieldOff ?? config.blocked;
   const over = total > config.remaining;
   const left = batch.filter((id) => runs.running.has(id)).length;
   const busy = left > 0;
@@ -95,15 +109,16 @@ export function EnrichButton({
     setBatch(todo);
     setMsg(null);
     setOpen(false); // carries on in the background; progress shows on each card
-    void enrichRuns.start(todo).then((err) => err && todo.length > 1 && setMsg(err));
+    void enrichRuns.start(todo, fields).then((err) => err && todo.length > 1 && setMsg(err));
   };
   const confirm = (
         <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} className="w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
           <div className="mb-2 font-medium">
-            Worst-case cost{n > 1 ? ` for ${n} leads` : ""} (later steps only run if a lead passes)
+            Worst-case cost{n > 1 ? ` for ${n} leads` : ""}
+            {fields?.length ? " (charged only for what's found)" : " (later steps only run if a lead passes)"}
           </div>
           <ul className="mb-2 space-y-1">
-            {config.estimate.lines.map((l) => (
+            {lines.map((l) => (
               <li key={l.label} className="flex justify-between gap-2 text-muted-foreground">
                 <span>{l.label}</span>
                 <span className="tabular-nums">${(l.cost * n).toFixed(3)}</span>
@@ -116,14 +131,15 @@ export function EnrichButton({
           </div>
           <div className="mb-2 text-muted-foreground">Budget remaining: ${config.remaining.toFixed(3)}</div>
           {ids.length > 25 && <div className="mb-2 text-muted-foreground">Runs the first 25. Click again for the rest.</div>}
-          {config.blocked && <div className="mb-2 text-amber-700">{config.blocked}</div>}
+          {fields?.length ? <div className="mb-2 text-muted-foreground">Leads that aren&apos;t enriched yet get the company check first (about $0.01 each). Ones that already have it are skipped.</div> : null}
+          {blocked && <div className="mb-2 text-amber-700">{blocked}</div>}
           {over && <div className="mb-2 text-rose-600">Exceeds the remaining budget.</div>}
           {busy && <div className="mb-2 text-muted-foreground">Already running. Progress shows on each lead.</div>}
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button size="sm" disabled={busy || over || Boolean(config.blocked)} onClick={run}>
+            <Button size="sm" disabled={busy || over || Boolean(blocked)} onClick={run}>
               Confirm and run
             </Button>
           </div>
@@ -162,7 +178,7 @@ export function EnrichButton({
         )}
       >
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-        {busy ? (batch.length > 1 ? `Enriching ${batch.length - left} of ${batch.length}` : "Enriching…") : label}
+        {busy ? (batch.length > 1 ? `${fields?.length ? "Finding" : "Enriching"} ${batch.length - left} of ${batch.length}` : fields?.length ? "Finding…" : "Enriching…") : label}
         {busy && batch.length > 1 && (
           <span className="absolute inset-x-0 bottom-0 h-0.5 bg-muted">
             <span className="block h-full bg-emerald-500 transition-all" style={{ width: `${Math.max(4, ((batch.length - left) / batch.length) * 100)}%` }} />
@@ -184,7 +200,7 @@ export function EnrichButton({
 
 export type EmailState =
   | { kind: "found" | "inbox"; email: string; score: number | null }
-  | { kind: "not_found" | "no_name" | "no_domain" | "off" | "not_passed" | "error"; email: null };
+  | { kind: "not_asked" | "not_found" | "no_name" | "no_domain" | "off" | "not_passed" | "error"; email: null };
 
 /** What happened to the email, also for runs saved before email_outcome existed. */
 export function emailState(e: EnrichmentView): EmailState {
@@ -212,45 +228,16 @@ export function noEmailText(s: EmailState, domain: string | null) {
     case "off":
       return "Email lookup is off";
     case "not_passed":
-      return "Not looked up: they didn't pass your rules";
+    case "not_asked":
+      return "Not looked up";
     default:
       return "Not looked up";
   }
 }
 
-/** Whether "Find email" makes sense for this result. */
+/** Whether "Find email" makes sense for this result: never asked, or skipped by an older run. */
 export function canFindEmail(s: EmailState, domain: string | null) {
-  return s.kind === "not_found" || s.kind === "no_name" || (s.kind === "not_passed" && Boolean(domain));
-}
-
-/** "Find email" for one lead whose lookup missed or was skipped. */
-export function FindEmailButton({ id, config, label = "Find email" }: { id: string; config?: EnrichConfig; label?: string }) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [msg, setMsg] = useState<string | null>(null);
-  if (!config?.emailLookup) return null;
-  return (
-    <span className="inline-flex items-center gap-2">
-      <button
-        type="button"
-        disabled={pending}
-        onClick={() =>
-          start(async () => {
-            setMsg(null);
-            const r = await findEmailAction(id);
-            setMsg(r.ok ? (r.email ? null : "Still nothing. Nothing was charged.") : friendlyError(r.error));
-            router.refresh();
-          })
-        }
-        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-60"
-        title={`Hunter: their name at the company, then anyone it knows there (them or a shared inbox). About $${(config.emailCost ?? 0.05).toFixed(2)} per lookup, only charged when it finds one.`}
-      >
-        {pending ? <Loader2 className="size-3 animate-spin" /> : <Search className="size-3" />}
-        {pending ? "Looking…" : label}
-      </button>
-      {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
-    </span>
-  );
+  return s.kind === "not_asked" || s.kind === "off" || s.kind === "error" || ((s.kind === "not_passed" || s.kind === "no_name") && Boolean(domain));
 }
 
 /** Their LinkedIn profile as a small link chip. */
@@ -270,35 +257,62 @@ export function LinkedInChip({ url, className }: { url: string; className?: stri
   );
 }
 
-/** Whether "Find LinkedIn" makes sense: enriched, no URL yet, and not already looked up and missed. */
-export function canFindLinkedIn(e: EnrichmentView) {
-  return !e.linkedin_url && e.status !== "error" && e.linkedin_outcome !== "not_found";
+/** Whether "Find LinkedIn" makes sense: no URL yet, and not already looked up and missed. */
+export function canFindLinkedIn(e: EnrichmentView | null) {
+  return !e || (!e.linkedin_url && e.linkedin_outcome !== "not_found");
 }
 
-/** "Find LinkedIn" for one enriched lead: People Data Labs on their X profile, name and company. */
-export function FindLinkedInButton({ id, config }: { id: string; config?: EnrichConfig }) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
+/** What a Find button costs, for its label: one Hunter hit, one PDL match. */
+export function fieldPrice(field: Field, config?: EnrichConfig) {
+  return field === "email" ? (config?.emailCost ?? 0.05) : (config?.linkedinCost ?? 0.28);
+}
+
+const FIELD_NAME: Record<Field, string> = { email: "email", linkedin: "LinkedIn" };
+
+/**
+ * "Find email" / "Find LinkedIn" for one lead, with its price on the button. One click runs it in the
+ * background; only charged when something is found. A lead that hasn't been enriched gets the company
+ * check first (about a cent), since the email needs their domain.
+ */
+export function FindFieldButton({ id, field, config, enriched }: { id: string; field: Field; config?: EnrichConfig; enriched: boolean }) {
+  const runs = useEnrichRuns();
   const [msg, setMsg] = useState<string | null>(null);
-  if (!config?.linkedinLookup) return null;
+  if (!config) return null;
+  const on = field === "email" ? config.emailLookup : config.linkedinLookup;
+  const running = runs.running.has(id) && (runs.fields[id]?.includes(field) ?? false);
+  const price = fieldPrice(field, config);
+  const blocked = !on
+    ? field === "email"
+      ? "Email lookup isn't set up yet (Hunter key)."
+      : "LinkedIn lookup isn't set up yet: add PDL_API_KEY and LINKEDIN_LOOKUP=on in Vercel."
+    : !enriched && config.blocked
+      ? config.blocked
+      : null;
+  const who = field === "email" ? "Hunter: their name at the company, then anyone it knows there (them or a shared inbox)" : "People Data Labs: matches their X profile, name and company to a LinkedIn profile";
+  const title =
+    blocked ??
+    `${who}. $${price.toFixed(2)}${field === "email" ? " (up to $" + (price * 2).toFixed(2) + " if it also checks the company list)" : ""}, only charged when it finds one.${enriched ? "" : " Checks their company first (about $0.01)."}`;
   return (
     <span className="inline-flex items-center gap-2">
       <button
         type="button"
-        disabled={pending}
-        onClick={() =>
-          start(async () => {
-            setMsg(null);
-            const r = await findLinkedInAction(id);
-            setMsg(r.ok ? (r.url ? null : "No match. Nothing was charged.") : friendlyError(r.error));
-            router.refresh();
-          })
-        }
-        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-60"
-        title={`People Data Labs: matches their X profile, name and company to a LinkedIn profile. About $${(config.linkedinCost ?? 0.28).toFixed(2)}, only charged on a match.`}
+        disabled={running || Boolean(blocked) || runs.running.has(id)}
+        onClick={() => {
+          setMsg(null);
+          void enrichRuns.start([id], [field]).then((err) => err && setMsg(friendlyError(err)));
+        }}
+        title={title}
+        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {pending ? <Loader2 className="size-3 animate-spin" /> : <LinkedInLogo className="size-3 text-[#0A66C2]" />}
-        {pending ? "Looking…" : "Find LinkedIn"}
+        {running ? (
+          <Loader2 className="size-3 animate-spin" />
+        ) : field === "linkedin" ? (
+          <LinkedInLogo className="size-3 text-[#0A66C2]" />
+        ) : (
+          <Mail className="size-3 text-muted-foreground" />
+        )}
+        {running ? "Finding…" : `Find ${FIELD_NAME[field]}`}
+        {!running && <span className="font-normal text-muted-foreground tabular-nums">${price.toFixed(2)}</span>}
       </button>
       {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
     </span>
@@ -398,16 +412,21 @@ export function EnrichmentResult({ id, e, config }: { id: string; e: EnrichmentV
       </span>
       {s.email ? (
         <EmailChip s={s} />
+      ) : canFindEmail(s, e.domain) && config ? (
+        <FindFieldButton id={id} field="email" config={config} enriched />
       ) : (
-        <span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <MailX className="size-3.5" />
-            {noEmailText(s, e.domain)}
-          </span>
-          {canFindEmail(s, e.domain) && <FindEmailButton id={id} config={config} label={s.kind === "not_found" ? "Try company inbox" : "Find email"} />}
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <MailX className="size-3.5" />
+          {noEmailText(s, e.domain)}
         </span>
       )}
-      {e.linkedin_url ? <LinkedInChip url={e.linkedin_url} /> : fit && canFindLinkedIn(e) && <FindLinkedInButton id={id} config={config} />}
+      {e.linkedin_url ? (
+        <LinkedInChip url={e.linkedin_url} />
+      ) : canFindLinkedIn(e) && config ? (
+        <FindFieldButton id={id} field="linkedin" config={config} enriched />
+      ) : e.linkedin_outcome === "not_found" ? (
+        <span className="text-xs text-muted-foreground">No LinkedIn found</span>
+      ) : null}
       <EnrichmentDetails e={e} />
     </div>
   );
@@ -444,7 +463,10 @@ export function EnrichProgress({ id }: { id: string }) {
   }
   if (!runs.running.has(id)) return null;
   const step = runs.steps[id] ?? "queued";
-  const at = STEPS.findIndex((s) => s.key === step);
+  const only = runs.fields[id];
+  // A field lookup shows its own steps, plus the company check when it has to run that first.
+  const steps = only ? STEPS.filter((s) => (only as readonly string[]).includes(s.key) || (["crawl", "rules", "posts"].includes(step) && ["crawl", "rules", "posts"].includes(s.key))) : STEPS.filter((s) => s.key !== "email" && s.key !== "linkedin");
+  const at = steps.findIndex((s) => s.key === step);
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
       {step === "queued" && (
@@ -452,7 +474,7 @@ export function EnrichProgress({ id }: { id: string }) {
           <Loader2 className="size-3.5 animate-spin" /> Waiting to start
         </span>
       )}
-      {STEPS.map((s, i) => {
+      {steps.map((s, i) => {
         const state = step === "done" || (at >= 0 && i < at) ? "done" : i === at ? "active" : "todo";
         return (
           <span

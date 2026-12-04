@@ -5,7 +5,6 @@ import {
   activeBusiness,
   addOutcome,
   addPostByUrl,
-  audience,
   assertOwnPost,
   listBusinesses,
   purgeXData,
@@ -36,7 +35,6 @@ import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type
 import { proposeEdit, proposeFromWebsite, proposeRecalibration } from "@/lib/icp-ai";
 import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
 import type { Business } from "@/lib/data";
-import { findEmailFor, findLinkedInFor } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
 import { setFollowerDaily } from "@/lib/followers";
 import { addSuggestion, dismissSuggestion, findCompetitors, trackSuggestions, type CompetitorSuggestion } from "@/lib/competitor-ai";
@@ -145,32 +143,6 @@ const num = (v: FormDataEntryValue | null) => {
 };
 
 /** "Find email" on one enriched lead: Hunter's name lookup, then its domain search (person or company inbox). */
-export async function findEmailAction(accountId: string): Promise<ActionResult & { email?: string | null }> {
-  let email: string | null = null;
-  const r = await run(async () => {
-    const biz = await activeBusiness();
-    const mine = await audience({ businessId: biz.id });
-    if (!mine.some((m) => m.account_id === accountId)) throw new Error("Unknown lead.");
-    const e = await findEmailFor(accountId, biz);
-    email = e.email;
-    return e.email ? `Found ${e.email}.` : "No email found.";
-  });
-  return { ...r, email };
-}
-
-export async function findLinkedInAction(accountId: string): Promise<ActionResult & { url?: string | null }> {
-  let url: string | null = null;
-  const r = await run(async () => {
-    const biz = await activeBusiness();
-    const mine = await audience({ businessId: biz.id });
-    if (!mine.some((m) => m.account_id === accountId)) throw new Error("Unknown lead.");
-    const e = await findLinkedInFor(accountId, biz);
-    url = e.linkedin_url ?? null;
-    return url ? "Found their LinkedIn." : "No LinkedIn found.";
-  });
-  return { ...r, url };
-}
-
 export async function saveBusinessAction(form: FormData): Promise<ActionResult> {
   return run(async () => {
     const id = Number(form.get("id")) || null;

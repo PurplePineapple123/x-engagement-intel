@@ -23,14 +23,18 @@ import type { Business } from "./data";
  *      a matching "discard" rule drops the lead (e.g. a competitor).
  *   4. Recent posts (X API, 20 posts): keyword hits add points. Skipped when the website alone
  *      already passes or can't reach the threshold even with the bonus.
- *   5. Email lookup with Hunter (first + last name + company domain), only for leads that pass,
- *      and only with EMAIL_LOOKUP=on. When Hunter can't guess the person's address, its domain search
- *      looks for anyone it knows at the domain: the person (by name), else the company inbox.
- *   6. LinkedIn profile, only for leads that pass: free first (a linkedin.com/in link in their bio or on
- *      their site, or the one Hunter returned with the email), then People Data Labs' person match on their
- *      X profile + name + company domain, only with LINKEDIN_LOOKUP=on (+ PDL_API_KEY). PDL bills a match only.
  *
- * Every run ends with an `email_outcome` and a `linkedin_outcome`, so the lead card can say plainly what happened.
+ * The paid contact fields are separate clicks (`lookupFields`), never part of Enrich, so people pay only
+ * for the ones they want:
+ *   - Email with Hunter (first + last name + company domain), only with EMAIL_LOOKUP=on. When Hunter can't
+ *     guess the person's address, its domain search looks for anyone it knows at the domain: the person
+ *     (by name), else the company inbox.
+ *   - LinkedIn: free first (a linkedin.com/in link in their bio or on their site, or the one Hunter returned
+ *     with the email), then People Data Labs' person match on their X profile + name + company domain,
+ *     only with LINKEDIN_LOOKUP=on (+ PDL_API_KEY). PDL bills a match only.
+ * Enrich still fills in a LinkedIn link when one is free (bio, site).
+ *
+ * Every record has an `email_outcome` and a `linkedin_outcome`, so the lead card can say plainly what happened.
  */
 
 // ---------- rules ----------
@@ -85,18 +89,29 @@ const CLAUDE_PRICES: Record<string, [number, number]> = {
   "claude-haiku-5-5": [0.1, 0.5],
 };
 
-/** Worst case for one lead: every step runs. */
+/** Worst case for one lead's Enrich (company and fit): every step runs. Email and LinkedIn are separate. */
 export function estimateEnrichment() {
   const [inp, out] = CLAUDE_PRICES[enrichModel()] ?? CLAUDE_PRICES["claude-opus-5-5"];
   const lines = [
     { label: "Website crawl (Firecrawl, 1 page)", cost: firecrawlUsd() },
     { label: "Rule check (Claude)", cost: 6000 * (inp / 1e6) + 600 * (out / 1e6) },
     { label: `Recent posts (X API, up to ${POSTS})`, cost: POSTS * X_PRICING.postRead },
-    ...(emailLookupOn() ? [{ label: "Email lookup (Hunter, only if found)", cost: hunterUsd() }] : []),
-    ...(emailLookupOn() ? [{ label: "Company inbox fallback (Hunter, only if found)", cost: hunterUsd() }] : []),
-    ...(linkedinLookupOn() ? [{ label: "LinkedIn profile (People Data Labs, only if found)", cost: pdlUsd() }] : []),
   ];
   return { lines, total: lines.reduce((s, l) => s + l.cost, 0) };
+}
+
+export type ContactField = "email" | "linkedin";
+export const CONTACT_FIELDS: ContactField[] = ["email", "linkedin"];
+
+/** Worst case for one field on one lead: email can take two Hunter calls (their name, then the company list). */
+export function fieldWorstCase(f: ContactField) {
+  return f === "email" ? hunterUsd() * 2 : pdlUsd();
+}
+
+/** Why a field can't be looked up right now, or null. */
+export function fieldBlocked(f: ContactField): string | null {
+  if (f === "email") return emailLookupOn() ? null : "Email lookup is off. Set EMAIL_LOOKUP=on and HUNTER_API_KEY.";
+  return linkedinLookupOn() ? null : "LinkedIn lookup is off. Set LINKEDIN_LOOKUP=on and PDL_API_KEY.";
 }
 
 export const emailLookupOn = () => (process.env.EMAIL_LOOKUP ?? "").toLowerCase() === "on" && Boolean(process.env.HUNTER_API_KEY);
@@ -339,6 +354,7 @@ export interface Enrichment {
 }
 
 export type EmailOutcome =
+  | "not_asked" // nobody clicked Find email yet
   | "found" // their own address
   | "inbox" // only the company's shared inbox
   | "not_found" // Hunter looked and had nothing
@@ -348,6 +364,7 @@ export type EmailOutcome =
   | "no_name"; // no clear first and last name, and the domain search had nothing either
 
 export type LinkedInOutcome =
+  | "not_asked" // nobody clicked Find LinkedIn yet
   | "found"
   | "not_found" // looked (free sources and PDL) and found nothing
   | "not_passed" // the lead didn't pass, so no lookup ran
@@ -382,7 +399,9 @@ export function enrichmentReady(): string | null {
 }
 
 /** Runs the waterfall for one lead and stores the result. Live data only. */
-export async function enrichLead(accountId: string, business: Business, opts: { testing?: boolean } = {}): Promise<Enrichment> {
+export async function enrichLead(accountId: string, business: Business, opts: { testing?: boolean; more?: boolean } = {}): Promise<Enrichment> {
+  // Part of a field lookup: the run isn't done when the company step is.
+  const save = (x: Enrichment) => saveEnrichment(x, !opts.more);
   if (!opts.testing) {
     const off = enrichmentReady();
     if (off) throw new Error(off);
@@ -422,12 +441,23 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     cost_usd: 0,
     error: null,
     site_error: null,
+    email_outcome: "not_asked",
+    linkedin_outcome: "not_asked",
   };
+  // Re-enriching keeps the email and LinkedIn you already paid for.
+  const prev = await one<{ data: string }>("SELECT data FROM enrichments WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
+  if (prev) {
+    const p = JSON.parse(prev.data) as Enrichment;
+    if (p.email) Object.assign(e, { email: p.email, email_score: p.email_score, email_status: p.email_status, email_kind: p.email_kind, email_outcome: p.email_outcome ?? "found" });
+    else if (p.email_outcome === "not_found" || p.email_outcome === "no_name") e.email_outcome = p.email_outcome;
+    if (p.linkedin_url) Object.assign(e, { linkedin_url: p.linkedin_url, linkedin_source: p.linkedin_source, linkedin_outcome: "found" });
+    else if (p.linkedin_outcome === "not_found") e.linkedin_outcome = "not_found";
+  }
   let siteLinkedIn: string | null = null;
   try {
     if (!e.website) {
-      e.email_outcome = "no_domain";
-      e.linkedin_outcome = "not_passed";
+      if (!e.email) e.email_outcome = "no_domain";
+      takeFreeLinkedIn(e, [acc.bio]);
       e.steps.push("No website on the profile: stopped.");
       return await save(e);
     }
@@ -462,8 +492,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
     const discard = e.rule_hits.find((r) => r.discard);
     if (discard) {
       e.status = "discarded";
-      e.email_outcome = "not_passed";
-      e.linkedin_outcome = "not_passed";
+      takeFreeLinkedIn(e, [acc.bio, acc.website, siteLinkedIn]);
       e.steps.push(`Discarded: ${discard.when}.`);
       return await save(e);
     }
@@ -491,24 +520,13 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
 
     if (e.total_score < threshold) {
       e.status = "below_threshold";
-      e.email_outcome = "not_passed";
-      e.linkedin_outcome = "not_passed";
+      takeFreeLinkedIn(e, [acc.bio, acc.website, siteLinkedIn]);
       e.steps.push(`Stopped below the threshold (${fmt(e.total_score)} < ${fmt(threshold)}).`);
       return await save(e);
     }
     e.status = "passed";
-
-    // 5. email
-    if (!emailLookupOn() && !opts.testing) {
-      e.email_outcome = "off";
-      e.steps.push("Email lookup is off (EMAIL_LOOKUP).");
-    } else {
-      await setStep(accountId, business.id, "email");
-      await lookupEmail(e);
-    }
-
-    // 6. LinkedIn
-    await lookupLinkedIn(e, { username: acc.username, name: acc.name, freeText: [acc.bio, acc.website, siteLinkedIn] }, opts);
+    // Email and LinkedIn are their own clicks; a LinkedIn link they posted themselves is free.
+    takeFreeLinkedIn(e, [acc.bio, acc.website, siteLinkedIn]);
     return await save(e);
   } catch (err) {
     e.status = "error";
@@ -571,6 +589,19 @@ async function lookupEmail(e: Enrichment) {
   e.steps.push(mine ? `Found ${pick.email} in Hunter's list for ${e.domain}.` : `Only a company inbox at ${e.domain}: ${pick.email}.`);
 }
 
+/** A LinkedIn link they posted themselves (bio, website): free, so Enrich keeps it. */
+function takeFreeLinkedIn(e: Enrichment, texts: (string | null | undefined)[], say = true) {
+  if (e.linkedin_url) return;
+  for (const t of texts) {
+    const url = linkedInIn(t);
+    if (url) {
+      Object.assign(e, { linkedin_url: url, linkedin_source: "profile", linkedin_outcome: "found" });
+      if (say) e.steps.push(`LinkedIn: ${url} (linked from their profile).`);
+      return;
+    }
+  }
+}
+
 function takeHunterLinkedIn(e: Enrichment, raw: string | null | undefined) {
   const url = normalizeLinkedIn(raw);
   if (url && !e.linkedin_url) Object.assign(e, { linkedin_url: url, linkedin_source: "hunter" });
@@ -585,15 +616,7 @@ async function lookupLinkedIn(
   who: { username: string; name: string | null; freeText: (string | null | undefined)[] },
   opts: { testing?: boolean; force?: boolean } = {},
 ) {
-  if (!e.linkedin_url) {
-    for (const t of who.freeText) {
-      const url = linkedInIn(t);
-      if (url) {
-        Object.assign(e, { linkedin_url: url, linkedin_source: "profile" });
-        break;
-      }
-    }
-  }
+  takeFreeLinkedIn(e, who.freeText, false);
   if (e.linkedin_url) {
     e.linkedin_outcome = "found";
     e.steps.push(`LinkedIn: ${e.linkedin_url}${e.linkedin_source === "hunter" ? " (from Hunter)" : e.linkedin_source === "profile" ? " (linked from their profile)" : ""}.`);
@@ -624,58 +647,68 @@ function cleanName(raw: string | null): string | null {
   return parts.length >= 2 ? parts.join(" ") : null;
 }
 
-/**
- * "Find LinkedIn" on one enriched lead, outside the waterfall: for leads below the pass score, or whose
- * lookup missed or ran before LinkedIn lookups existed.
- */
-export async function findLinkedInFor(accountId: string, business: Business, opts: { testing?: boolean } = {}): Promise<Enrichment> {
-  if (!opts.testing && !linkedinLookupOn()) throw new Error("LinkedIn lookup is off. Set LINKEDIN_LOOKUP=on and PDL_API_KEY.");
-  const row = await one<{ data: string }>("SELECT data FROM enrichments WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
-  if (!row) throw new Error("Enrich this lead first.");
-  const e = JSON.parse(row.data) as Enrichment;
-  if (e.linkedin_url) return e;
-  const acc = await one<{ username: string; name: string | null; bio: string | null; website: string | null; protected: number }>(
-    "SELECT username, name, bio, website, protected FROM accounts WHERE id = $1",
-    [accountId],
-  );
-  if (!acc) throw new Error("Unknown lead.");
-  if (acc.protected) throw new Error("Protected account: not looked up.");
-  await assertWithinBudget(pdlUsd());
-  e.steps.push("You asked for their LinkedIn:");
-  await lookupLinkedIn(e, { username: acc.username, name: acc.name, freeText: [acc.bio, acc.website] }, opts);
-  await save(e);
-  return e;
-}
-
 function rank(email: string) {
   const i = GENERIC_ORDER.indexOf(email.split("@")[0].toLowerCase());
   return i < 0 ? GENERIC_ORDER.length : i;
 }
 
 /**
- * "Find email" on one lead, outside the waterfall: for passed leads whose lookup missed or was skipped,
- * or leads below the pass score you still want to reach. Needs a finished enrichment (for the domain).
+ * The contact fields someone clicked for one lead (Find email, Find LinkedIn), each only if still missing.
+ * A lead that hasn't been enriched gets the company step first, since the email needs their domain.
  */
-export async function findEmailFor(accountId: string, business: Business, opts: { testing?: boolean } = {}): Promise<Enrichment> {
-  if (!opts.testing && !emailLookupOn()) throw new Error("Email lookup is off. Set EMAIL_LOOKUP=on and HUNTER_API_KEY.");
-  const row = await one<{ data: string }>("SELECT data FROM enrichments WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
-  if (!row) throw new Error("Enrich this lead first.");
-  const e = JSON.parse(row.data) as Enrichment;
-  if (e.email) return e;
-  await assertWithinBudget(hunterUsd() * 2);
-  if (!e.domain && e.website) e.domain = domainOf(e.website);
-  if (!e.first_name || !e.last_name) {
-    const acc = await one<{ name: string | null }>("SELECT name FROM accounts WHERE id = $1", [accountId]);
-    const parts = (acc?.name ?? "").replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) [e.first_name, e.last_name] = [parts[0], parts[parts.length - 1]];
+export async function lookupFields(accountId: string, business: Business, fields: ContactField[], opts: { testing?: boolean } = {}): Promise<Enrichment> {
+  const want = CONTACT_FIELDS.filter((f) => fields.includes(f));
+  if (!want.length) throw new Error("Nothing to look up.");
+  if (!opts.testing) {
+    for (const f of want) {
+      const off = fieldBlocked(f);
+      if (off) throw new Error(off);
+    }
   }
-  e.steps.push("You asked for an email:");
-  const before = e.cost_usd;
-  await lookupEmail(e);
-  if (e.cost_usd === before && !e.email) e.steps.push("Nothing charged.");
-  await save(e);
-  return e;
+  const acc = await one<{ username: string; name: string | null; bio: string | null; website: string | null; protected: number; source: string }>(
+    "SELECT username, name, bio, website, protected, source FROM accounts WHERE id = $1",
+    [accountId],
+  );
+  if (!acc) throw new Error("Unknown lead.");
+  if (acc.protected) throw new Error("Protected account: not looked up.");
+  if (acc.source !== "live" && !opts.testing) throw new Error("Lookups only run on live leads.");
+  const row = await one<{ data: string }>("SELECT data FROM enrichments WHERE account_id = $1 AND business_id = $2", [accountId, business.id]);
+  let e = row ? (JSON.parse(row.data) as Enrichment) : null;
+  const fieldsCost = want.reduce((sum, f) => sum + fieldWorstCase(f), 0);
+  if (!e || e.status === "error") {
+    await assertWithinBudget(estimateEnrichment().total + fieldsCost);
+    e = await enrichLead(accountId, business, { ...opts, more: true });
+    if (e.status === "error") {
+      await setStepError(accountId, business.id, e.error ?? "Enrich failed.");
+      return e;
+    }
+  } else {
+    await assertWithinBudget(fieldsCost);
+  }
+
+  if (want.includes("email") && !e.email) {
+    if (!e.domain && e.website) e.domain = domainOf(e.website);
+    if (!e.first_name || !e.last_name) {
+      const parts = (acc.name ?? "").replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) [e.first_name, e.last_name] = [parts[0], parts[parts.length - 1]];
+    }
+    await setStep(accountId, business.id, "email");
+    e.steps.push("You asked for their email:");
+    const before = e.cost_usd;
+    await lookupEmail(e);
+    if (e.cost_usd === before && !e.email) e.steps.push("Nothing charged.");
+  }
+  if (want.includes("linkedin") && !e.linkedin_url) {
+    e.steps.push("You asked for their LinkedIn:");
+    await lookupLinkedIn(e, { username: acc.username, name: acc.name, freeText: [acc.bio, acc.website] }, opts);
+  }
+  return await saveEnrichment(e);
 }
+
+/** "Find email" for one lead. */
+export const findEmailFor = (accountId: string, business: Business, opts: { testing?: boolean } = {}) => lookupFields(accountId, business, ["email"], opts);
+/** "Find LinkedIn" for one lead. */
+export const findLinkedInFor = (accountId: string, business: Business, opts: { testing?: boolean } = {}) => lookupFields(accountId, business, ["linkedin"], opts);
 
 const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
 
@@ -755,8 +788,8 @@ export async function enrichProgress(accountIds: string[], businessId: number) {
   return Object.fromEntries(rows.map((r) => [r.account_id, r.step])) as Record<string, EnrichStep>;
 }
 
-async function save(e: Enrichment): Promise<Enrichment> {
-  await setStep(e.account_id, e.business_id, "done");
+async function saveEnrichment(e: Enrichment, done = true): Promise<Enrichment> {
+  if (done) await setStep(e.account_id, e.business_id, "done");
   await q(
     `INSERT INTO enrichments (account_id, business_id, data, status, total_score, email, updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,${SQL_NOW})

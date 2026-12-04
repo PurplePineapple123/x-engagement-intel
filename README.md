@@ -117,7 +117,9 @@ Set in `.env.local`; restart after changes.
 2. Firecrawl crawls that one page.
 3. Claude checks it against the business's rules (Business & ICP → Enrichment scoring). Each rule is `condition => points` or `condition => discard`. A discard stops the waterfall.
 4. Recent posts (X API, 20 posts) are checked for keywords, which add bonus points. This only runs when it could change the outcome.
-5. Hunter looks up an email from first name, last name and company domain, only for leads that reach the pass score, and only with `EMAIL_LOOKUP=on`.
-6. LinkedIn profile, only for leads that pass: free first (a single linkedin.com/in link in their bio or on their site, or the one Hunter returned), then People Data Labs person match on their X profile, name and company domain, only with `LINKEDIN_LOOKUP=on` and `PDL_API_KEY`. PDL bills a match only (`PDL_USD_PER_MATCH`, default $0.28). "Find LinkedIn" runs it on demand for one lead.
+
+Email and LinkedIn are not part of Enrich. Each is its own click per lead (**Find email**, **Find LinkedIn**, priced on the button) or in bulk from the selection bar, so you only pay for the fields you want (`POST /api/enrich/run` with `fields`). A lead that isn't enriched yet gets the company check first, since the email needs their domain. Re-enriching keeps what was already found.
+- **Email:** Hunter, from first name, last name and company domain, then its domain search (the person, else the company inbox). Needs `EMAIL_LOOKUP=on`.
+- **LinkedIn:** free first (a single linkedin.com/in link in their bio or on their site, which Enrich also fills in, or the one Hunter returned with the email), then People Data Labs person match on their X profile, name and company domain. Needs `LINKEDIN_LOOKUP=on` and `PDL_API_KEY`. PDL bills a match only (`PDL_USD_PER_MATCH`, default $0.28).
 
 Every paid call goes into the per-user cost ledger and counts against that user's spend cap. Turn it on with `ENRICHMENT=on`, `FIRECRAWL_API_KEY` and `ANTHROPIC_API_KEY`.

@@ -493,6 +493,8 @@ export interface Person {
   protected: number;
   source: DataMode;
   ai_verdict: string | null;
+  /** The enrichment record (JSON), when they've been enriched for this business. */
+  enrichment: string | null;
   ai_score: number | null;
   ai_role: string | null;
   ai_company: string | null;
@@ -534,7 +536,8 @@ export async function getPerson(accountId: string, businessId: number): Promise<
        COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
        COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
        (SELECT rl.removed_at FROM removed_leads rl WHERE rl.account_id = a.id AND rl.owner_id = $3) AS removed_at,
-       f.first_seen_at AS followed_at, f.baseline AS follow_baseline
+       f.first_seen_at AS followed_at, f.baseline AS follow_baseline,
+       (SELECT en.data FROM enrichments en WHERE en.account_id = a.id AND en.business_id = $2) AS enrichment
      FROM accounts a LEFT JOIN trail t ON t.account_id = a.id
      LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $3
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
