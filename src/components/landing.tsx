@@ -535,7 +535,7 @@ function EnrichAndSend() {
 const FAQS: { q: string; a: string }[] = [
   {
     q: "What does Engagement Intel do?",
-    a: "It finds the people engaging with your X posts, picks out the ones who match your ideal customer, finds their email, and preps them for outreach with a reply, DM or email ready to send.",
+    a: "It finds the people engaging with your X posts, picks out the ones who match your ideal customer, finds their email, and preps them for outreach by reply, DM or email.",
   },
   {
     q: "Which signals count?",
