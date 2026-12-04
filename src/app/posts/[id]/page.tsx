@@ -1,18 +1,18 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, BarChart2, Heart, Info, MessageCircle, Quote, Repeat2 } from "lucide-react";
+import { ArrowLeft, Heart, Info, MessageCircle, Quote, Repeat2 } from "lucide-react";
 import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
-import { ScoreButton } from "@/components/score-button";
+import { ScoreMenu } from "@/components/score-button";
 import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
 import { activeBusiness, audience, getPost, previewEngagementImport } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
-import { parseMedia, PostThumbs } from "@/components/post-media";
-import { Tweet } from "@/components/tweet";
+import { parseMedia } from "@/components/post-media";
+import { XPostCard } from "@/components/x-post-card";
+import { tweetText } from "@/lib/web";
 import { currentUser } from "@/lib/session";
-import { cn, compact } from "@/lib/utils";
 import { MonitorToggle } from "@/components/monitor-toggle";
 import { monitorDailyEstimate, monitorStopsAt } from "@/lib/monitor";
 
@@ -52,75 +52,54 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const tooOld = isPast(stopsAt);
 
   return (
-    <div className="mx-auto max-w-6xl px-8 py-6">
-      <Link href="/" className="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <div className="mx-auto max-w-[1000px] px-6 py-6">
+      <Link href="/" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" /> Posts
       </Link>
 
-      {/* One compact card: the post on the left, its thumbnail on the right, then results and every action in a single bar. */}
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex gap-4 px-4 pt-3 pb-2.5">
-          <div className="min-w-0 flex-1">
-            <Tweet
-              author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
-              text={post.text}
-              createdAt={post.created_at}
-              url={post.source === "live" ? post.url : null}
-              clamp
-              footer={
-                <div className="mt-1.5 flex max-w-md items-center justify-between text-[13px] text-muted-foreground">
-                  {signals.map((s) => (
-                    <span
-                      key={s.key}
-                      className="inline-flex items-center gap-1.5"
-                      title={coverage?.[s.key] ? `${s.label}: ${coverage[s.key].accessible} of ${s.total} readable. ${coverage[s.key].note}` : s.label}
-                    >
-                      <s.icon className="size-4" />
-                      <span className="tabular-nums">{compact(s.total)}</span>
-                    </span>
-                  ))}
-                  <span className="inline-flex items-center gap-1.5" title="Views">
-                    <BarChart2 className="size-4" />
-                    <span className="tabular-nums">{compact(post.impressions)}</span>
-                  </span>
-                </div>
-              }
-            />
-          </div>
-          {media.length > 0 && (
-            <a href={post.url} target="_blank" rel="noreferrer" className="shrink-0 self-start hover:opacity-90" title="Open on X">
-              <PostThumbs media={media} size={media.length > 1 ? 64 : 96} max={2} />
-            </a>
-          )}
+      {/* The post as X shows it, with one summary line and the post's actions as its footer. */}
+      <section className="overflow-hidden rounded-2xl border border-border bg-card">
+        <div className="px-5 pt-4 pb-1 [&_img]:max-h-[220px]!">
+          <XPostCard
+            compact
+            author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
+            text={tweetText(post.text)}
+            media={media}
+            createdAt={post.created_at}
+            url={post.url}
+            live={post.source === "live"}
+            views={post.impressions}
+            stats={signals.map((s) => ({
+              key: s.key,
+              total: s.total,
+              title: coverage?.[s.key] ? `${s.label}: ${coverage[s.key].accessible} of ${s.total} readable. ${coverage[s.key].note}` : s.label,
+            }))}
+          />
         </div>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border bg-muted/30 px-4 py-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3">
           {analysed ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <div className="flex min-w-0 items-center gap-3 text-[13px] whitespace-nowrap">
               <VerdictBar qualified={summary.qualified} maybe={summary.maybe} not={summary.not} />
-              <span className="inline-flex items-center gap-2.5 whitespace-nowrap tabular-nums">
-                <Count n={summary.qualified} label="qualified" dot="bg-emerald-500" strong="text-emerald-700" />
-                <Count n={summary.maybe} label="maybe" dot="bg-amber-500" strong="text-amber-700" />
-                <Count n={summary.not} label="not a fit" dot="bg-zinc-300" />
+              <span className="tabular-nums">
+                <b className="font-semibold text-emerald-700">{summary.qualified}</b> <span className="text-muted-foreground">qualified</span>
+                <span className="mx-1.5 text-muted-foreground/60">·</span>
+                <b className="font-semibold text-amber-700">{summary.maybe}</b> <span className="text-muted-foreground">maybe</span>
+                <span className="mx-1.5 text-muted-foreground/60">·</span>
+                <span className="text-muted-foreground">
+                  {rows.length} people · {ago(post.engagement_fetched_at!)}
+                </span>
               </span>
-              <span className="whitespace-nowrap text-[13px] text-muted-foreground">
-                · {rows.length} people · <span title={`Last scanned ${new Date(post.engagement_fetched_at!).toLocaleString()}`}>{ago(post.engagement_fetched_at!)}</span> · $
-                {post.cost.toFixed(2)}
-                {post.source === "live" ? "" : " simulated"}
-                {coverageNote && (
-                  <span title={coverageNote} className="ml-1 inline-flex translate-y-[2px] cursor-help">
-                    <Info className="size-3.5" />
-                  </span>
-                )}
+              <span
+                className="inline-flex cursor-help text-muted-foreground"
+                title={[`$${post.cost.toFixed(2)} ${post.source === "live" ? "spent" : "simulated"} on this post.`, `${summary.not} not a fit.`, coverageNote].filter(Boolean).join(" ")}
+              >
+                <Info className="size-3.5" />
               </span>
             </div>
           ) : (
-            <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="size-2 rounded-full bg-zinc-300" />
-              Not scanned yet. You&apos;ll see the cost before anything runs.
-            </span>
+            <span className="text-[13px] text-muted-foreground">Not scanned yet. You&apos;ll see the cost before anything runs.</span>
           )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             {post.source === "live" && (
               <MonitorToggle
                 postId={post.id}
@@ -134,7 +113,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               />
             )}
             {analysed && aiOn && (
-              <ScoreButton
+              <ScoreMenu
                 postId={post.id}
                 unscored={summary.unscored + summary.returning}
                 returning={summary.returning}
@@ -158,7 +137,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
       </section>
 
       {analysed ? (
-        <div className="mt-4">
+        <div className="mt-5">
           {!scoredAny && (
             <p className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm text-muted-foreground">
               {aiOn ? "Nobody on this post has been scored yet. Use the button above to score them." : "AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY to sort people automatically."}
@@ -197,16 +176,6 @@ function VerdictBar({ qualified, maybe, not }: { qualified: number; maybe: numbe
       {seg(qualified, "bg-emerald-500")}
       {seg(maybe, "bg-amber-400")}
       {seg(not, "bg-zinc-300")}
-    </span>
-  );
-}
-
-function Count({ n, label, dot, strong }: { n: number; label: string; dot: string; strong?: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className={cn("size-1.5 rounded-full", dot)} />
-      <span className={cn("font-semibold", n ? strong ?? "text-foreground" : "text-muted-foreground")}>{n}</span>
-      <span className="text-muted-foreground">{label}</span>
     </span>
   );
 }

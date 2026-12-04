@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, CircleDashed, Copy, Loader2, Sparkles, TriangleAlert } from "lucide-react";
 import { enrichRuns, useEnrichRuns, type Step } from "./enrich-runs";
 import { Button } from "@/components/ui/button";
+import { control } from "@/components/ui/control";
 import { cn } from "@/lib/utils";
 import { enrichAction } from "@/app/actions";
 
@@ -82,8 +83,9 @@ export function EnrichButton({ ids, config, label = "Enrich", size = "sm" }: { i
         onClick={() => setOpen((o) => !o)}
         disabled={!n && !busy}
         className={cn(
-          "relative inline-flex items-center gap-1 overflow-hidden rounded-md border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40",
-          size === "xs" ? "px-2 py-1 text-xs" : "px-3 py-1.5 text-sm",
+          size === "xs"
+            ? "relative inline-flex items-center gap-1 overflow-hidden rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40"
+            : cn(control, "relative overflow-hidden"),
         )}
       >
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
