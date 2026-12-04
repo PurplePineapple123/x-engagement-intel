@@ -42,7 +42,7 @@ export const env = {
   scoringModel: () => process.env.AI_SCORING_MODEL || "claude-opus-5-5",
   /** Anyone may sign in with X and use the app (default). OPEN_SIGNUP=off switches back to invite-only. */
   openSignup: () => (process.env.OPEN_SIGNUP ?? "on").toLowerCase() !== "off",
-  /** Live spend cap given to each new non-admin account, in USD. Admins can change it per user on the Team page. */
+  /** Live spend cap given to each new non-admin account, in USD. Admins can change it per user on the Users page. */
   newUserBudgetUsd: () => Number(process.env.NEW_USER_BUDGET_USD ?? "2"),
   /** Cap on live spend across all users together, in USD. Work that would pass it is refused for everyone. */
   globalBudgetUsd: () => Number(process.env.GLOBAL_BUDGET_USD ?? "50"),
