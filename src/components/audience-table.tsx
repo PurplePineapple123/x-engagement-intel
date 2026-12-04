@@ -16,6 +16,8 @@ export interface AudienceItem {
   trail_posts?: number;
   trail_replies?: number;
   trail_quotes?: number;
+  trail_likes?: number;
+  trail_reposts?: number;
   first_seen?: string | null;
   last_seen?: string | null;
   /** Set when you removed this lead; reengaged when they replied or quoted again since. */
