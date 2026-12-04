@@ -10,15 +10,15 @@ import { followerRun } from "@/lib/followers";
 import { env } from "@/lib/config";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
 
-const description = "Pick a post and see everyone who liked, replied, reposted or quoted it, with who fits your ideal customer and why.";
+const description = "See who liked, replied, reposted and quoted your posts, and which of them could actually buy from you.";
 const siteUrl = process.env.APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? "https://" + process.env.VERCEL_PROJECT_PRODUCTION_URL : "http://localhost:3000");
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: "Engagement Intel: find leads and customers in your X posts",
+  title: "Engagement Intel: find customers in your X posts",
   description,
-  openGraph: { type: "website", siteName: "Engagement Intel", title: "Find leads and customers in your X posts", description },
-  twitter: { card: "summary_large_image", title: "Find leads and customers in your X posts", description },
+  openGraph: { type: "website", siteName: "Engagement Intel", title: "Find customers in your X posts", description },
+  twitter: { card: "summary_large_image", title: "Find customers in your X posts", description },
 };
 
 export const dynamic = "force-dynamic";

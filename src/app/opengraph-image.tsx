@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "Engagement Intel: find leads and customers in your X posts";
+export const alt = "Engagement Intel: find customers in your X posts";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -21,13 +21,13 @@ export default function OpenGraphImage() {
           Engagement Intel
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-          <div style={{ fontSize: 68, fontWeight: 700, lineHeight: 1.05, letterSpacing: -1.5, maxWidth: 950 }}>Find leads and customers in your X posts.</div>
-          <div style={{ fontSize: 30, color: "rgba(255,255,255,0.72)" }}>Pick a post. See who engaged, likes included, and who fits your ideal customer.</div>
+          <div style={{ fontSize: 88, fontWeight: 700, lineHeight: 1.0, letterSpacing: -2.5, maxWidth: 820 }}>Find customers in your X posts</div>
+          <div style={{ fontSize: 30, color: "rgba(255,255,255,0.72)" }}>See who liked, replied, reposted and quoted, and who could actually buy.</div>
         </div>
         <div style={{ display: "flex", gap: 12 }}>
           {chip("Qualified 94", "#ecfdf5", "#047857")}
+          {chip("Liked", "#fff1f2", "#be123c")}
           {chip("Replied", "#f0f9ff", "#0369a1")}
-          {chip("Followed you", "#fffbeb", "#92400e")}
         </div>
       </div>
     ),
