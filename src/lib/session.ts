@@ -126,3 +126,7 @@ async function inRequest() {
     return false;
   }
 }
+
+/** Where to go after sign-in (an AI app's consent page). Only same-site paths are allowed. */
+export const NEXT_COOKIE = "xei_next";
+export const safeNext = (v: unknown) => (typeof v === "string" && v.startsWith("/") && !v.startsWith("//") && !v.includes("\\") ? v : null);

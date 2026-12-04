@@ -42,7 +42,7 @@ export function PostsFilter({ range, from, to, sort, shown, total }: { range: st
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <div className="relative">
-        <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-sm">
+        <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-[13px]">
           {DATE_PRESETS.map((p) =>
             p.value === "custom" ? (
               <button
@@ -52,7 +52,7 @@ export function PostsFilter({ range, from, to, sort, shown, total }: { range: st
                 onClick={() => setPicking((o) => !o)}
                 aria-expanded={picking}
                 className={cn(
-                  "inline-flex items-center gap-1.5 px-3 py-1.5",
+                  "inline-flex items-center gap-1.5 px-2.5 py-1.5",
                   range === "custom" ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -65,7 +65,7 @@ export function PostsFilter({ range, from, to, sort, shown, total }: { range: st
                 type="button"
                 onClick={() => set({ range: p.value, from: null, to: null })}
                 className={cn(
-                  "border-r border-border px-3 py-1.5",
+                  "border-r border-border px-2.5 py-1.5",
                   range === p.value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -95,7 +95,7 @@ export function PostsFilter({ range, from, to, sort, shown, total }: { range: st
           value={sort}
           onChange={(e) => set({ sort: e.target.value === "newest" ? null : e.target.value })}
           aria-label="Sort posts"
-          className="h-9 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
+          className="h-8 rounded-lg border border-border bg-card pr-2 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
         >
           {POST_SORTS.map((s) => (
             <option key={s.value} value={s.value}>

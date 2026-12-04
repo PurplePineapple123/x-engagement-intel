@@ -1,8 +1,6 @@
 import { demoAiOn } from "@/lib/demo-ai";
-import Link from "next/link";
 import { MediaBackfill, PostsToolbar, SyncOlderButton } from "@/components/posts-toolbar";
-import { LeadResults, PostRowBody } from "@/components/post-row";
-import { AnalyzeButton } from "@/components/analyze-button";
+import { PostsFeed, type FeedPost } from "@/components/posts-feed";
 import { activeBusiness, dataMode, listPosts, postsMissingMedia, previewEngagementImport, syncRecentPosts } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates, env } from "@/lib/config";
@@ -10,6 +8,7 @@ import { estimateScoringCost } from "@/lib/scoring";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
 import { currentUser } from "@/lib/session";
 import { PostsFilter } from "@/components/posts-filter";
+import { parseMedia } from "@/components/post-media";
 import { OLDER_PAGE, SYNC_RANGES } from "@/lib/sync-ranges";
 import type { PostRow } from "@/lib/data";
 
@@ -59,64 +58,58 @@ export default async function PostsPage(props: PageProps<"/">) {
   const aiOn = gates.autoQualification() || demoAiOn();
   const missingMedia = mode === "live" ? await postsMissingMedia() : 0;
 
+  const u = await currentUser();
+  const author = { name: u?.name ?? null, username: u?.username ?? "you", avatarUrl: u?.avatar_url ?? null };
+  const q = typeof sp.q === "string" ? sp.q : "";
+  const feed: FeedPost[] = posts.map((p) => {
+    const est = previewEngagementImport(p);
+    const people = est.lines.reduce((n, l) => n + l.userReads, 0);
+    return {
+      id: p.id,
+      text: p.text,
+      url: p.source === "live" ? p.url : null,
+      createdAt: p.created_at,
+      media: parseMedia(p.media),
+      category: p.category,
+      replies: p.replies,
+      reposts: p.reposts + p.quotes,
+      likes: p.likes,
+      views: p.impressions,
+      scanned: Boolean(p.engagement_fetched_at),
+      qualified: p.qualified,
+      maybe: p.maybe,
+      people: p.accessible,
+      monitor: Boolean(p.monitor),
+      source: p.source,
+      estimate: est,
+      aiEstimate: aiOn ? estimateScoringCost(people) : null,
+      blockedReason: p.source === "live" ? blocked : null,
+    };
+  });
+
   return (
-    <div className="mx-auto max-w-6xl px-8 py-6">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">Your posts</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Pick a post to find the people who engaged with it, sorted by fit for {biz.name}.</p>
+    <div className="mx-auto max-w-[680px] px-4 py-6">
+      <div className="mb-4">
+        <h1 className="text-xl font-semibold">Your posts</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Pick a post to find the people who engaged with it, sorted by fit for {biz.name}.</p>
+        <div className="mt-3">
+          <PostsToolbar mode={mode} syncOptions={syncOptions} />
         </div>
-        <PostsToolbar mode={mode} syncOptions={syncOptions} />
       </div>
 
       {missingMedia > 0 && <MediaBackfill count={missingMedia} />}
       <PostsFilter range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />
 
-      <ul className="overflow-hidden rounded-xl border border-border bg-card">
-        {posts.length > 0 && (
-          <li className="hidden items-center gap-4 border-b border-border bg-muted/40 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground md:flex">
-            <span className="flex-1">Post</span>
-            <span className="w-40">Leads found</span>
-            <span className="w-[148px]" />
-          </li>
-        )}
-        {posts.map((p) => {
-          const est = previewEngagementImport(p);
-          const people = est.lines.reduce((n, l) => n + l.userReads, 0);
-          const href = `/posts/${encodeURIComponent(p.id)}`;
-          return (
-            <li key={p.id} className="group relative flex items-center gap-4 border-b border-border px-4 py-2.5 transition-colors last:border-b-0 hover:bg-muted/50">
-              <Link href={href} className="absolute inset-0 z-0" aria-label="Open post" />
-              <PostRowBody post={p} />
-              <div className="relative z-10 hidden w-40 shrink-0 md:block">
-                <LeadResults post={p} href={href} />
-              </div>
-              <div className="relative z-10 w-[148px] shrink-0">
-                <AnalyzeButton
-                  compact
-                  postId={p.id}
-                  analysed={Boolean(p.engagement_fetched_at)}
-                  mode={p.source}
-                  estimate={est}
-                  aiEstimate={aiOn ? estimateScoringCost(people) : null}
-                  remaining={b.remaining}
-                  blockedReason={p.source === "live" ? blocked : null}
-                />
-              </div>
-            </li>
-          );
-        })}
-        {posts.length === 0 && (
-          <li className="py-14 text-center text-sm text-muted-foreground">
-            {total === 0 ? "No posts yet. Sync your recent posts or paste a post URL." : "No posts in this date range. Try a wider range, or sync older posts."}
-          </li>
-        )}
-      </ul>
-      {total > 0 && (
-        <div className="mt-4 flex justify-center">
-          <SyncOlderButton label={`Sync ${OLDER_PAGE} older posts · ≈ $${(OLDER_PAGE * (unit + X_PRICING.mediaRead)).toFixed(2)} max`} />
-        </div>
-      )}
+      <div className="rounded-xl border border-border bg-card">
+        <PostsFeed
+          posts={feed}
+          author={author}
+          remaining={b.remaining}
+          initialQuery={q}
+          emptyText={total === 0 ? "No posts yet. Sync your recent posts or paste a post URL." : "No posts in this date range. Try a wider range, or sync older posts."}
+          footer={total > 0 ? <SyncOlderButton label={`Sync ${OLDER_PAGE} older posts · ≈ $${(OLDER_PAGE * (unit + X_PRICING.mediaRead)).toFixed(2)} max`} /> : null}
+        />
+      </div>
     </div>
   );
 }
