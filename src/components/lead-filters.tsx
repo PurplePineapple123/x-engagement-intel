@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { control } from "@/components/ui/control";
 
 export interface LeadFilterState {
   minFollowers: number;
@@ -14,6 +15,8 @@ export interface LeadFilterState {
   enrichment: "any" | "enriched" | "not" | "passed";
   email: boolean;
   minScore: number;
+  /** Follows you: any time, or newly followed within the last 7 / 30 days. */
+  followed: "any" | "yes" | "7" | "30";
 }
 
 export const NO_FILTERS: LeadFilterState = {
@@ -26,6 +29,7 @@ export const NO_FILTERS: LeadFilterState = {
   enrichment: "any",
   email: false,
   minScore: 0,
+  followed: "any",
 };
 
 export function activeFilterCount(f: LeadFilterState) {
@@ -37,7 +41,8 @@ export function activeFilterCount(f: LeadFilterState) {
     Number(f.website) +
     Number(f.enrichment !== "any") +
     Number(f.email) +
-    Number(f.minScore > 0)
+    Number(f.minScore > 0) +
+    Number((f.followed ?? "any") !== "any")
   );
 }
 
@@ -101,8 +106,8 @@ export function LeadFilters({
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "inline-flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm",
-          n ? "border-foreground/30 text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+          control,
+          n > 0 && "border-foreground/30",
         )}
       >
         <SlidersHorizontal className="size-4" />
@@ -138,6 +143,20 @@ export function LeadFilters({
                 {SCORES.map((s) => (
                   <Chip key={s} on={value.minScore === s} onClick={() => set({ minScore: s })}>
                     {s ? `${s}+` : "Any"}
+                  </Chip>
+                ))}
+              </Row>
+              <Row label="Follows you">
+                {(
+                  [
+                    ["any", "Any"],
+                    ["yes", "Follows you"],
+                    ["7", "New this week"],
+                    ["30", "New this month"],
+                  ] as const
+                ).map(([v, l]) => (
+                  <Chip key={v} on={(value.followed ?? "any") === v} onClick={() => set({ followed: v })}>
+                    {l}
                   </Chip>
                 ))}
               </Row>

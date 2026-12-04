@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { runDueMonitors } from "@/lib/monitor";
+import { runDueFollowerChecks } from "@/lib/followers";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 /**
- * Vercel Cron calls this hourly (vercel.json). Vercel sends `Authorization: Bearer $CRON_SECRET`
+ * Vercel Cron calls this hourly (vercel.json): post monitors and daily follower checks. Vercel sends `Authorization: Bearer $CRON_SECRET`
  * when CRON_SECRET is set; without it the route refuses to run.
  */
 export async function GET(req: Request) {
@@ -14,5 +15,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const results = await runDueMonitors();
-  return NextResponse.json({ ran: results.length, results });
+  // Daily follower checks ride the same hourly cron; each user's check is due once a day.
+  const followers = await runDueFollowerChecks();
+  return NextResponse.json({ ran: results.length, results, followers });
 }

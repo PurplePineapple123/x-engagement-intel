@@ -1,6 +1,6 @@
-import Link from "next/link";
+import { BackLink } from "@/components/back-link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ExternalLink, UserPlus } from "lucide-react";
 import { Avatar } from "@/components/avatar";
 import { activeBusiness, getPerson, type TrailEvent } from "@/lib/data";
 import { cn, compact, fmtDate } from "@/lib/utils";
@@ -39,9 +39,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
 
   return (
     <div className="mx-auto max-w-4xl px-8 py-6">
-      <Link href="/audience" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" /> All leads
-      </Link>
+      <BackLink />
 
       <section className="rounded-xl border border-border bg-card p-5">
         <div className="flex flex-wrap items-start gap-4">
@@ -54,6 +52,19 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
             </div>
             {(p.ai_role || p.ai_company) && (
               <div className="mt-0.5 text-sm font-medium text-foreground/80">{[p.ai_role, p.ai_company].filter(Boolean).join(" at ")}</div>
+            )}
+            {p.followed_at && (
+              <span
+                className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200 ring-inset"
+                title={
+                  p.follow_baseline
+                    ? "Already followed you when tracking started. X doesn’t say when they followed."
+                    : "First seen following you by a follower check. X doesn’t give the exact follow date."
+                }
+              >
+                <UserPlus className="size-3.5" />
+                {p.follow_baseline ? `Follows you · since before ${fmtDate(p.followed_at)}` : `Followed you · ${fmtDate(p.followed_at)}`}
+              </span>
             )}
             {p.bio && <p className="mt-2 text-sm text-muted-foreground">{p.bio}</p>}
             {p.website && (
@@ -91,7 +102,8 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
         )}
       </section>
 
-      <section className="my-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      {posts.length === 0 && <div className="h-6" />}
+      <section className={cn("my-6 grid grid-cols-2 gap-3 md:grid-cols-4", posts.length === 0 && "hidden")}>
         <Tile label="Posts engaged" value={String(p.trail_posts)} sub={posts.length > 1 ? "Repeat engager" : "First time"} />
         <Tile
           label="Engagements"
@@ -128,7 +140,13 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
       )}
 
       <h2 className="mb-2 text-sm font-medium">Engagement trail</h2>
-      <PersonTrail person={person} owner={owner} events={p.events} />
+      {posts.length === 0 ? (
+        <p className="rounded-xl border border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+          No engagement on the posts you’ve scanned yet. They show up here because they follow you.
+        </p>
+      ) : (
+        <PersonTrail person={person} owner={owner} events={p.events} />
+      )}
       <p className="mt-2 text-xs text-muted-foreground">
         Covers the posts you’ve scanned. X doesn’t timestamp likes, so a like is dated by the post it was on.
       </p>

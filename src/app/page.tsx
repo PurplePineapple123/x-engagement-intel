@@ -1,3 +1,4 @@
+import { demoAiOn } from "@/lib/demo-ai";
 import Link from "next/link";
 import { BarChart2, Heart, MessageCircle, Play, Quote, Repeat2 } from "lucide-react";
 import { tweetDate, tweetText } from "@/lib/web";
@@ -59,7 +60,7 @@ export default async function PostsPage(props: PageProps<"/">) {
     estimate: `Reads up to ${r.limit} of your posts${r.days ? ` from the ${r.label.toLowerCase()}` : ""}: ≤ $${(r.limit * (unit + X_PRICING.mediaRead)).toFixed(3)} (images included).`,
   }));
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null;
-  const aiOn = gates.autoQualification();
+  const aiOn = gates.autoQualification() || demoAiOn();
   const missingMedia = mode === "live" ? await postsMissingMedia() : 0;
 
   return (
