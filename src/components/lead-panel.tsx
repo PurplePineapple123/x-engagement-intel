@@ -227,7 +227,7 @@ export function LeadPanel(p: PanelProps) {
           {p.views && <Views {...p} />}
         </div>
       )}
-      <div className={cn("flex items-center gap-2 px-4 pb-2 text-xs font-medium text-muted-foreground", p.heading || p.views ? "pt-1" : "pt-4")}>
+      <div className={cn("mb-2 flex h-[18px] items-center gap-2 px-4 text-xs leading-[18px] font-medium text-muted-foreground", p.heading || p.views ? "mt-1" : "mt-4")}>
         Filters
         {active > 0 && (
           <button

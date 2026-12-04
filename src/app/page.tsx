@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { postSort, sortPosts } from "@/lib/post-sort";
 import { Info } from "lucide-react";
 import { redirect } from "next/navigation";
 import { demoAiOn } from "@/lib/demo-ai";
@@ -16,15 +17,6 @@ import { parseMedia } from "@/components/post-media";
 import { OLDER_PAGE, SYNC_RANGES } from "@/lib/sync-ranges";
 import type { PostRow } from "@/lib/data";
 
-const SORTERS: Record<string, (a: PostRow, b: PostRow) => number> = {
-  newest: (a, b) => b.created_at.localeCompare(a.created_at),
-  oldest: (a, b) => a.created_at.localeCompare(b.created_at),
-  engagement: (a, b) => b.likes + b.replies + b.reposts + b.quotes - (a.likes + a.replies + a.reposts + a.quotes),
-  likes: (a, b) => b.likes - a.likes,
-  replies: (a, b) => b.replies - a.replies,
-  views: (a, b) => (b.impressions ?? -1) - (a.impressions ?? -1),
-  qualified: (a, b) => b.qualified - a.qualified,
-};
 /** Posts created inside the chosen window (a preset of the last N days, or a custom from/to). */
 function inRange(posts: PostRow[], range: string, from: string, to: string) {
   const startMs = ["7", "30", "90"].includes(range) ? Date.now() - Number(range) * 86_400_000 : from ? Date.parse(`${from}T00:00:00`) : null;
@@ -46,7 +38,7 @@ export default async function PostsPage(props: PageProps<"/">) {
   const range = typeof sp.range === "string" && ["7", "30", "90", "all", "custom"].includes(sp.range) ? sp.range : "all";
   const from = range === "custom" && isDay(sp.from) ? sp.from : "";
   const to = range === "custom" && isDay(sp.to) ? sp.to : "";
-  const sort = typeof sp.sort === "string" && sp.sort in SORTERS ? sp.sort : "newest";
+  const { sort, dir } = postSort(sp);
   const mode = await dataMode();
   const biz = await activeBusiness();
   let posts = await listPosts(biz.id, mode);
@@ -55,7 +47,7 @@ export default async function PostsPage(props: PageProps<"/">) {
     posts = await listPosts(biz.id, mode);
   }
   const total = posts.length;
-  posts = inRange(posts, range, from, to).sort(SORTERS[sort]);
+  posts = sortPosts(inRange(posts, range, from, to), sort, dir);
   const b = await budget();
   const unit = env.appOwner() && (await currentUser())?.is_admin ? X_PRICING.ownedRead : X_PRICING.postRead;
   const syncOptions = Object.entries(SYNC_RANGES).map(([value, r]) => ({
@@ -126,7 +118,7 @@ export default async function PostsPage(props: PageProps<"/">) {
           posts={feed}
           remaining={b.remaining}
           initialQuery={q}
-          controls={<PostsFilter bare range={range} from={from} to={to} sort={sort} shown={posts.length} total={total} />}
+          controls={<PostsFilter bare range={range} from={from} to={to} sort={sort} dir={dir} shown={posts.length} total={total} />}
           emptyText={total === 0 ? "No posts yet. Sync your recent posts, or use Check a post to add one by link." : "No posts in this date range. Try a wider range, or sync older posts."}
           footer={total > 0 ? <SyncOlderButton label={`Sync ${OLDER_PAGE} older posts · ≈ $${(OLDER_PAGE * (unit + X_PRICING.mediaRead)).toFixed(2)} max`} /> : null}
         />

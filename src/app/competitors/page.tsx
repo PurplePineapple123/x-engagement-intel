@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { postSort, sortPosts } from "@/lib/post-sort";
 import { PostTable, type TablePost } from "@/components/post-table";
 import { Info, X } from "lucide-react";
 import { parseMedia } from "@/components/post-media";
@@ -37,20 +38,6 @@ import { estimateScoringCost } from "@/lib/scoring";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
 import type { PostRow } from "@/lib/data";
 
-const SORTERS: Record<string, (a: PostRow, b: PostRow) => number> = {
-  newest: (a, b) => b.created_at.localeCompare(a.created_at),
-  oldest: (a, b) => a.created_at.localeCompare(b.created_at),
-  engagement: (a, b) =>
-    b.likes +
-    b.replies +
-    b.reposts +
-    b.quotes -
-    (a.likes + a.replies + a.reposts + a.quotes),
-  likes: (a, b) => b.likes - a.likes,
-  replies: (a, b) => b.replies - a.replies,
-  views: (a, b) => (b.impressions ?? -1) - (a.impressions ?? -1),
-  qualified: (a, b) => b.qualified - a.qualified,
-};
 const DAY = 86_400_000;
 const isDay = (s: unknown): s is string =>
   typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -90,8 +77,7 @@ export default async function CompetitorsPage(
       : "all";
   const from = range === "custom" && isDay(sp.from) ? sp.from : "";
   const to = range === "custom" && isDay(sp.to) ? sp.to : "";
-  const sort =
-    typeof sp.sort === "string" && sp.sort in SORTERS ? sp.sort : "newest";
+  const { sort, dir } = postSort(sp);
   const mode = await dataMode();
   const biz = await activeBusiness();
   const competitors = await listCompetitors(biz.id, mode);
@@ -101,7 +87,7 @@ export default async function CompetitorsPage(
     mode,
   });
   const total = posts.length;
-  posts = inRange(posts, range, from, to).sort(SORTERS[sort]);
+  posts = sortPosts(inRange(posts, range, from, to), sort, dir);
 
   const b = await budget();
   const likesReadable = await competitorLikesReadable(mode);
@@ -272,6 +258,7 @@ export default async function CompetitorsPage(
               from={from}
               to={to}
               sort={sort}
+              dir={dir}
               shown={posts.length}
               total={total}
             />

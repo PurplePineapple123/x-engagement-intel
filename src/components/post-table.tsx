@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { SortHead, nextSort, type SortDir } from "./ui/sort-head";
 import { Play, RefreshCw } from "lucide-react";
 import type { PostMedia } from "@/lib/platforms/types";
 import { tweetDate, tweetText } from "@/lib/web";
@@ -175,21 +177,37 @@ export function PostTable({
     return () => io.disconnect();
   }, [posts.length, count]);
 
-  const head = "hidden text-right md:block";
+  const router = useRouter();
+  const params = useSearchParams();
+  const cur = { key: params.get("sort") ?? "newest", dir: (params.get("dir") === "asc" ? "asc" : "desc") as SortDir };
+  const sortBy = (key: string) => {
+    const n = nextSort(cur, key);
+    // Build from the live URL so the search box's ?q= (kept with replaceState) survives.
+    const url = new URL(window.location.href);
+    url.searchParams.set("sort", n.key);
+    if (n.dir === "asc") url.searchParams.set("dir", "asc");
+    else url.searchParams.delete("dir");
+    router.replace(`${url.pathname}?${url.searchParams.toString()}`, { scroll: false });
+  };
+  const h = (k: string, label: string, tip?: string) => (
+    <div key={k} className="hidden min-w-0 justify-end md:flex">
+      <SortHead label={label} active={cur.key === k} dir={cur.dir} onSort={() => sortBy(k)} tip={tip} />
+    </div>
+  );
   return (
     <>
       <div className="overflow-hidden rounded-lg border border-border bg-card">
         {posts.length > 0 && (
           <div className={`hidden ${tag ? COLS_TAG : COLS} items-center gap-3 border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:grid`}>
-            <span>Post</span>
+            <SortHead label={cur.key === "oldest" ? "Post · oldest" : "Post · newest"} align="left" active={cur.key === "newest" || cur.key === "oldest"} dir={cur.key === "oldest" ? "asc" : "desc"} onSort={() => sortBy(cur.key === "newest" ? "oldest" : "newest")} tip="Sort by date" />
             {tag && <span className="hidden xl:block" data-tip="Tag posts by type to compare them on Usage & costs">Tag</span>}
-            <span className={head}>Replies</span>
-            <span className={head}>Reposts</span>
-            <span className={head}>Likes</span>
-            <span className={head}>Views</span>
-            <span className={head} data-tip="People found who engaged with the post">Leads</span>
-            <span className={head}>Qualified</span>
-            <span className={head}>Maybe</span>
+            {h("replies", "Replies")}
+            {h("reposts", "Reposts")}
+            {h("likes", "Likes")}
+            {h("views", "Views")}
+            {h("leads", "Leads", "People found who engaged with the post. Click to sort")}
+            {h("qualified", "Qualified")}
+            {h("maybe", "Maybe")}
             <span />
           </div>
         )}

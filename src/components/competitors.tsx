@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { SortHead, nextSort, type SortDir } from "@/components/ui/sort-head";
 import {
   History,
   Loader2,
@@ -120,6 +121,20 @@ const COLS =
   "grid-cols-[minmax(0,1fr)_64px_72px] md:grid-cols-[minmax(180px,1.5fr)_minmax(100px,0.7fr)_76px_72px_64px_76px_minmax(150px,0.9fr)_64px]";
 const MD = "hidden md:block";
 
+type CompSortKey = "name" | "company" | "followers" | "scanned" | "people" | "qualified" | "new_followers";
+const COMP_SORT: Record<CompSortKey, (c: CompetitorCard, company: string) => number> = {
+  name: () => 0,
+  company: () => 0,
+  followers: (c) => c.followers ?? -1,
+  scanned: (c) => c.scanned,
+  people: (c) => c.people,
+  qualified: (c) => c.qualified,
+  new_followers: (c) => (c.fw_started_at ? c.new_followers : -1),
+};
+/** A–Z by account name or company (the "desc" state, the first click, is A–Z). */
+const textKey = (k: "name" | "company", a: { c: CompetitorCard; g: { company: string } }, b: { c: CompetitorCard; g: { company: string } }) =>
+  k === "name" ? (a.c.name ?? a.c.username).localeCompare(b.c.name ?? b.c.username) : a.g.company.localeCompare(b.g.company);
+
 /** Tracked accounts as one table, grouped by company (founders sit under their brand). Clicking a row narrows the posts below to it. */
 export function CompetitorTable({
   groups,
@@ -134,23 +149,42 @@ export function CompetitorTable({
   followers?: Record<number, CompetitorFollowersProps>;
 }) {
   const names = groups.map((g) => g.company);
+  // Default: grouped by company. Clicking a header sorts every account as one flat list.
+  const [sort, setSort] = useState<{ key: CompSortKey | "group"; dir: SortDir }>({ key: "group", dir: "desc" });
+  const sortBy = (key: CompSortKey) => setSort((cur) => (cur.key === key && cur.dir === "asc" ? { key: "group", dir: "desc" } : nextSort(cur, key)));
+  const flat = groups.flatMap((g) => g.items.map((c) => ({ c, g })));
+  const rows =
+    sort.key === "group"
+      ? flat.map((x) => ({ ...x, first: x.g.items[0] === x.c }))
+      : [...flat]
+          .sort((a, b) => {
+            const k = sort.key as CompSortKey;
+            const d = COMP_SORT[k](a.c, a.g.company) - COMP_SORT[k](b.c, b.g.company) || 0;
+            const t = k === "name" || k === "company" ? textKey(k, a, b) : 0;
+            return sort.dir === "desc" ? (t ? t : -d) : t ? -t : d;
+          })
+          .map((x) => ({ ...x, first: true }));
+  const head = (key: CompSortKey, label: string, cls: string, align: "left" | "right" = "right") => (
+    <div className={cls}>
+      <SortHead label={label} align={align} active={sort.key === key} dir={key === "name" || key === "company" ? (sort.dir === "desc" ? "asc" : "desc") : sort.dir} onSort={() => sortBy(key)} />
+    </div>
+  );
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
       <div>
         <div
           className={`grid ${COLS} items-center border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase`}
         >
-          <span>Account</span>
-          <span className={MD}>Company</span>
-          <span className={`${MD} text-right`}>Followers</span>
-          <span className={`${MD} text-right`}>Scanned</span>
-          <span className={`${MD} text-right`}>People</span>
-          <span className="text-right">Qualified</span>
-          <span className={`${MD} pl-4`}>New followers</span>
+          {head("name", "Account", "flex min-w-0", "left")}
+          {head("company", "Company", "hidden min-w-0 md:flex", "left")}
+          {head("followers", "Followers", "hidden min-w-0 justify-end md:flex")}
+          {head("scanned", "Scanned", "hidden min-w-0 justify-end md:flex")}
+          {head("people", "People", "hidden min-w-0 justify-end md:flex")}
+          {head("qualified", "Qualified", "flex min-w-0 justify-end")}
+          {head("new_followers", "New followers", "hidden min-w-0 pl-4 md:flex")}
           <span />
         </div>
-        {groups.map((g) =>
-          g.items.map((c, i) => (
+        {rows.map(({ c, g, first }) => (
             <CompetitorRow
               key={c.id}
               c={c}
@@ -158,7 +192,7 @@ export function CompetitorTable({
               loadEstimate={loadEstimate}
               followers={followers?.[c.id]}
               company={
-                i === 0 ? (
+                first ? (
                   <GroupName
                     name={g.company}
                     same={
@@ -171,8 +205,7 @@ export function CompetitorTable({
                 ) : null
               }
             />
-          )),
-        )}
+          ))}
       </div>
     </div>
   );

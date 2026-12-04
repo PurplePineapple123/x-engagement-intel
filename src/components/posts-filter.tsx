@@ -18,14 +18,17 @@ export const POST_SORTS = [
   { value: "newest", label: "Newest first" },
   { value: "oldest", label: "Oldest first" },
   { value: "engagement", label: "Most engagement" },
-  { value: "likes", label: "Most likes" },
   { value: "replies", label: "Most replies" },
+  { value: "reposts", label: "Most reposts" },
+  { value: "likes", label: "Most likes" },
   { value: "views", label: "Most views" },
+  { value: "leads", label: "Most leads" },
   { value: "qualified", label: "Most qualified leads" },
+  { value: "maybe", label: "Most maybe leads" },
 ] as const;
 
 /** Date range + sort for the posts list. State lives in the URL so it survives reloads and can be shared. */
-export function PostsFilter({ range, from, to, sort, shown, total, bare }: { range: string; from: string; to: string; sort: string; shown: number; total: number; /** Inside another toolbar row: no margin, fills the rest of it. */ bare?: boolean }) {
+export function PostsFilter({ range, from, to, sort, dir = "desc", shown, total, bare }: { range: string; from: string; to: string; sort: string; dir?: "asc" | "desc"; shown: number; total: number; /** Inside another toolbar row: no margin, fills the rest of it. */ bare?: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
@@ -93,13 +96,13 @@ export function PostsFilter({ range, from, to, sort, shown, total, bare }: { ran
         <ArrowDownUp className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
         <select
           value={sort}
-          onChange={(e) => set({ sort: e.target.value === "newest" ? null : e.target.value })}
+          onChange={(e) => set({ sort: e.target.value === "newest" ? null : e.target.value, dir: null })}
           aria-label="Sort posts"
           className="h-8 rounded-lg border border-border bg-card pr-2 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
         >
           {POST_SORTS.map((s) => (
             <option key={s.value} value={s.value}>
-              {s.label}
+              {s.value === sort && dir === "asc" ? s.label.replace("Most", "Fewest") : s.label}
             </option>
           ))}
         </select>

@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronDown, SearchX, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -17,6 +17,7 @@ import { canFindEmail, canFindLinkedIn, EmailChip, emailButtonInbox, emailState,
 import { LeadDrawer, loadTrail } from "./lead-drawer";
 import { CsvButton, writeHref } from "./reach";
 import { useRefreshOnEnrich } from "./enrich-runs";
+import { SortHead } from "./ui/sort-head";
 import { ICON_BUTTON, OpenOnX, Tip, VerdictMenu, verdictForKey, type Verdict } from "./verdict";
 
 
@@ -232,17 +233,31 @@ export function LeadList({
   const listRef = useRef<HTMLDivElement>(null);
   const [minH, setMinH] = useState(0);
   const hold = () => {
+    scrollCheck.current = true;
     const el = listRef.current;
     if (!el) return;
     // Only as tall as needed to keep the current viewport filled; no long blank card below.
     const needed = window.scrollY + window.innerHeight - (el.getBoundingClientRect().top + window.scrollY);
     setMinH(Math.max(0, Math.min(el.offsetHeight, needed)));
   };
+  // After a filter change the page keeps its height (hold), so a short result could sit above the
+  // viewport and read as an empty table. When the last row is out of sight above, show the list's top.
+  const scrollCheck = useRef(false);
+  useLayoutEffect(() => {
+    if (!scrollCheck.current) return;
+    scrollCheck.current = false;
+    const el = listRef.current;
+    const last = el?.lastElementChild;
+    if (!el || !last) return;
+    if (last.getBoundingClientRect().bottom < 140) window.scrollTo({ top: Math.max(0, window.scrollY + el.getBoundingClientRect().top - 120) });
+  });
   const setFilters: typeof setFiltersRaw = (v) => {
     hold();
     setFiltersRaw(v);
   };
   const [sort, setSort] = useState<SortKey>(initialSort);
+  // A column header clicked twice flips its order.
+  const [sortAsc, setSortAsc] = useState(false);
   // null = everyone; otherwise only people found in that window.
   const [freshMode, setFreshModeRaw] = useState<FreshMode | null>(null);
   const setFreshMode = (m: FreshMode | null) => {
@@ -283,7 +298,14 @@ export function LeadList({
   }, [clearNewOnLeave, leaveAt]);
   const [marking, startMarking] = useTransition();
   const markSeen = () => startMarking(async () => void (await markLeadsSeenAction(fresh?.now)));
-  const chooseSort = (k: SortKey) => setSort(k);
+  const chooseSort = (k: SortKey) => {
+    setSort(k);
+    setSortAsc(false);
+  };
+  const headerSort = (k: SortKey) => {
+    if (k === sort) setSortAsc((a) => !a);
+    else chooseSort(k);
+  };
   // Anything narrowing the list beyond the default view: shows "Clear all" in the toolbar.
   const shownIsDefault = shown.size === defaultShown.length && defaultShown.every((k) => shown.has(k));
   const narrowed = !shownIsDefault || Boolean(q) || activeFilterCount(filters) > 0 || Boolean(freshMode);
@@ -398,10 +420,11 @@ export function LeadList({
   // The order you're looking at holds still when data refreshes under you (an enrich or Find email landing):
   // it only re-sorts when you change the sort, filters or search. New people go to the end until then.
   const [order, setOrder] = useState<{ key: string; pos: Map<string, number> } | null>(null);
-  const orderKey = JSON.stringify([sort, filters, q, [...shown].sort(), cutoff, removedView]);
+  const orderKey = JSON.stringify([sort, sortAsc, filters, q, [...shown].sort(), cutoff, removedView]);
   const sorted = useMemo(() => {
     const needle = q.toLowerCase();
-    const cmp = SORTS[sort].cmp;
+    const base: (a: AudienceItem, b: AudienceItem) => number = SORTS[sort].cmp;
+    const cmp = sortAsc ? (a: AudienceItem, b: AudienceItem) => -base(a, b) : base;
     return rows
       .filter((r) => {
         if (!shown.has(verdictOf(r) ?? "unscored")) return false;
@@ -415,7 +438,7 @@ export function LeadList({
           // In Removed, people who engaged again come first.
           (removedView ? (b.reengaged ?? 0) - (a.reengaged ?? 0) : 0) || cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b),
       );
-  }, [rows, shown, q, sort, filters, removedView, cutoff, freshMode]);
+  }, [rows, shown, q, sort, sortAsc, filters, removedView, cutoff, freshMode]);
   // Taken during render (React's "adjust state when an input changes" pattern), so the first paint is already in order.
   if (order?.key !== orderKey) setOrder({ key: orderKey, pos: new Map(sorted.map((r, i) => [r.account_id, i])) });
   const held = order?.key === orderKey ? order.pos : null;
@@ -626,7 +649,7 @@ export function LeadList({
             {visible.length} {visible.length === 1 ? "person" : "people"}
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
+            <SortMenu value={sort} reversed={sortAsc} onChange={chooseSort} hasEnrichment={hasEnrichment} />
             <CsvButton rows={visible} parse={enrichmentOf} />
             {enrich && !removedView && <EnrichButton ids={enrichable(visible)} config={enrich} label="Enrich" />}
           </div>
@@ -657,7 +680,7 @@ export function LeadList({
           ref={listRef}
           role="table"
           aria-label="Leads"
-          style={minH && visible.length ? { minHeight: minH } : undefined}
+          style={minH ? { minHeight: minH } : undefined}
           className="rounded-lg border border-border bg-card text-[13px]"
         >
           <div
@@ -673,9 +696,16 @@ export function LeadList({
                 className="size-3.5 cursor-pointer accent-foreground"
               />
             </div>
-            <div role="columnheader" className="border-l border-border/60 px-3 py-2">Person</div>
-            <div role="columnheader" className="border-l border-border/60 px-3 py-2">What they did</div>
-            <div role="columnheader" className="border-l border-border/60 px-3 py-2">Fit</div>
+            <div role="columnheader" className="flex items-center justify-between gap-2 border-l border-border/60 px-3 py-2">
+              <SortHead label="Person" align="left" active={sort === "name"} dir={sortAsc ? "desc" : "asc"} onSort={() => headerSort("name")} tip="Sort by name" />
+              <SortHead label="Followers" active={sort === "followers" || sort === "followers_asc"} dir={(sort === "followers_asc") !== sortAsc ? "asc" : "desc"} onSort={() => headerSort(sort === "followers_asc" ? "followers_asc" : "followers")} />
+            </div>
+            <div role="columnheader" className="flex items-center border-l border-border/60 px-3 py-2">
+              <SortHead label="What they did" align="left" active={sort === "signals"} dir={sortAsc ? "asc" : "desc"} onSort={() => headerSort("signals")} tip="Sort by how much they engaged" />
+            </div>
+            <div role="columnheader" className="flex items-center border-l border-border/60 px-3 py-2">
+              <SortHead label="Fit" align="left" active={sort === "fit"} dir={sortAsc ? "asc" : "desc"} onSort={() => headerSort("fit")} tip="Sort by fit: your corrections first, then the AI score" />
+            </div>
             <div role="columnheader" className="border-l border-border/60 px-3 py-2">Contact</div>
             <div role="columnheader" className="border-l border-border/60 px-3 py-2"><span className="sr-only">Actions</span></div>
           </div>
@@ -724,9 +754,12 @@ export function LeadList({
                 </div>
                 {/* Person */}
                 <div role="cell" className="flex min-w-0 items-center gap-2.5 py-2.5 pr-3 lg:self-stretch lg:border-l lg:border-border/50 lg:pl-3">
-                  <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="shrink-0 rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
-                    <Avatar src={r.avatar_url} name={r.username} size={32} />
-                  </Link>
+                  <span className="relative shrink-0">
+                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="block rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
+                      <Avatar src={r.avatar_url} name={r.username} size={32} />
+                    </Link>
+                    {badgeCutoff && isNew(r, badgeCutoff, viewed) && <NewBadge r={r} cutoff={badgeCutoff} />}
+                  </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <Link
@@ -737,7 +770,6 @@ export function LeadList({
                       >
                         {r.name ?? `@${r.username}`}
                       </Link>
-                      {badgeCutoff && isNew(r, badgeCutoff, viewed) && <NewBadge r={r} cutoff={badgeCutoff} />}
                     </div>
                     <div className="truncate text-xs text-muted-foreground">
                       <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="hover:text-sky-700 hover:underline" title="Open their X profile">
@@ -852,19 +884,32 @@ export function LeadList({
             );
           })}
           {visible.length === 0 && (
-            <div className="px-5 py-14 text-center text-sm text-muted-foreground">
-              {removedView && !rows.length
-                ? "You haven't removed anyone."
-                : shown.size === 0
-                  ? "Tick a fit in the panel to see people."
-                  : freshMode && !q && activeFilterCount(filters) === 0
-                    ? freshMode === "seen"
-                      ? "You're all caught up. New people show up here after a scan or an auto-monitor run."
-                      : `Nobody new in the ${FRESH_LABEL[freshMode].toLowerCase()}.`
-                    : "Nobody matches."}
+            <div data-empty className="flex flex-col items-center px-5 py-14 text-center">
+              <SearchX className="mb-2.5 size-5 text-muted-foreground" />
+              <p className="text-sm font-medium text-foreground">
+                {removedView && !rows.length
+                  ? "You haven't removed anyone"
+                  : shown.size === 0
+                    ? "No fit is ticked"
+                    : freshMode && !q && activeFilterCount(filters) === 0
+                      ? freshMode === "seen"
+                        ? "You're all caught up"
+                        : `Nobody new in the ${FRESH_LABEL[freshMode].toLowerCase()}`
+                      : "No leads match these filters"}
+              </p>
+              <p className="mt-1 max-w-sm text-[13px] text-muted-foreground">
+                {removedView && !rows.length
+                  ? "People you remove from leads show up here, ready to restore."
+                  : shown.size === 0
+                    ? "Tick Qualified, Maybe or another fit in the panel to see people."
+                    : freshMode === "seen" && !q && activeFilterCount(filters) === 0
+                      ? "New people show up here after a scan or an auto-monitor run."
+                      : "Try removing a filter, or clear them all."}
+              </p>
               {narrowed && !(removedView && !rows.length) && (
-                <button type="button" onClick={clearAll} className="ml-1.5 font-medium text-foreground hover:underline">
-                  Clear all
+                <button type="button" onClick={clearAll} className={cn(control, "mt-4")}>
+                  <X />
+                  Clear filters
                 </button>
               )}
             </div>
@@ -1013,17 +1058,20 @@ function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
   );
 }
 
-/** "New" for someone found since your last check; "New activity" for someone you'd already seen who engaged again. */
+/**
+ * New since your last check: a blue dot in one fixed spot, the avatar's top-left corner (like unread mail),
+ * so it never moves with the length of a name. Hover says whether they're new or engaged again.
+ */
 function NewBadge({ r, cutoff }: { r: AudienceItem; cutoff: string }) {
   const first = (r.found_at ?? "") > cutoff;
   return (
     <span
       suppressHydrationWarning
-      className="self-center rounded-full bg-sky-600 px-1.5 py-px text-[11px] leading-4 font-medium text-white"
-      title={first ? `First found ${fmtWhen(r.found_at!)}` : `Engaged again; found ${fmtWhen(r.last_found_at!)}`}
-    >
-      {first ? "New" : "New activity"}
-    </span>
+      role="img"
+      aria-label={first ? "New" : "New activity"}
+      data-tip={first ? `New: first found ${fmtWhen(r.found_at!)}` : `New activity: engaged again ${fmtWhen(r.last_found_at!)}`}
+      className="absolute -top-0.5 -left-0.5 size-3 rounded-full bg-sky-600 ring-2 ring-white"
+    />
   );
 }
 
@@ -1045,7 +1093,7 @@ const SORT_HINT: Partial<Record<SortKey, string>> = {
 };
 
 /** Sort picker in the same popover style as Filters. */
-function SortMenu({ value, onChange, hasEnrichment }: { value: SortKey; onChange: (k: SortKey) => void; hasEnrichment: boolean }) {
+function SortMenu({ value, reversed, onChange, hasEnrichment }: { value: SortKey; reversed?: boolean; onChange: (k: SortKey) => void; hasEnrichment: boolean }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   return (
@@ -1060,6 +1108,7 @@ function SortMenu({ value, onChange, hasEnrichment }: { value: SortKey; onChange
       >
         <ArrowDownUp className="size-4 text-muted-foreground" />
         {SORTS[value].label}
+        {reversed && <span className="text-muted-foreground">(reversed)</span>}
         <ChevronDown className="size-3.5 text-muted-foreground" />
       </button>
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} role="menu" className="w-64 rounded-xl border border-border bg-card p-1.5 shadow-lg">
