@@ -618,6 +618,8 @@ export interface AudienceRow {
   found_at: string | null;
   /** When the app last found a new engagement from them (a later post, or a reply after a like). */
   last_found_at: string | null;
+  /** When you last opened this lead (quick view or person page); clears New for anything found before it. */
+  viewed_at?: string | null;
   /** Set when the person removed this lead. */
   removed_at: string | null;
   /** A removed lead who replied or quoted again after being removed. */
@@ -688,7 +690,8 @@ export async function audience(opts: {
        GREATEST(MAX(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END, ${COMP_FOLLOW_FOUND("a.id", "$4", "MAX")}) AS last_found_at,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
-       rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged
+       rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged,
+       lv.seen_at AS viewed_at
      FROM accounts a
      LEFT JOIN (engagements e JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4) ON e.account_id = a.id
      LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $4
@@ -698,9 +701,10 @@ export async function audience(opts: {
      LEFT JOIN enrichments en ON en.account_id = a.id AND en.business_id = $2
      LEFT JOIN trail t ON t.account_id = a.id
      LEFT JOIN removed_leads rl ON rl.account_id = a.id AND rl.owner_id = $4
+     LEFT JOIN lead_views lv ON lv.account_id = a.id AND lv.owner_id = $4
      WHERE ${where}
      GROUP BY a.id, f.account_id, f.first_seen_at, f.baseline, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data,
-       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen, rl.account_id, rl.removed_at
+       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen, rl.account_id, rl.removed_at, lv.seen_at
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );
@@ -808,6 +812,15 @@ export async function markLeadsSeen(at?: string) {
   await q("UPDATE users SET leads_seen_at = GREATEST(COALESCE(leads_seen_at, ''), $2) WHERE id = $1", [await me(), isoSeconds(t)]);
 }
 
+/** Opening a lead clears its New badge: anything found before now stops counting as new for that person. */
+export async function markLeadViewed(accountId: string) {
+  await q(
+    `INSERT INTO lead_views (owner_id, account_id) SELECT $1, id FROM accounts WHERE id = $2
+     ON CONFLICT (owner_id, account_id) DO UPDATE SET seen_at = EXCLUDED.seen_at`,
+    [await me(), accountId],
+  );
+}
+
 /**
  * People the app found after `since`: new engagers, known people on a new post, and new followers.
  * Pass businessId to leave out anyone marked Not a fit for that business, matching the list's default view.
@@ -815,21 +828,23 @@ export async function markLeadsSeen(at?: string) {
 export async function newLeadCount(since: string, mode?: DataMode, businessId?: number): Promise<number> {
   const m = mode ?? (await dataMode());
   const row = await one<{ n: number }>(
-    `WITH found AS (
-       SELECT e.account_id FROM engagements e
+    `WITH hits AS (
+       SELECT e.account_id, e.found_at AS t FROM engagements e
        JOIN posts p ON p.id = e.post_id AND p.owner_id = $1 AND p.source = $2
        WHERE e.found_at > $3
-       UNION
-       SELECT f.account_id FROM follows f JOIN accounts a ON a.id = f.account_id AND a.source = $2
+       UNION ALL
+       SELECT f.account_id, f.first_seen_at FROM follows f JOIN accounts a ON a.id = f.account_id AND a.source = $2
        WHERE f.owner_id = $1 AND f.baseline = 0 AND f.first_seen_at > $3
-       UNION
-       SELECT cf.account_id FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1 AND c.source = $2
+       UNION ALL
+       SELECT cf.account_id, cf.first_seen_at FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1 AND c.source = $2
        WHERE cf.baseline = 0 AND cf.first_seen_at > $3
-     )
+     ),
+     found AS (SELECT account_id, MAX(t) AS t FROM hits GROUP BY account_id)
      SELECT COUNT(*)::int AS n FROM found x
+     LEFT JOIN lead_views lv ON lv.account_id = x.account_id AND lv.owner_id = $1
      LEFT JOIN ai_scores s ON s.account_id = x.account_id AND s.business_id = $4
      LEFT JOIN removed_leads rl ON rl.account_id = x.account_id AND rl.owner_id = $1
-     WHERE rl.account_id IS NULL AND ($4::int IS NULL OR COALESCE(s.user_verdict, s.verdict, '') <> 'not')`,
+     WHERE rl.account_id IS NULL AND (lv.seen_at IS NULL OR lv.seen_at < x.t) AND ($4::int IS NULL OR COALESCE(s.user_verdict, s.verdict, '') <> 'not')`,
     [await me(), m, since, businessId ?? null],
   );
   return row?.n ?? 0;

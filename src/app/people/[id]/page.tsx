@@ -2,7 +2,7 @@ import { BackLink } from "@/components/back-link";
 import { notFound } from "next/navigation";
 import { ExternalLink, UserPlus } from "lucide-react";
 import { Avatar } from "@/components/avatar";
-import { activeBusiness, dataMode, getPerson, type TrailEvent } from "@/lib/data";
+import { activeBusiness, dataMode, getPerson, markLeadViewed, type TrailEvent } from "@/lib/data";
 import { cn, compact, fmtDate } from "@/lib/utils";
 import { currentUser } from "@/lib/session";
 import { groupByPost, PersonTrail } from "@/components/person-trail";
@@ -25,6 +25,8 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
   const biz = await activeBusiness();
   const p = await getPerson(decodeURIComponent(id), biz.id);
   if (!p) notFound();
+  // Opening someone's page counts as seeing them: their New badge clears.
+  await markLeadViewed(decodeURIComponent(id));
 
   // Group the events by the post they were on; events are already newest first.
   const posts = groupByPost(p.events);

@@ -89,6 +89,18 @@ const freshCutoff = (mode: FreshMode, f: FreshConfig) =>
   mode === "seen" ? f.since : new Date(Date.parse(f.now) - (mode === "24h" ? 1 : 7) * 86_400_000).toISOString().replace(/\.\d+Z$/, "Z");
 /** Found anything from them after the cutoff (a new person, or a known person on another post). */
 const isFresh = (r: AudienceItem, cutoff: string) => (r.last_found_at ?? "") > cutoff;
+/** Opened since anything new turned up (quick view or person page): no longer New. */
+const viewedSince = (r: AudienceItem, viewed?: Set<string>) =>
+  Boolean(viewed?.has(r.account_id)) || (r.viewed_at != null && r.viewed_at >= (r.last_found_at ?? ""));
+/** New since your last check and not opened since: the badge and the New count. */
+const isNew = (r: AudienceItem, since: string, viewed?: Set<string>) => isFresh(r, since) && !viewedSince(r, viewed);
+
+/** Clears New badges without holding up navigation (see /api/leads/seen). */
+function postSeen(body: { id: string } | { at: string }) {
+  const json = JSON.stringify(body);
+  if (typeof navigator !== "undefined" && "sendBeacon" in navigator && navigator.sendBeacon("/api/leads/seen", new Blob([json], { type: "application/json" }))) return;
+  void fetch("/api/leads/seen", { method: "POST", headers: { "content-type": "application/json" }, body: json, keepalive: true }).catch(() => {});
+}
 
 /** The extra filters from the Filters panel. */
 function passes(r: AudienceItem, f: LeadFilterState) {
@@ -99,7 +111,7 @@ function passes(r: AudienceItem, f: LeadFilterState) {
   if (f.signals.length && !f.signals.some((s) => types.includes(s))) return false;
   const posts = r.post_ids ? r.post_ids.split(",") : [];
   if (f.multiPost && posts.length < 2) return false;
-  if (f.post && !posts.includes(f.post)) return false;
+  if (f.post && !f.post.split(",").some((id) => posts.includes(id))) return false;
   if (f.website && !websiteFor(r)) return false;
   const followed = f.followed ?? "any";
   if (followed === "yes" && !r.followed_at) return false;
@@ -115,6 +127,7 @@ function passes(r: AudienceItem, f: LeadFilterState) {
 export function LeadList({
   items,
   postLabels,
+  postMeta,
   enrich,
   initialSort = "fit",
   initialFilters,
@@ -125,9 +138,12 @@ export function LeadList({
   heading,
   intro,
   views = true,
+  clearNewOnLeave = false,
 }: {
   items: AudienceItem[];
   postLabels?: Record<string, string>;
+  /** Author, date and text for the Post filter's picker (keys match postLabels). */
+  postMeta?: Record<string, { text: string; author: string; avatar: string | null; date: string; competitor: boolean }>;
   enrich?: EnrichConfig;
   initialSort?: SortKey;
   initialFilters?: Partial<LeadFilterState>;
@@ -144,6 +160,8 @@ export function LeadList({
   intro?: React.ReactNode;
   /** All / New / Removed at the top of the panel (off on Followers). */
   views?: boolean;
+  /** Main Leads page: leaving it marks everything that was new on arrival as seen. */
+  clearNewOnLeave?: boolean;
 }) {
   const [, start] = useTransition();
   const removedView = view === "removed";
@@ -234,6 +252,35 @@ export function LeadList({
   const cutoff = fresh && freshMode ? freshCutoff(freshMode, fresh) : null;
   // "New" badges on cards always mean "since your last check".
   const badgeCutoff = fresh?.since ?? null;
+  // Leads opened on this visit: their New badge goes at once (the server records it too).
+  const [viewed, setViewed] = useState<Set<string>>(() => new Set());
+  const markViewed = useCallback(
+    (id: string) => {
+      const r = items.find((x) => x.account_id === id);
+      if (!r || !badgeCutoff || !isNew(r, badgeCutoff)) return;
+      setViewed((v) => (v.has(id) ? v : new Set(v).add(id)));
+      postSeen({ id });
+    },
+    [items, badgeCutoff],
+  );
+  // Leaving the Leads page (another page, or closing the tab) marks what was new when it loaded as seen.
+  // Only after a real look: React's dev double-mount and a bounce-through don't count.
+  const leaveAt = fresh?.now;
+  useEffect(() => {
+    if (!clearNewOnLeave || !leaveAt) return;
+    const since = Date.now();
+    let sent = false;
+    const leave = () => {
+      if (sent || Date.now() - since < 2500) return;
+      sent = true;
+      postSeen({ at: leaveAt });
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [clearNewOnLeave, leaveAt]);
   const [marking, startMarking] = useTransition();
   const markSeen = () => startMarking(async () => void (await markLeadsSeenAction(fresh?.now)));
   const chooseSort = (k: SortKey) => setSort(k);
@@ -248,6 +295,18 @@ export function LeadList({
     setFreshModeRaw(null);
   };
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
+  // The Post filter's choices, each with how many leads (and qualified) it brought.
+  const pickerPosts = useMemo(() => {
+    if (!postLabels) return undefined;
+    const leads: Record<string, number> = {};
+    const qualified: Record<string, number> = {};
+    for (const r of rows)
+      for (const id of r.post_ids ? r.post_ids.split(",") : []) {
+        leads[id] = (leads[id] ?? 0) + 1;
+        if (verdictOf(r) === "qualified") qualified[id] = (qualified[id] ?? 0) + 1;
+      }
+    return Object.entries(postLabels).map(([id, label]) => ({ id, label, ...postMeta?.[id], leads: leads[id] ?? 0, qualified: qualified[id] ?? 0 }));
+  }, [postLabels, postMeta, rows]);
   // The lead shown in the quick-view panel on the right, if any.
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -332,10 +391,10 @@ export function LeadList({
     const cuts = (Object.keys(c) as FreshMode[]).map((m) => [m, freshCutoff(m, fresh)] as const);
     for (const r of rows) {
       if (!shown.has(verdictOf(r) ?? "unscored")) continue;
-      for (const [m, cut] of cuts) if (isFresh(r, cut)) c[m]++;
+      for (const [m, cut] of cuts) if (m === "seen" ? isNew(r, cut, viewed) : isFresh(r, cut)) c[m]++;
     }
     return c;
-  }, [rows, shown, fresh]);
+  }, [rows, shown, fresh, viewed]);
   // The order you're looking at holds still when data refreshes under you (an enrich or Find email landing):
   // it only re-sorts when you change the sort, filters or search. New people go to the end until then.
   const [order, setOrder] = useState<{ key: string; pos: Map<string, number> } | null>(null);
@@ -346,7 +405,7 @@ export function LeadList({
     return rows
       .filter((r) => {
         if (!shown.has(verdictOf(r) ?? "unscored")) return false;
-        if (cutoff && !isFresh(r, cutoff)) return false;
+        if (cutoff && !(freshMode === "seen" ? isNew(r, cutoff) : isFresh(r, cutoff))) return false;
         if (!passes(r, filters)) return false;
         if (!needle) return true;
         return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
@@ -356,7 +415,7 @@ export function LeadList({
           // In Removed, people who engaged again come first.
           (removedView ? (b.reengaged ?? 0) - (a.reengaged ?? 0) : 0) || cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b),
       );
-  }, [rows, shown, q, sort, filters, removedView, cutoff]);
+  }, [rows, shown, q, sort, filters, removedView, cutoff, freshMode]);
   // Taken during render (React's "adjust state when an input changes" pattern), so the first paint is already in order.
   if (order?.key !== orderKey) setOrder({ key: orderKey, pos: new Map(sorted.map((r, i) => [r.account_id, i])) });
   const held = order?.key === orderKey ? order.pos : null;
@@ -388,13 +447,14 @@ export function LeadList({
   const show = useCallback((id: string | null, reveal = false) => {
     setOpenId(id);
     if (!id) return;
+    markViewed(id);
     last.current = id;
     if (!reveal) return;
     // Stepping with the keyboard: bring the lead into view (centred) only if it isn't already fully visible.
     const el = document.getElementById(`lead-${id}`);
     const box = el?.getBoundingClientRect();
     if (el && box && (box.top < 0 || box.bottom > window.innerHeight)) el.scrollIntoView({ block: box.height > window.innerHeight ? "start" : "center" });
-  }, []);
+  }, [markViewed]);
   const step = useCallback(
     (dir: 1 | -1) => {
       if (!visible.length) return;
@@ -505,7 +565,7 @@ export function LeadList({
       setFilters={setFilters}
       signalCounts={signalCounts}
       hasFollows={rows.some((r) => r.followed_at)}
-      posts={postLabels ? Object.entries(postLabels).map(([id, label]) => ({ id, label })) : undefined}
+      posts={pickerPosts}
       showEnrichment={Boolean(enrich) || hasEnrichment}
       onRemoveNot={removedView ? undefined : () => act(rows.filter((r) => verdictOf(r) === "not").map((r) => r.account_id))}
       onClearAll={clearAll}
@@ -515,7 +575,7 @@ export function LeadList({
   return (
     <div className="flex min-w-0 items-start">
       {/* Filter panel: a column beside the table on wide screens, a drawer on narrow ones. */}
-      <aside className="sticky top-12 hidden h-[calc(100dvh-3rem)] w-64 shrink-0 border-r border-border bg-white lg:block">{panel}</aside>
+      <aside className="sticky top-12 hidden h-[calc(100dvh-3rem)] w-72 shrink-0 border-r border-border bg-white lg:block">{panel}</aside>
       {panelOpen && (
         <>
           <div className="fixed inset-0 z-40 bg-black/30 lg:hidden" onClick={() => setPanelOpen(false)} aria-hidden />
@@ -675,7 +735,7 @@ export function LeadList({
                       >
                         {r.name ?? `@${r.username}`}
                       </Link>
-                      {badgeCutoff && isFresh(r, badgeCutoff) && <NewBadge r={r} cutoff={badgeCutoff} />}
+                      {badgeCutoff && isNew(r, badgeCutoff, viewed) && <NewBadge r={r} cutoff={badgeCutoff} />}
                     </div>
                     <div className="truncate text-xs text-muted-foreground">
                       <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="hover:text-sky-700 hover:underline" title="Open their X profile">
