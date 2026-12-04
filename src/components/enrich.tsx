@@ -53,6 +53,7 @@ export interface EnrichmentView {
   error: string | null;
   site_error?: string | null;
   inbox_checked?: boolean;
+  inbox_domain?: string | null;
   domain_checked?: boolean;
   website_source?: string | null;
 }
@@ -240,9 +241,16 @@ export function noEmailText(s: EmailState, domain: string | null) {
 
 /** Whether "Find email" makes sense for this result: never asked, skipped by an older run, or the company inbox is still unchecked. */
 export function canFindEmail(s: EmailState, domain: string | null, e?: EnrichmentView | null) {
-  if (s.kind === "not_found" || s.kind === "no_name") return Boolean(domain) && !e?.inbox_checked;
+  if (s.kind === "not_found" || s.kind === "no_name") return Boolean(domain) && !inboxDone(e, domain);
   if (s.kind === "no_domain") return Boolean(e) && !e?.domain_checked;
   return s.kind === "not_asked" || s.kind === "off" || s.kind === "error" || (s.kind === "not_passed" && Boolean(domain));
+}
+
+/** The company inbox was already checked on this domain: another click would only spend money. */
+function inboxDone(e: EnrichmentView | null | undefined, domain: string | null) {
+  if (!e?.inbox_checked) return false;
+  const root = (d: string) => d.replace(/^www\./, "").split(".").slice(-2).join(".");
+  return !e.inbox_domain || !domain || root(e.inbox_domain) === root(domain);
 }
 
 /** After a miss on their own address, the button looks for the company's shared inbox instead. */

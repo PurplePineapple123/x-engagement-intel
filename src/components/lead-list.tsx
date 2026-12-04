@@ -13,7 +13,7 @@ import type { AudienceItem } from "./audience-table";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
 import { activeFilterCount, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { FRESH_LABEL, LeadPanel, type FreshMode } from "./lead-panel";
-import { canFindEmail, canFindLinkedIn, EmailChip, emailState, EnrichButton, EnrichProgress, FindFieldButton, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { canFindEmail, canFindLinkedIn, EmailChip, emailButtonInbox, emailState, EnrichButton, EnrichProgress, FindFieldButton, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LeadDrawer, loadTrail } from "./lead-drawer";
 import { CsvButton, writeHref } from "./reach";
 import { useRefreshOnEnrich } from "./enrich-runs";
@@ -894,7 +894,13 @@ export function LeadList({
           </button>
           {enrich && !removedView && (() => {
             const live = selectedRows.filter((r) => r.source === "live" && !r.protected);
-            const noEmail = live.filter((r) => !enrichmentOf(r)?.email).map((r) => r.account_id);
+            // Only leads whose email search hasn't already run to the end: a repeat would just spend again.
+            const noEmail = live
+              .filter((r) => {
+                const e = enrichmentOf(r);
+                return !e || canFindEmail(emailState(e), e.domain, e);
+              })
+              .map((r) => r.account_id);
             const noLinkedIn = live.filter((r) => canFindLinkedIn(enrichmentOf(r))).map((r) => r.account_id);
             const notEnriched = enrichable(selectedRows);
             return (
@@ -953,11 +959,11 @@ function ContactCell({ r, e, enrich }: { r: AudienceItem; e: EnrichmentView | nu
   const s = e ? emailState(e) : null;
   if (s && s.email !== null) return <EmailChip s={s} />;
   const domain = e?.domain ?? host ?? null;
-  const canFind = enrich && r.source === "live" && !r.protected && (!s || canFindEmail(s, domain));
+  const canFind = enrich && r.source === "live" && !r.protected && (!s || canFindEmail(s, domain, e));
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
       {canFind ? (
-        <FindFieldButton id={r.account_id} field="email" config={enrich} enriched={Boolean(e)} />
+        <FindFieldButton id={r.account_id} field="email" config={enrich} enriched={Boolean(e)} inbox={Boolean(s && emailButtonInbox(s))} />
       ) : s ? (
         <span className="text-xs text-muted-foreground">{noEmailText(s, domain)}</span>
       ) : null}

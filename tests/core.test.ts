@@ -856,6 +856,9 @@ test("enrichment waterfall: discard rules stop early, posts only checked when th
       { email: "hello@acme.com", type: "generic", confidence: 70, first_name: null, last_name: null, position: null },
       { email: "bob@acme.com", type: "personal", confidence: 90, first_name: "Bob", last_name: "Smith", position: null },
     ];
+    const repeat = await en.findEmailFor(leads[0].account_id, biz, { testing: true });
+    assert.equal(repeat.email, null, "a search that already ran to the end isn't run (or charged) again");
+    await clear();
     const inbox = await en.findEmailFor(leads[0].account_id, biz, { testing: true });
     assert.equal(inbox.email, "hello@acme.com", "prefers hello@ over info@");
     assert.equal(inbox.email_kind, "inbox");
@@ -1072,8 +1075,13 @@ test("finding contacts: company site from a tagged account or the company name, 
     assert.equal(b.email, null);
     assert.equal(b.inbox_checked, true, "Hunter's list and the website were both checked");
     assert.ok(calls.includes("site blog2video.ai"));
+    // Asked again: the search already ran to the end on this domain, so nothing is called or charged.
+    calls.length = 0;
     const again = await en.findEmailFor(id, biz, { testing: true });
-    assert.ok(again.steps.filter((st) => /Hunter has no emails/.test(st)).length >= 2);
+    assert.deepEqual(calls, [], "no second paid lookup");
+    assert.equal(again.cost_usd, b.cost_usd);
+    assert.ok(again.steps.some((st) => /already looked up/.test(st)));
+    assert.equal(en.emailLookupDone({ ...again, domain: "newco.com" }), false, "a new company domain is worth one more lookup");
 
     // Nothing anywhere: says so, and the search is marked done so the button doesn't loop.
     await m.db.q("DELETE FROM enrichments WHERE account_id = $1", [id]);
