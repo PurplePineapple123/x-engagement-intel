@@ -162,6 +162,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               hideReview
               prominent
               scan={scan}
+              autoOpen={!analysed && (await props.searchParams).scan === "1"}
             />
           </div>
         </div>

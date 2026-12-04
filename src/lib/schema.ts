@@ -363,6 +363,14 @@ CREATE TABLE IF NOT EXISTS post_scans (
   error TEXT,
   finished_at TEXT
 );
+-- Guided first run (/welcome): onboarded_at is set when the person finishes or skips it.
+-- x_website is the link on their X profile, used to prefill the company website.
+-- People who already have posts or an ICP are past it, so they never see it.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarded_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS x_website TEXT;
+UPDATE users u SET onboarded_at = u.created_at WHERE u.onboarded_at IS NULL AND (
+  EXISTS (SELECT 1 FROM posts p WHERE p.owner_id = u.id)
+  OR EXISTS (SELECT 1 FROM businesses b WHERE b.owner_id = u.id AND b.icp IS NOT NULL AND b.icp <> ''));
 
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);

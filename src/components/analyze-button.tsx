@@ -35,9 +35,11 @@ export function AnalyzeButton(props: {
   compact?: boolean;
   /** The scan's state at render time, so a reload mid-scan keeps showing it. */
   scan?: ScanState;
+  /** Open the cost estimate straight away (arriving from the first-run "Scan this post"). */
+  autoOpen?: boolean;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(props.autoOpen));
   const [starting, setStarting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const scan = useScan(props.postId, props.scan);
