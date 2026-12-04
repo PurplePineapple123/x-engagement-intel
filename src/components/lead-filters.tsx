@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { control } from "@/components/ui/control";
 
 export interface LeadFilterState {
   minFollowers: number;
@@ -105,8 +106,8 @@ export function LeadFilters({
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "inline-flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm",
-          n ? "border-foreground/30 text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+          control,
+          n > 0 && "border-foreground/30",
         )}
       >
         <SlidersHorizontal className="size-4" />

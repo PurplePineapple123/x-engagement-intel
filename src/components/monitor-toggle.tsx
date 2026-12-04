@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Radar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { setMonitorAction } from "@/app/actions";
+import { control } from "@/components/ui/control";
 import { cn } from "@/lib/utils";
 
 /** "Auto-monitor" switch for a post: re-scans on a schedule and scores new people. */
@@ -43,8 +44,9 @@ export function MonitorToggle(props: {
         onClick={() => (props.on ? set(false) : setOpen((o) => !o))}
         title={props.disabledReason ?? (props.on && props.lastNote ? `Last run: ${props.lastNote}` : undefined)}
         className={cn(
-          "inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-sm transition-colors disabled:opacity-50",
-          props.on ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-border bg-card text-muted-foreground hover:text-foreground",
+          control,
+          "gap-2",
+          props.on && "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-50 [&_svg]:text-emerald-600",
         )}
       >
         <Radar className={cn("size-4", props.on && "animate-pulse")} />
@@ -55,7 +57,7 @@ export function MonitorToggle(props: {
       </button>
       {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
       {open && (
-        <div className="absolute left-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
+        <div className="absolute right-0 top-full z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 text-left text-xs shadow-xl">
           <div className="mb-1.5 font-medium">Watch this post automatically</div>
           <p className="mb-2 text-muted-foreground">
             Re-scans every hour while the post is under 2 days old, then once a day until {stop} (X stops returning replies after 7 days). New people are scored as

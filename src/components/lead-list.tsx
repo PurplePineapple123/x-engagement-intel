@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, UserPlus, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
+import { control } from "@/components/ui/control";
 import { removeLeadsAction, restoreLeadsAction, userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
@@ -388,87 +389,71 @@ export function LeadList({
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* One toolbar: verdicts, how they engaged, search, then filters, sort and enrich. */}
+      <div className="mb-3 flex flex-wrap items-center gap-1.5 xl:flex-nowrap [&>*]:shrink-0">
+        <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Show verdicts">
           {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
             const on = shown.has(f.value);
             return (
-              <label
+              <button
                 key={f.value}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggle(f.value)}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm select-none transition-colors",
-                  on ? "border-foreground/20 bg-card text-foreground shadow-sm" : "border-border bg-transparent text-muted-foreground hover:text-foreground",
+                  "inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors",
+                  on ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <input type="checkbox" checked={on} onChange={() => toggle(f.value)} className="size-3.5 accent-foreground" />
-                <span className={cn("size-2 rounded-full", f.dot)} />
+                <span className={cn("size-2 rounded-full", f.dot, !on && "opacity-40")} />
                 {f.label}
                 <span className="tabular-nums text-muted-foreground">{counts[f.value]}</span>
-              </label>
+              </button>
             );
           })}
-          {!removedView && counts.not > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setConfirmNot((o) => !o)}
-                className="inline-flex h-[34px] items-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="Remove everyone marked Not a fit from your leads"
-              >
-                <EyeOff className="size-3.5" />
-                Clear out Not a fit
-              </button>
-              {confirmNot && (
-                <>
-                  <div className="fixed inset-0 z-10" onClick={() => setConfirmNot(false)} />
-                  <div className="absolute left-0 z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
-                    <div className="text-sm font-medium">Remove {people(counts.not)} marked Not a fit?</div>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      They leave {postLabels ? "All leads and every post" : "this post and All leads"}, stay gone on rescans, and won&apos;t be scored by AI
-                      again. You can restore them any time from Removed.
-                    </p>
-                    <div className="mt-3 flex justify-end gap-2">
-                      <button type="button" onClick={() => setConfirmNot(false)} className="h-8 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground">
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmNot(false);
-                          act(rows.filter((r) => verdictOf(r) === "not").map((r) => r.account_id));
-                        }}
-                        className="h-8 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:bg-foreground/90"
-                      >
-                        Remove {counts.not}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
         </div>
-        {enrich && !removedView && (
-          <div className="ml-auto">
-            <EnrichButton
-              ids={visible.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id)}
-              config={enrich}
-              label="Enrich shown"
-            />
+        {!removedView && counts.not > 0 && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setConfirmNot((o) => !o)}
+              className={cn(control, "px-2")}
+              title={`Clear out Not a fit: remove ${people(counts.not)} from your leads`}
+              aria-label="Clear out Not a fit"
+            >
+              <EyeOff />
+            </button>
+            {confirmNot && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setConfirmNot(false)} />
+                <div className="absolute left-0 z-20 mt-2 w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
+                  <div className="text-sm font-medium">Remove {people(counts.not)} marked Not a fit?</div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    They leave {postLabels ? "All leads and every post" : "this post and All leads"}, stay gone on rescans, and won&apos;t be scored by AI
+                    again. You can restore them any time from Removed.
+                  </p>
+                  <div className="mt-3 flex justify-end gap-2">
+                    <button type="button" onClick={() => setConfirmNot(false)} className="h-8 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground">
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmNot(false);
+                        act(rows.filter((r) => verdictOf(r) === "not").map((r) => r.account_id));
+                      }}
+                      className="h-8 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:bg-foreground/90"
+                    >
+                      Remove {counts.not}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
-        <div className={cn(!enrich && "ml-auto")}>
-          <LeadFilters
-            value={filters}
-            onChange={setFilters}
-            posts={postLabels ? Object.entries(postLabels).map(([id, label]) => ({ id, label })) : undefined}
-            showEnrichment={Boolean(enrich) || hasEnrichment}
-          />
-        </div>
-        <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
-        <div className="basis-full" />
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by how they engaged">
-          {ENGAGEMENT_ORDER.filter((t) => t !== "follow" || signalCounts.follow > 0).map((t) => {
+        <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Filter by how they engaged">
+          {ENGAGEMENT_ORDER.filter((t) => t !== "follow" || (signalCounts.follow > 0 && rows.some((r) => !r.followed_at))).map((t) => {
             const e = ENGAGEMENT[t];
             const Icon = e.icon;
             const on = filters.signals.includes(t);
@@ -478,19 +463,19 @@ export function LeadList({
                 type="button"
                 onClick={() => toggleSignal(t)}
                 aria-pressed={on}
+                title={`Only people who ${e.label.toLowerCase()}`}
                 className={cn(
-                  "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm ring-1 transition-colors ring-inset",
-                  on ? e.pill + " font-medium" : "bg-card text-muted-foreground ring-border hover:text-foreground",
+                  "inline-flex h-full items-center gap-1 rounded-md px-2 text-[13px] transition-colors",
+                  on ? e.pill + " font-medium" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <Icon className="size-3.5" />
-                {e.label}
-                <span className="tabular-nums opacity-70">{signalCounts[t]}</span>
+                <span className="tabular-nums">{signalCounts[t]}</span>
               </button>
             );
           })}
         </div>
-        <label className="relative">
+        <label className="relative min-w-32 flex-1 shrink!">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
@@ -499,12 +484,27 @@ export function LeadList({
               setQ(e.target.value);
             }}
             placeholder="Search name, role, company, bio"
-            className="h-9 w-72 rounded-lg border border-border bg-card pr-3 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/40"
+            className="h-8 w-full rounded-lg border border-border bg-card pr-3 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
           />
         </label>
+        <LeadFilters
+          value={filters}
+          onChange={setFilters}
+          posts={postLabels ? Object.entries(postLabels).map(([id, label]) => ({ id, label })) : undefined}
+          showEnrichment={Boolean(enrich) || hasEnrichment}
+        />
+        <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
+        {enrich && !removedView && (
+          <EnrichButton
+            ids={visible.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id)}
+            config={enrich}
+            label="Enrich"
+          />
+        )}
         {!removedView && removedCount > 0 && (
-          <Link href="/audience/removed" className="ml-auto text-sm text-muted-foreground hover:text-foreground hover:underline">
-            Removed <span className="tabular-nums">{removedCount}</span>
+          <Link href="/audience/removed" className={cn(control, "text-muted-foreground")} title="People you removed. Restore them any time.">
+            <EyeOff />
+            <span className="tabular-nums">{removedCount}</span>
           </Link>
         )}
       </div>
@@ -785,7 +785,7 @@ function SortMenu({ value, onChange, hasEnrichment }: { value: SortKey; onChange
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm text-foreground"
+        className={control}
         aria-haspopup="menu"
         aria-expanded={open}
       >
