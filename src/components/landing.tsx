@@ -1,4 +1,4 @@
-import { ArrowRight, Loader2, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
+import { ArrowRight, ChevronDown, Loader2, AtSign, BarChart3, Building2, Check, Download, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Sparkles, Target, UserPlus, Users, Zap } from "lucide-react";
 import Image from "next/image";
 import type { CSSProperties as _C, ReactNode } from "react";
 import { Mark, XLogo } from "@/components/brand";
@@ -22,7 +22,8 @@ const NAV = [
   { href: "#discovery", label: "Lead discovery" },
   { href: "#signals", label: "Signals" },
   { href: "#competitors", label: "Competitors" },
-  { href: "#outreach", label: "Outreach" },
+  { href: "#outreach", label: "Enrich & send" },
+  { href: "#faq", label: "FAQ" },
 ];
 
 /** The public homepage for signed-out visitors. Signed-in users never see it ("/" is their Posts page). */
@@ -124,15 +125,7 @@ export function Landing() {
         visual={<CompetitorsCard />}
       />
 
-      <Feature
-        id="outreach"
-        flip
-        eyebrow="Enrich and reach out"
-        title="From like to conversation."
-        body="Enrich a lead to get their company, website and work email. Then reply on X, send a DM or email them, with the exact post they engaged with as your opener."
-        points={["Company and email lookup", "Reply, DM or email in one click", "Export any list to CSV, or ask for leads in Claude, ChatGPT and Cursor"]}
-        visual={<OutreachCard />}
-      />
+      <EnrichAndSend />
 
       {/* How it works */}
       <section className="mx-auto max-w-[1120px] px-5 sm:px-8">
@@ -152,6 +145,8 @@ export function Landing() {
           ))}
         </div>
       </section>
+
+      <Faq />
 
       <section className="mx-auto max-w-[1120px] px-3 pb-14 sm:px-8">
         <div className="flex flex-col items-center gap-5 rounded-[28px] bg-muted/60 px-6 py-14 text-center">
@@ -416,55 +411,187 @@ function CompetitorsCard() {
   );
 }
 
-/** Enrich and reach out: the lead's company and email, plus the three ways to reach them. */
-function OutreachCard() {
+/** Enrich and send: its own full-width section so it stands out. */
+function EnrichAndSend() {
+  const steps = [
+    { k: "Website", v: "loopwise.io, from their bio" },
+    { k: "Company", v: "Loopwise · B2B SaaS · ~40 people" },
+    { k: "Fit", v: "Matches 3 of your rules · 8.5 / 10" },
+    { k: "Email", v: "jordan@loopwise.io" },
+  ];
   return (
-    <Panel>
-      <div className="flex items-center gap-3 px-4 pt-4">
-        <Photo src="/landing/jordan.jpg" size={48} />
-        <div className="min-w-0 flex-1 text-[14px] leading-tight">
-          <div className="truncate font-semibold">Jordan Reyes</div>
-          <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">@jordanreyes · Head of Growth</div>
+    <section id="outreach" className="mx-auto max-w-[1120px] scroll-mt-20 px-3 py-6 sm:px-8 sm:py-10">
+      <div className="relative overflow-hidden rounded-[28px] bg-[#15163a] px-5 py-12 text-white sm:px-12 sm:py-16">
+        <div className="pointer-events-none absolute -top-40 -right-32 size-[480px] rounded-full bg-[#e48d7c]/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-48 -left-24 size-[420px] rounded-full bg-[#6d4a88]/40 blur-3xl" />
+        <div className="relative max-w-[620px]">
+          <div className="text-xs font-semibold tracking-wide text-white/60 uppercase">Enrich and send</div>
+          <h2 className="mt-3 text-[30px] leading-[1.1] font-semibold tracking-[-0.02em] text-balance sm:text-[42px]">Enrich a lead. Then start the conversation.</h2>
+          <p className="mt-4 text-[15px] leading-relaxed text-white/70 sm:text-base">
+            One click finds their company, sizes them up against your rules and looks up a work email. Then reply on X, send a DM or email them, opening with the post they engaged with.
+          </p>
         </div>
-        <VerdictPill v="qualified" score={94} />
-      </div>
-      <dl className="mx-4 mt-4 divide-y divide-border rounded-xl ring-1 ring-border text-[13px]">
-        {[
-          { icon: Building2, k: "Works at", v: "Loopwise · loopwise.io" },
-          { icon: Mail, k: "Email", v: "jordan@loopwise.io" },
-          { icon: MessageCircle, k: "Replied", v: "“How are you pricing this?”" },
-        ].map(({ icon: Icon, k, v }, i) => (
-          <div key={k} data-rv style={seq(i + 1)} className="flex items-center gap-3 px-3 py-2.5">
-            <Icon className="size-4 shrink-0 text-muted-foreground" />
-            <dt className="w-16 shrink-0 text-muted-foreground">{k}</dt>
-            <dd className="flex min-w-0 items-center gap-1.5 truncate font-medium">
-              {v}
-            </dd>
+
+        <Reveal className="relative mt-10 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.1fr)] lg:items-center">
+          {/* 1. Enrich */}
+          <div data-rv style={seq(0)} className="min-w-0 rounded-2xl bg-card p-4 text-foreground shadow-[0_30px_60px_-30px_rgba(0,0,0,0.7)] sm:p-5">
+            <div className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <span className="flex size-5 items-center justify-center rounded-full bg-foreground text-[11px] text-background">1</span>
+              Enrich
+            </div>
+            <div className="mt-3 flex items-center gap-3">
+              <Photo src="/landing/jordan.jpg" size={44} />
+              <div className="min-w-0 flex-1 text-[14px] leading-tight">
+                <div className="truncate font-semibold">Jordan Reyes</div>
+                <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">@jordanreyes · Head of Growth</div>
+              </div>
+              <VerdictPill v="qualified" score={94} />
+            </div>
+            <ul className="mt-4 space-y-2">
+              {steps.map((st, i) => (
+                <li key={st.k} data-rv style={seq(i * 2 + 1)} className="flex items-start gap-3 rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] sm:items-center">
+                  <span className="relative mt-px inline-flex size-4 shrink-0 sm:mt-0">
+                    <Loader2 data-pending data-spin style={seq(i * 2 + 2)} className="absolute inset-0 size-4 text-muted-foreground" />
+                    <Check data-done style={seq(i * 2 + 2)} className="absolute inset-0 size-4 text-emerald-600" />
+                  </span>
+                  <span className="w-16 shrink-0 text-muted-foreground">{st.k}</span>
+                  <span className={`min-w-0 leading-snug font-medium sm:truncate ${st.k === "Email" ? "text-emerald-700" : ""}`}>{st.v}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-        ))}
-      </dl>
-      <div data-rv style={seq(4)} className="mt-4 grid grid-cols-3 gap-2 border-t border-border bg-muted/40 px-4 py-3 text-[12.5px] font-medium">
-        <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-foreground py-2 text-background">
-          <XLogo className="size-3" />
-          Reply
-        </span>
-        <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-card py-2 ring-1 ring-border">
-          <MessageCircle className="size-3.5" />
-          DM
-        </span>
-        <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-card py-2 ring-1 ring-border">
-          <Mail className="size-3.5" />
-          Email
-        </span>
+
+          <div data-rv style={seq(9)} className="hidden justify-center lg:flex">
+            <span className="flex size-10 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/20">
+              <ArrowRight className="size-4" />
+            </span>
+          </div>
+
+          {/* 2. Send */}
+          <div data-rv style={seq(10)} className="min-w-0 rounded-2xl bg-card p-4 text-foreground shadow-[0_30px_60px_-30px_rgba(0,0,0,0.7)] sm:p-5">
+            <div className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <span className="flex size-5 items-center justify-center rounded-full bg-foreground text-[11px] text-background">2</span>
+              Send
+            </div>
+            <div className="mt-3 inline-flex rounded-full bg-muted p-0.5 text-[12.5px] font-medium">
+              <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-muted-foreground">
+                <XLogo className="size-3" />
+                Reply
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-muted-foreground">
+                <MessageCircle className="size-3.5" />
+                DM
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 shadow-sm ring-1 ring-border">
+                <Mail className="size-3.5" />
+                Email
+              </span>
+            </div>
+            <div className="mt-3 overflow-hidden rounded-xl ring-1 ring-border">
+              <div className="flex gap-2 border-b border-border px-3 py-2 text-[12.5px]">
+                <span className="text-muted-foreground">To</span>
+                <span className="font-medium">jordan@loopwise.io</span>
+              </div>
+              <div className="flex gap-2 border-b border-border px-3 py-2 text-[12.5px]">
+                <span className="text-muted-foreground">Subject</span>
+                <span className="font-medium">Your question about pricing</span>
+              </div>
+              <div className="px-3 py-3 text-[13px] leading-relaxed">
+                <div data-rv style={seq(11)} className="mb-2.5 flex items-start gap-1.5 rounded-lg bg-sky-50 px-2.5 py-1.5 text-[12px] text-sky-800 ring-1 ring-sky-200 ring-inset">
+                  <MessageCircle className="mt-0.5 size-3.5 shrink-0" />
+                  <span className="sm:truncate">They replied: “How are you pricing this? We&apos;re looking at options for Q1.”</span>
+                </div>
+                <p data-rv style={seq(12)}>
+                  Hi Jordan, saw your question on my onboarding post. Happy to walk you through pricing. Got 15 minutes this week?
+                </p>
+              </div>
+            </div>
+            <div data-rv style={seq(13)} className="mt-3 flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                <Download className="size-3.5" />
+                Or export your list to CSV
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-foreground px-4 py-2 text-[13px] font-semibold whitespace-nowrap text-background">
+                Open in mail
+                <ArrowRight className="size-3.5" />
+              </span>
+            </div>
+          </div>
+        </Reveal>
+
+        <div className="relative mt-8 flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-white/70">
+          {["Company and work email lookup", "Reply, DM or email in one click", "CSV export for your CRM", "Ask for leads in Claude, ChatGPT and Cursor"].map((t) => (
+            <span key={t} className="inline-flex items-center gap-1.5">
+              <Check className="size-3.5 text-emerald-400" />
+              {t}
+            </span>
+          ))}
+        </div>
       </div>
-      <div className="flex items-center justify-between border-t border-border px-4 py-2.5 text-[12px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <Download className="size-3.5" />
-          Export 14 qualified leads to CSV
-        </span>
-        <ArrowRight className="size-3.5" />
+    </section>
+  );
+}
+
+const FAQS: { q: string; a: string }[] = [
+  {
+    q: "What does Engagement Intel do?",
+    a: "It turns engagement on X into a lead list. Pick a post and we read everyone who liked, replied, reposted or quoted it, check each person against your ideal customer, and tell you who is worth reaching out to and why.",
+  },
+  {
+    q: "Which signals count?",
+    a: "Likes, replies, reposts, quotes and new follows. We also track repeat engagers across your posts, so the people who keep showing up rise to the top.",
+  },
+  {
+    q: "Is it free?",
+    a: "New accounts get free credit to try it. Every scan shows its cost before it runs, so nothing is spent without you seeing it first.",
+  },
+  {
+    q: "Is my X account safe?",
+    a: "You sign in with X's official sign-in. We only read your posts and their public engagement. We never post, like, follow or DM from your account, and you can revoke access any time in your X settings.",
+  },
+  {
+    q: "How does qualification work?",
+    a: "Add your website and AI drafts your ideal customer, which you can edit. Each person's profile is then scored against it and sorted into Qualified, Maybe or Not a fit, with a short reason you can check. You can correct any verdict.",
+  },
+  {
+    q: "Can I get their email?",
+    a: "Yes. Enrich a lead and we find their company and look up a work email when one is available. Then reply on X, send a DM or email them, or export the list to CSV.",
+  },
+  {
+    q: "Can I find leads on my competitors' posts?",
+    a: "Yes. Add competitor brands and founders (AI can suggest them from your website) and we find and qualify the people engaging with their posts, labeled with where we found them.",
+  },
+  {
+    q: "Who is it for?",
+    a: "Founders, sales and growth teams, and anyone who posts on X and wants more customers from it.",
+  },
+  {
+    q: "Does it work with Claude, ChatGPT or Cursor?",
+    a: "Yes. Connect it as an MCP server and ask for your best leads, or about a specific person, right from your AI assistant.",
+  },
+];
+
+function Faq() {
+  return (
+    <section id="faq" className="mx-auto max-w-[1120px] scroll-mt-20 px-5 sm:px-8">
+      <div className="grid gap-8 border-t border-border py-14 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-16">
+        <div>
+          <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">FAQ</div>
+          <h2 className="mt-3 text-[30px] leading-[1.1] font-semibold tracking-[-0.02em] sm:text-[38px]">Questions, answered.</h2>
+        </div>
+        <div className="divide-y divide-border border-y border-border">
+          {FAQS.map((f, i) => (
+            <details key={f.q} className="group" open={i === 0}>
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-[15px] font-medium [&::-webkit-details-marker]:hidden">
+                {f.q}
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+              </summary>
+              <p className="-mt-1 pr-8 pb-5 text-sm leading-relaxed text-muted-foreground">{f.a}</p>
+            </details>
+          ))}
+        </div>
       </div>
-    </Panel>
+    </section>
   );
 }
 
