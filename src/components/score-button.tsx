@@ -2,7 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { ChevronDown, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { control } from "@/components/ui/control";
 import { scorePostAction } from "@/app/actions";
 
 /** Scores the people on a post who have no AI verdict yet, or re-scores everyone. */
@@ -45,6 +47,55 @@ export function ScoreButton({
         )}
       </div>
       {msg && <span className="text-[11px] text-muted-foreground">{msg}</span>}
+    </div>
+  );
+}
+
+/** The same scoring actions tucked into a quiet "AI" menu, for the post page header. */
+export function ScoreMenu({ postId, unscored, returning = 0, estimate, scoredAny }: Parameters<typeof ScoreButton>[0]) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [open, setOpen] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const go = (rescore: boolean) =>
+    start(async () => {
+      const r = await scorePostAction(postId, rescore);
+      setMsg(r.ok ? (r.message ?? null) : r.error);
+      setOpen(false);
+      router.refresh();
+    });
+  if (!unscored && !scoredAny) return null;
+  const item = "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-muted disabled:opacity-50";
+  return (
+    <div className="relative">
+      <button type="button" className={control} disabled={pending} onClick={() => setOpen((o) => !o)} title={msg ?? undefined} aria-haspopup="menu" aria-expanded={open}>
+        {pending ? <Loader2 className="animate-spin" /> : <Sparkles />}
+        {pending ? "Scoring…" : unscored > 0 ? `Score ${unscored} new` : "AI score"}
+        <ChevronDown className="size-3.5" />
+      </button>
+      {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} aria-hidden />}
+      {open && (
+        <div role="menu" className="absolute right-0 top-full z-20 mt-1.5 w-64 rounded-xl border border-border bg-card p-1 shadow-lg">
+          {unscored > 0 && (
+            <button type="button" role="menuitem" className={item} onClick={() => go(false)}>
+              <span>
+                Score {unscored} new {unscored === 1 ? "person" : "people"}
+                {returning > 0 && <span className="block text-xs text-muted-foreground">Includes {returning} returning</span>}
+              </span>
+              <span className="tabular-nums text-muted-foreground">${estimate.toFixed(2)}</span>
+            </button>
+          )}
+          {scoredAny && (
+            <button type="button" role="menuitem" className={item} onClick={() => go(true)}>
+              <span>
+                Re-score everyone
+                <span className="block text-xs text-muted-foreground">Uses your corrections as examples</span>
+              </span>
+            </button>
+          )}
+          {msg && <p className="border-t border-border px-2.5 py-2 text-xs text-muted-foreground">{msg}</p>}
+        </div>
+      )}
     </div>
   );
 }
