@@ -54,6 +54,18 @@ export const env = {
       .filter(Boolean),
   /** Local only: a "Continue as demo user" button on the sign-in page. Never on Vercel. */
   devLogin: () => flag("DEV_LOGIN") && !process.env.VERCEL,
+  /** Public name of whoever runs the app, used on the Privacy and Terms pages. */
+  operatorName: () => process.env.OPERATOR_NAME?.trim() || null,
+  /**
+   * How people reach the operator: SUPPORT_EMAIL if set, otherwise a DM to the first admin on X.
+   * Shown on the Privacy and Terms pages and when someone runs out of credit.
+   */
+  support: (): { label: string; href: string | null } => {
+    const email = process.env.SUPPORT_EMAIL?.trim();
+    if (email) return { label: email, href: `mailto:${email}` };
+    const admin = env.adminUsernames()[0];
+    return admin ? { label: `@${admin} on X`, href: `https://x.com/${admin}` } : { label: "the person who shared this app", href: null };
+  },
   profileMaxAgeDays: () => Number(process.env.PROFILE_MAX_AGE_DAYS ?? "30"),
 };
 

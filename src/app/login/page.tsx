@@ -79,7 +79,17 @@ export default async function LoginPage(props: PageProps<"/login">) {
                 </button>
               </form>
             )}
-            {open && <p className="mt-3 text-center text-xs text-muted-foreground">New here? The same button creates your account.</p>}
+            <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
+              {open && "New here? The same button creates your account. "}By continuing you agree to the{" "}
+              <a href="/terms" className="underline hover:text-foreground">
+                Terms
+              </a>{" "}
+              and{" "}
+              <a href="/privacy" className="underline hover:text-foreground">
+                Privacy policy
+              </a>
+              .
+            </p>
 
             <ul className="mt-8 space-y-3 border-t border-border pt-6 text-[13px] text-muted-foreground">
               <li className="flex gap-2.5">
@@ -105,7 +115,15 @@ export default async function LoginPage(props: PageProps<"/login">) {
             </ul>
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">© {new Date().getFullYear()} Engagement Intel</p>
+        <div className="flex gap-4 text-xs text-muted-foreground">
+          <span>© {new Date().getFullYear()} Engagement Intel</span>
+          <a href="/privacy" className="hover:text-foreground">
+            Privacy
+          </a>
+          <a href="/terms" className="hover:text-foreground">
+            Terms
+          </a>
+        </div>
       </div>
 
       {/* Art side: a full-bleed animated scene, hidden on small screens so sign-in stays first */}

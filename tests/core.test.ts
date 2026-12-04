@@ -618,7 +618,7 @@ test("global cap: live work is refused for everyone once all users together reac
     await m.costs.recordCall({ platform: "x", mode: "live", endpoint: "test", usage: {}, costUsd: 0.9, ownerId: "someone-else" });
     const b = await m.costs.budget();
     assert.ok(b.remaining <= 0.1 + 1e-9 && b.globalBound);
-    await assert.rejects(m.costs.assertWithinBudget(0.5), /overall spending limit/);
+    await assert.rejects(m.costs.assertWithinBudget(0.5), /overall spending limit|usage limit/);
   } finally {
     process.env.GLOBAL_BUDGET_USD = "50";
     await m.db.q("DELETE FROM api_calls WHERE owner_id = 'someone-else'");

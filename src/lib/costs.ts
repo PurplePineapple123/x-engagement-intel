@@ -105,16 +105,19 @@ export class BudgetExceededError extends Error {}
 /** Throws unless the worst-case estimate fits in the remaining live budget. */
 export async function assertWithinBudget(estimateUsd: number) {
   const b = await budget();
-  if (estimateUsd > b.remaining + 1e-9 && b.globalBound) {
+  if (estimateUsd <= b.remaining + 1e-9) return;
+  const admin = Boolean((await currentUser())?.is_admin);
+  if (b.globalBound) {
     throw new BudgetExceededError(
-      `The app has reached its overall spending limit ($${b.globalLimit.toFixed(2)} across all users). Ask the admin to raise it.`,
+      admin
+        ? `The app has reached its overall spending limit ($${b.globalLimit.toFixed(2)} across all users). Raise GLOBAL_BUDGET_USD to continue.`
+        : `Engagement Intel has reached its usage limit for now, so live reads are paused for everyone. Try again later, or contact ${env.support().label}.`,
     );
   }
-  if (estimateUsd > b.remaining + 1e-9) {
-    throw new BudgetExceededError(
-      `Estimated cost $${estimateUsd.toFixed(3)} exceeds remaining budget $${b.remaining.toFixed(3)} of $${b.limit.toFixed(2)}.`,
-    );
-  }
+  throw new BudgetExceededError(
+    `This needs up to $${estimateUsd.toFixed(3)}, but you have $${b.remaining.toFixed(3)} left of your $${b.limit.toFixed(2)} credit.` +
+      (admin ? " Raise your cap on the Users page." : ` For more, contact ${env.support().label}.`),
+  );
 }
 
 /** Worst-case estimate for importing engagement on one post. */
