@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { runDueMonitors } from "@/lib/monitor";
 import { runDueFollowerChecks } from "@/lib/followers";
 import { runDueCompetitorFollowerChecks } from "@/lib/competitor-followers";
+import { runQueuedModelCompares } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -20,5 +21,7 @@ export async function GET(req: Request) {
   const followers = await runDueFollowerChecks();
   // And tracked competitors' new followers, once a day each.
   const competitorFollowers = await runDueCompetitorFollowerChecks();
-  return NextResponse.json({ ran: results.length, results, followers, competitorFollowers });
+  // Admin model comparisons, when one is queued.
+  const modelCompares = await runQueuedModelCompares();
+  return NextResponse.json({ ran: results.length, results, followers, competitorFollowers, modelCompares });
 }

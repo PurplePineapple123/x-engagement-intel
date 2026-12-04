@@ -387,6 +387,18 @@ CREATE TABLE IF NOT EXISTS post_scans (
 -- x_website is the link on their X profile, used to prefill the company website.
 -- People who already have posts or an ICP are past it, so they never see it.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarded_at TEXT;
+-- Admin model comparisons (scoring with several Claude models on already-scored people, nothing saved).
+-- A row with no started_at is queued; the hourly cron runs it and stores the JSON result.
+CREATE TABLE IF NOT EXISTS model_compares (
+  id SERIAL PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  models TEXT NOT NULL,
+  requested_at TEXT NOT NULL DEFAULT ${NOW},
+  started_at TEXT,
+  finished_at TEXT,
+  result TEXT,
+  error TEXT
+);
 -- The post's public counts at its last live scan (JSON {likes,reposts,quotes,replies}). Rescans re-read a list
 -- only when its count moved since then, so an unchanged post costs one cheap counts read instead of a full scan.
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS scanned_counts TEXT;
