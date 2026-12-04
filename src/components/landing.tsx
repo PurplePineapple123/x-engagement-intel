@@ -4,13 +4,12 @@ import type { CSSProperties as _C, ReactNode } from "react";
 import { Mark, XLogo } from "@/components/brand";
 import { Reveal } from "@/components/reveal";
 import { SigninScene } from "@/components/signin-scene";
-import { hasXCredentials } from "@/lib/config";
 
 function SignInButton({ className = "", label = "Sign in with X" }: { className?: string; label?: string }) {
   return (
     <a
-      href="/api/auth/x/login"
-      className={`inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-foreground px-7 text-[15px] font-semibold text-background shadow-[0_8px_24px_-10px_rgba(0,0,0,0.5)] transition-transform hover:-translate-y-px ${hasXCredentials() ? "" : "pointer-events-none opacity-40"} ${className}`}
+      href="/login"
+      className={`inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-foreground px-7 text-[15px] font-semibold text-background shadow-[0_8px_24px_-10px_rgba(0,0,0,0.5)] transition-transform hover:-translate-y-px ${className}`}
     >
       <XLogo className="size-4" />
       {label}
@@ -48,7 +47,7 @@ export function Landing() {
               Sign in
             </a>
             <a
-              href="/api/auth/x/login"
+              href="/login"
               className="inline-flex h-9 items-center gap-2 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background hover:opacity-90"
             >
               Get started
