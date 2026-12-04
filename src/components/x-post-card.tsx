@@ -9,12 +9,18 @@ export function RichText({ text }: { text: string }) {
   return (
     <>
       {parts.map((p, i) => {
-        if (/^https?:\/\//.test(p))
+        if (/^https?:\/\//.test(p)) {
+          // Trailing punctuation ("site.com:" or "site.com).") is prose, not part of the link.
+          const [, url, tail] = p.match(/^(.*?)([.,:;!?)\]'"]*)$/) ?? [p, p, ""];
           return (
-            <a key={i} href={p} target="_blank" rel="noreferrer nofollow" className="text-sky-600 hover:underline">
-              {p.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
-            </a>
+            <span key={i}>
+              <a href={url} target="_blank" rel="noreferrer nofollow" className="text-sky-600 hover:underline">
+                {url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
+              </a>
+              {tail}
+            </span>
           );
+        }
         if (/^@\w/.test(p))
           return (
             <a key={i} href={`https://x.com/${p.slice(1)}`} target="_blank" rel="noreferrer" className="text-sky-600 hover:underline">
@@ -33,7 +39,7 @@ export function RichText({ text }: { text: string }) {
   );
 }
 
-function MediaGrid({ media, href, compact }: { media: PostMedia[]; href: string; compact?: boolean }) {
+export function MediaGrid({ media, href, compact }: { media: PostMedia[]; href: string; compact?: boolean }) {
   const maxH = compact ? "max-h-[260px]" : "max-h-[420px]";
   const shown = media.slice(0, 4);
   if (!shown.length) return null;
@@ -43,10 +49,10 @@ function MediaGrid({ media, href, compact }: { media: PostMedia[]; href: string;
       {shown.map((m, i) => (
         <div
           key={`${i}-${m.url}`}
-          className={`relative bg-muted ${shown.length === 1 ? maxH : "aspect-[4/3]"} ${shown.length === 3 && i === 0 ? "row-span-2 aspect-auto" : ""}`}
+          className={`relative bg-muted ${shown.length === 1 ? maxH : compact ? "aspect-[16/10]" : "aspect-[4/3]"} ${shown.length === 3 && i === 0 ? "row-span-2 aspect-auto" : ""}`}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={m.url} alt="" loading="lazy" className={`size-full ${maxH} object-cover`} />
+          <img src={m.url} alt="" loading="lazy" className={`size-full ${shown.length === 1 ? maxH : ""} object-cover`} />
           {m.type !== "photo" && (
             <span className="absolute inset-0 flex items-center justify-center">
               <span className="flex size-12 items-center justify-center rounded-full bg-sky-500/90">

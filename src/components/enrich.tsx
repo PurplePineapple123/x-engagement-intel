@@ -151,11 +151,14 @@ const STATUS: Record<EnrichmentView["status"], { label: string; cls: string }> =
 export function EnrichmentResult({ e }: { e: EnrichmentView }) {
   const [copied, setCopied] = useState(false);
   const s = STATUS[e.status];
+  // A failed run is a quiet note, not a card: nothing was charged and the button beside it retries.
+  if (e.status === "error")
+    return <p className="mt-2 text-xs text-muted-foreground">Not enriched yet. {friendlyError(e.error ?? "")} Nothing was charged; use Retry enrich to try again.</p>;
   return (
     <div className="mt-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className={cn("rounded border px-1.5 py-0.5 text-xs font-medium", s.cls)}>{s.label}</span>
-        {e.status !== "no_website" && e.status !== "error" && (
+        {e.status !== "no_website" && (
           <span className="text-xs text-muted-foreground tabular-nums">
             Score {round(e.total_score)} / {round(e.threshold)}
           </span>
@@ -182,7 +185,6 @@ export function EnrichmentResult({ e }: { e: EnrichmentView }) {
         )}
       </div>
       {e.company_summary && <p className="mt-1 text-xs text-muted-foreground">{e.company_summary}</p>}
-      {e.status === "error" && e.error && <p className="mt-1 text-xs text-amber-800">{friendlyError(e.error)}</p>}
       {e.site_error && (
         <details className="mt-1 text-xs text-amber-800">
           <summary className="cursor-pointer select-none">Their site couldn&apos;t be read, so this was scored from the bio (not charged).</summary>

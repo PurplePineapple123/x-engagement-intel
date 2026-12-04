@@ -159,13 +159,41 @@ export async function setActiveBusiness(id: number) {
 
 async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId: string, category: string | null = null) {
   await t.query(
-    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at)
-     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW})
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at, media_checked)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW}, 1)
      ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
-       reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at, media=COALESCE(excluded.media, posts.media),
+       reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at, media=COALESCE(excluded.media, posts.media), media_checked=1,
        category=COALESCE(posts.category, excluded.category), owner_id=COALESCE(posts.owner_id, excluded.owner_id)`,
     [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId, p.media?.length ? JSON.stringify(p.media) : null],
   );
+}
+
+/** Live posts synced before images were stored (they need one re-read to pick up their media). */
+export async function postsMissingMedia() {
+  const r = await one<{ n: number }>("SELECT COUNT(*)::int AS n FROM posts WHERE owner_id = $1 AND source = 'live' AND media_checked = 0", [await me()]);
+  return Number(r?.n ?? 0);
+}
+
+/**
+ * One-time catch-up: re-read the posts synced before images were stored, so their photos and
+ * video thumbnails show. Reads at most 100 of your own posts (owned reads, about a cent).
+ */
+export async function backfillPostMedia() {
+  const owner = await me();
+  const oldest = await one<{ created_at: string }>(
+    "SELECT MIN(created_at) AS created_at FROM posts WHERE owner_id = $1 AND source = 'live' AND media_checked = 0",
+    [owner],
+  );
+  if (!oldest?.created_at || (await dataMode()) !== "live") return 0;
+  const since = new Date(new Date(oldest.created_at).getTime() - 1000);
+  const inWindow = await one<{ n: number }>("SELECT COUNT(*)::int AS n FROM posts WHERE owner_id = $1 AND source = 'live' AND created_at >= $2", [
+    owner,
+    since.toISOString(),
+  ]);
+  const n = await syncRecentPosts(Math.min(100, Number(inWindow?.n ?? 0) + 5), since);
+  // Anything X didn't return (deleted, or past the 100 cap) is not retried on every page load.
+  await q("UPDATE posts SET media_checked = 1 WHERE owner_id = $1 AND source = 'live' AND media_checked = 0", [owner]);
+  return n;
 }
 
 /** The next page back in time: posts older than the oldest one already synced. */
@@ -357,6 +385,7 @@ export interface TrailEvent {
   post_url: string;
   post_created_at: string;
   post_source: DataMode;
+  post_media: string | null;
   type: EngagementType;
   occurred_at: string | null;
   content: string | null;
@@ -396,7 +425,7 @@ export interface Person {
 export async function getPerson(accountId: string, businessId: number): Promise<Person | null> {
   const owner = await me();
   const events = await q<TrailEvent>(
-    `SELECT e.post_id, p.text AS post_text, p.url AS post_url, p.created_at AS post_created_at, p.source AS post_source,
+    `SELECT e.post_id, p.text AS post_text, p.url AS post_url, p.created_at AS post_created_at, p.source AS post_source, p.media AS post_media,
        e.type, e.occurred_at, e.content, e.ref_post_id
      FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $2
      WHERE e.account_id = $1

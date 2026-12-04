@@ -232,6 +232,7 @@ ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor_next_at TEXT;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor_last_at TEXT;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS monitor_note TEXT;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS media_checked INTEGER NOT NULL DEFAULT 0;
 
 -- Which step each lead's enrichment is on, polled by the lead card for live progress.
 CREATE TABLE IF NOT EXISTS enrich_progress (

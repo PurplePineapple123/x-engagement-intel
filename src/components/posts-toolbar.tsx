@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { History, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { addPostAction, syncOlderPostsAction, syncPostsAction, type ActionResult } from "@/app/actions";
+import { addPostAction, backfillMediaAction, syncOlderPostsAction, syncPostsAction, type ActionResult } from "@/app/actions";
 import type { SyncRange } from "@/lib/sync-ranges";
 
 export function PostsToolbar({ mode, syncOptions }: { mode: "live" | "synthetic"; syncOptions: { value: string; label: string; estimate: string }[] }) {
@@ -79,5 +80,26 @@ export function SyncOlderButton({ label }: { label: string }) {
       </Button>
       {msg && <span className={msg.ok ? "text-xs text-muted-foreground" : "text-xs text-rose-600"}>{msg.ok ? msg.message : msg.error}</span>}
     </div>
+  );
+}
+
+/** Loads images for posts synced before images were stored: runs once, on its own, with a quiet note. */
+export function MediaBackfill({ count }: { count: number }) {
+  const router = useRouter();
+  const [state, setState] = useState<"running" | "done">("running");
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    backfillMediaAction().then(() => {
+      setState("done");
+      router.refresh();
+    });
+  }, [router]);
+  if (state === "done") return null;
+  return (
+    <p className="mb-3 inline-flex items-center gap-2 text-xs text-muted-foreground">
+      <Loader2 className="size-3.5 animate-spin" /> Loading images for {count} post{count === 1 ? "" : "s"}…
+    </p>
   );
 }

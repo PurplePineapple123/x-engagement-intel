@@ -17,6 +17,7 @@ import {
   setReview,
   syncRecentPosts,
   syncOlderPosts,
+  backfillPostMedia,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
 import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
@@ -45,6 +46,13 @@ export async function syncPostsAction(range: SyncRange = "latest"): Promise<Acti
     const since = r.days ? new Date(Date.now() - r.days * 86_400_000) : undefined;
     const n = await syncRecentPosts(r.limit, since);
     return `Synced ${n} post${n === 1 ? "" : "s"}${r.days ? ` from the ${r.label.toLowerCase()}` : ""}.`;
+  });
+}
+
+export async function backfillMediaAction(): Promise<ActionResult> {
+  return run(async () => {
+    const n = await backfillPostMedia();
+    return n ? `Loaded images for ${n} posts.` : undefined;
   });
 }
 

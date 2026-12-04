@@ -7,7 +7,10 @@ export interface XUser {
   username: string;
   description?: string;
   url?: string;
-  entities?: { url?: { urls?: { expanded_url?: string; url?: string }[] } };
+  entities?: {
+    url?: { urls?: { expanded_url?: string; url?: string }[] };
+    description?: { urls?: { url: string; expanded_url?: string; display_url?: string }[] };
+  };
   profile_image_url?: string;
   public_metrics?: { followers_count?: number };
   verified?: boolean;
@@ -31,6 +34,13 @@ export interface XPost {
   };
 }
 
+/** The bio with X's t.co wrappers swapped for the real links, the way X shows it. */
+export function expandBio(u: XUser): string {
+  let text = u.description ?? "";
+  for (const x of u.entities?.description?.urls ?? []) text = text.split(x.url).join(x.expanded_url ?? x.display_url ?? x.url);
+  return text;
+}
+
 export function mapUser(u: XUser): PlatformProfile {
   // Prefer the expanded URL over the t.co wrapper.
   const website = u.entities?.url?.urls?.[0]?.expanded_url ?? u.url ?? null;
@@ -38,7 +48,7 @@ export function mapUser(u: XUser): PlatformProfile {
     platformUserId: u.id,
     username: u.username,
     name: u.protected ? null : (u.name ?? null),
-    bio: u.protected ? null : (u.description || null),
+    bio: u.protected ? null : expandBio(u) || null,
     website: u.protected ? null : website || null,
     avatarUrl: u.profile_image_url ?? null,
     followers: u.public_metrics?.followers_count ?? null,
