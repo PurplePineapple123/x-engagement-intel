@@ -1,17 +1,20 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { ArrowLeft, Check, Globe, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowLeft, Check, Globe, Loader2, RefreshCw, Sparkles, Swords } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { control } from "@/components/ui/control";
 import { Tweet, type TweetAuthor } from "@/components/tweet";
-import { finishOnboardingAction, onboardingDraftAction, onboardingSaveAction, onboardingSyncAction } from "@/app/actions";
+import { finishOnboardingAction, onboardingDraftAction, onboardingSaveAction, onboardingSyncAction, trackSuggestionsAction } from "@/app/actions";
+import { CompetitorPicker } from "@/components/competitor-picker";
+import type { CompetitorSuggestion } from "@/lib/competitor-ai";
 import type { IcpFields, IcpKey } from "@/lib/icp-fields";
 import type { FirstPost } from "@/lib/onboarding";
 
-type Step = "site" | "drafting" | "review" | "posts" | "pick";
+type Step = "site" | "drafting" | "review" | "competitors" | "posts" | "pick";
+type Comp = { status: "idle" | "loading" | "done" | "error"; suggestions: CompetitorSuggestion[]; costUsd: number | null; error?: string };
 interface Suggestions {
   posts: FirstPost[];
   total: number;
@@ -27,7 +30,7 @@ const SHOWN: { key: IcpKey; label: string; hint?: string; rows: number; half?: b
   { key: "icp", label: "Your ideal customer", hint: "Who's a fit, and what counts as evidence", rows: 4 },
   { key: "industries", label: "Industries", hint: "One per line", rows: 5, half: true },
   { key: "buyer_roles", label: "Buyer roles", hint: "One per line", rows: 5, half: true },
-  { key: "exclusions", label: "Never a fit", hint: "Competitors, consumers, anyone to skip", rows: 2 },
+  { key: "exclusions", label: "Never a fit", hint: "Consumers, job seekers, anyone to skip", rows: 2 },
 ];
 
 function Mark() {
@@ -45,11 +48,11 @@ function Progress({ at }: { at: number }) {
   return (
     <div className="mb-6 flex items-center gap-3">
       <div className="flex flex-1 gap-1.5">
-        {[0, 1, 2].map((i) => (
+        {[0, 1, 2, 3].map((i) => (
           <div key={i} className={`h-1 flex-1 rounded-full ${i <= at ? "bg-foreground" : "bg-border"}`} />
         ))}
       </div>
-      <span className="text-xs tabular-nums text-muted-foreground">Step {at + 1} of 3</span>
+      <span className="text-xs tabular-nums text-muted-foreground">Step {at + 1} of 4</span>
     </div>
   );
 }
@@ -69,6 +72,12 @@ export function Onboarding(props: {
   remaining: number;
   /** Set when they already have posts: the posts step goes straight to the suggestion. */
   existing: Suggestions | null;
+  /** Worst case for finding competitors (Claude with web search, plus X lookups), or null when AI is off. */
+  compUsd: number | null;
+  /** One manual X lookup. */
+  lookupUsd: number;
+  /** Suggestions from an earlier run (?again=1). */
+  suggestions: CompetitorSuggestion[];
 }) {
   const [step, setStep] = useState<Step>("site");
   const [name, setName] = useState(props.initial.name);
@@ -81,6 +90,9 @@ export function Onboarding(props: {
   const [found, setFound] = useState<Suggestions | null>(props.existing);
   const [pick, setPick] = useState<string | null>(props.existing?.posts.find((p) => p.fits)?.id ?? null);
   const [pending, start] = useTransition();
+  const [comp, setComp] = useState<Comp>({ status: props.suggestions.length ? "done" : "idle", suggestions: props.suggestions, costUsd: null });
+  const [chosen2, setChosen2] = useState<Set<number>>(new Set(props.suggestions.filter((s) => !s.tracked).map((s) => s.id)));
+  const [trackMsg, setTrackMsg] = useState<string | null>(null);
   const first = props.user.name?.split(" ")[0] ?? `@${props.user.username}`;
 
   // Reading a site takes a few seconds; switch the label so it doesn't look stuck.
@@ -97,8 +109,38 @@ export function Onboarding(props: {
       window.location.assign(to);
     });
 
+  // Runs alongside the ICP draft (a route, so it doesn't wait for the draft), ready by the competitors step.
+  const [searched, setSearched] = useState<string | null>(null);
+  const findCompetitors = (n = name, w = website) => {
+    if (props.compUsd == null) return;
+    setSearched(`${n}|${w}`);
+    setComp((c) => ({ ...c, status: "loading", error: undefined }));
+    fetch("/api/onboarding/competitors", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n, website: w }) })
+      .then((r) => r.json())
+      .then((r: { ok: true; suggestions: CompetitorSuggestion[]; costUsd: number } | { ok: false; error: string }) => {
+        if (!r.ok) return setComp((c) => ({ ...c, status: "error", error: r.error }));
+        setComp({ status: "done", suggestions: r.suggestions, costUsd: r.costUsd });
+        setChosen2(new Set(r.suggestions.filter((s) => !s.tracked).map((s) => s.id)));
+      })
+      .catch(() => setComp((c) => ({ ...c, status: "error", error: "Couldn't reach the server." })));
+  };
+
+  const track = () => {
+    setErr(null);
+    start(async () => {
+      if (chosen2.size) {
+        const r = await trackSuggestionsAction([...chosen2].map((id) => ({ id })));
+        if (!r.ok) return setErr(r.error);
+        setTrackMsg(r.message ?? null);
+      }
+      setStep(found ? "pick" : "posts");
+    });
+  };
+
   const draft = () => {
     setErr(null);
+    // Going back and drafting again only searches again if the company changed.
+    if (website.trim() && props.compUsd != null && comp.status !== "loading" && searched !== `${name}|${website}`) findCompetitors(name, website);
     if (!website.trim()) return setErr("Add your company website, or fill the profile in yourself.");
     setSlow(false);
     setStep("drafting");
@@ -122,7 +164,7 @@ export function Onboarding(props: {
     start(async () => {
       const r = await onboardingSaveAction(name, website, fields);
       if (!r.ok) return setErr(r.error);
-      setStep(found ? "pick" : "posts");
+      setStep("competitors");
     });
   };
 
@@ -137,7 +179,8 @@ export function Onboarding(props: {
     });
   };
 
-  const at = step === "site" || step === "drafting" ? 0 : step === "review" ? 1 : 2;
+  const at = step === "site" || step === "drafting" ? 0 : step === "review" ? 1 : step === "competitors" ? 2 : 3;
+  const openComp = comp.suggestions.filter((s) => !s.tracked);
   const author: TweetAuthor = { name: props.user.name, username: props.user.username, avatarUrl: props.user.avatarUrl };
   const chosen = found?.posts.find((p) => p.id === pick) ?? null;
 
@@ -212,7 +255,8 @@ export function Onboarding(props: {
               <div className="mt-3 flex items-center justify-between gap-3">
                 {props.aiOn ? (
                   <Note>
-                    Reads your homepage and asks Claude to draft it. {props.live ? `Up to ${usd(props.draftUsd)} of your ${usd(props.remaining)} budget.` : "Sample mode: not billed."}
+                    Reads your homepage, drafts it with Claude and looks for your competitors.{" "}
+                    {props.live ? `Up to ${usd(props.draftUsd + (props.compUsd ?? 0))} of your ${usd(props.remaining)} budget.` : "Sample mode: not billed."}
                   </Note>
                 ) : (
                   <span />
@@ -299,12 +343,91 @@ export function Onboarding(props: {
             </div>
           )}
 
+          {step === "competitors" && (
+            <div>
+              <div className="flex items-start justify-between gap-3">
+                <h1 className="text-[22px] font-semibold tracking-tight">Competitors to watch</h1>
+                {comp.costUsd != null && comp.status === "done" && props.live && (
+                  <span className="mt-1.5 shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground" title="What finding them cost">
+                    Found · {usd(comp.costUsd)}
+                  </span>
+                )}
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                People who like, reply to and repost your competitors&apos; posts are often shopping for what you sell. Track their accounts and you can scan
+                those posts for leads. Anyone who works at them is never counted as a lead.
+              </p>
+
+              <div className="mt-5">
+                {comp.status === "loading" ? (
+                  <div className="flex items-center gap-3 rounded-xl border border-border px-4 py-5">
+                    <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                    <div>
+                      <p className="text-[13px] font-medium">Finding your competitors…</p>
+                      <p className="text-[12px] text-muted-foreground">Searching the web, then checking each account on X. Usually under a minute.</p>
+                    </div>
+                  </div>
+                ) : comp.status === "error" ? (
+                  <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border px-4 py-3">
+                    <Note>{comp.error}</Note>
+                    <button type="button" className={control} onClick={() => findCompetitors()}>
+                      <RefreshCw /> Retry
+                    </button>
+                  </div>
+                ) : comp.status === "idle" && props.compUsd != null ? (
+                  <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-dashed border-border px-4 py-3">
+                    <Note>Let Claude find them from your website and X profile. {props.live ? `Up to ${usd(props.compUsd)}.` : "Sample mode: not billed."}</Note>
+                    <button type="button" className={control} onClick={() => findCompetitors()} disabled={!website.trim() && !name.trim()}>
+                      <Swords /> Find competitors
+                    </button>
+                  </div>
+                ) : comp.status === "done" && openComp.length === 0 ? (
+                  <div className="mb-3">
+                    <Note>No competitor accounts found on X. Add any you know below.</Note>
+                  </div>
+                ) : null}
+                {comp.status !== "loading" && (
+                  <CompetitorPicker
+                    suggestions={comp.suggestions}
+                    onChange={(next) => setComp((c) => ({ ...c, status: "done", suggestions: next }))}
+                    selected={chosen2}
+                    onSelect={setChosen2}
+                    addNote={props.live ? `Looks the account up on X: ${usd(props.lookupUsd)}.` : "Sample mode: not billed."}
+                  />
+                )}
+              </div>
+
+              {err && (
+                <div className="mt-4">
+                  <Note tone="error">{err}</Note>
+                </div>
+              )}
+
+              <div className="mt-6 flex items-center justify-between gap-3">
+                <button type="button" className={control} onClick={() => setStep("review")} disabled={pending}>
+                  <ArrowLeft /> Back
+                </button>
+                <div className="flex items-center gap-3">
+                  <button type="button" onClick={() => setStep(found ? "pick" : "posts")} disabled={pending} className="text-[13px] font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                    Skip
+                  </button>
+                  <Button className="h-10 rounded-full px-5" onClick={track} disabled={pending || comp.status === "loading" || chosen2.size === 0}>
+                    {pending ? <Loader2 className="animate-spin" /> : <Check />}
+                    {chosen2.size ? `Track ${chosen2.size} account${chosen2.size === 1 ? "" : "s"}` : "Track"}
+                  </Button>
+                </div>
+              </div>
+              <p className="mt-3 text-right text-[12px] text-muted-foreground">Tracking is free. Posts load only when you ask, cost shown first.</p>
+            </div>
+          )}
+
           {step === "posts" && (
             <div>
               <h1 className="text-[22px] font-semibold tracking-tight">Pull in your recent posts</h1>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                 We&apos;ll read your latest {props.syncCount} posts on X and suggest the best one to scan first. Read-only: we never post for you.
               </p>
+              {trackMsg && <p className="mt-3 flex items-center gap-1.5 text-[13px] text-emerald-700"><Check className="size-3.5" /> {trackMsg}</p>}
               {err && (
                 <div className="mt-4">
                   <Note tone="error">{err}</Note>

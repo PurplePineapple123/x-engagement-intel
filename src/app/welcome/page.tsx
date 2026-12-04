@@ -4,6 +4,8 @@ import { activeBusiness, dataMode, listPosts } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { aiAvailable, draftEstimate, nameFromWebsite, suggestFirstPosts, syncEstimate, FIRST_SYNC } from "@/lib/onboarding";
 import { fieldsOf } from "@/lib/icp-ai";
+import { competitorEstimate, competitorFinderOn, listSuggestions } from "@/lib/competitor-ai";
+import { X_PRICING } from "@/lib/platforms/x/pricing";
 import { requireUser } from "@/lib/session";
 
 /** Guided first run for a new account. Renders without the sidebar (see proxy.ts). */
@@ -33,6 +35,9 @@ export default async function WelcomePage(props: PageProps<"/welcome">) {
       syncCount={FIRST_SYNC}
       remaining={(await budget()).remaining}
       existing={hasPosts ? await suggestFirstPosts() : null}
+      compUsd={competitorFinderOn() ? await competitorEstimate() : null}
+      lookupUsd={X_PRICING.userRead}
+      suggestions={await listSuggestions(biz.id, mode)}
     />
   );
 }

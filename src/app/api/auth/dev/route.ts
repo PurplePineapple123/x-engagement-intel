@@ -14,7 +14,7 @@ export async function POST(req: Request) {
     ? { id: `dev-new-${Date.now()}`, username: "maya_builds", name: "Maya Chen", avatarUrl: null }
     : { id: "dev-user", username: "demo_admin", name: "Demo admin", avatarUrl: null };
   await saveUser(null, me, !fresh);
-  if (fresh) await q("UPDATE users SET x_website = 'https://fieldnote.app' WHERE id = $1", [me.id]);
+  if (fresh) await q("UPDATE users SET x_website = 'https://fieldnote.app', x_bio = 'Building Fieldnote: customer calls in, product insights out.' WHERE id = $1", [me.id]);
   await startSession(me.id);
   const next = safeNext(form?.get("next"));
   return NextResponse.redirect(new URL(next ?? "/", req.url), 303);

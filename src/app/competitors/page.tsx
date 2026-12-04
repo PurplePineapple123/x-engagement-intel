@@ -3,6 +3,8 @@ import { Lightbulb } from "lucide-react";
 import { LeadResults, PostRowBody } from "@/components/post-row";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { AddCompetitor, CompetitorGroups, LoadOlderCompetitorPosts } from "@/components/competitors";
+import { CompetitorSuggestions } from "@/components/competitor-picker";
+import { competitorEstimate, competitorFinderOn, listSuggestions } from "@/lib/competitor-ai";
 import { PostsFilter } from "@/components/posts-filter";
 import {
   activeBusiness,
@@ -68,6 +70,19 @@ export default async function CompetitorsPage(props: PageProps<"/competitors">) 
   const addEstimate = `Looks up the account and reads its ${COMPETITOR_PAGE} newest posts: ≤ $${(X_PRICING.userRead + pageCost).toFixed(2)}.`;
   const loadEstimate = `Reads up to ${COMPETITOR_PAGE} posts: ≤ $${pageCost.toFixed(2)}.`;
 
+  const suggestions = await listSuggestions(biz.id, mode);
+  const findNote = competitorFinderOn()
+    ? `Claude finds rivals from your website and X profile, then checks each account on X. ${mode === "live" ? `≤ $${(await competitorEstimate()).toFixed(2)}.` : "Synthetic mode: not billed."}`
+    : null;
+  const suggestBlock = (
+    <CompetitorSuggestions
+      suggestions={suggestions}
+      findNote={findNote}
+      lookupNote={mode === "live" ? `Looks the account up on X: ≤ $${X_PRICING.userRead.toFixed(2)}. Nothing is tracked until you press Track.` : "Synthetic mode: no X API calls are made."}
+    />
+  );
+  const hasOpen = suggestions.some((s) => !s.tracked);
+
   const groups = new Map<string, typeof competitors>();
   for (const c of competitors) {
     const k = c.company?.trim() || c.name || c.username;
@@ -84,8 +99,12 @@ export default async function CompetitorsPage(props: PageProps<"/competitors">) 
             joins All leads, marked with the account they came from.
           </p>
         </div>
-        <AddCompetitor estimate={addEstimate} live={mode === "live"} />
+        <div className="flex flex-wrap items-start gap-3">
+          {!hasOpen && suggestBlock}
+          <AddCompetitor estimate={addEstimate} live={mode === "live"} />
+        </div>
       </div>
+      {hasOpen && suggestBlock}
 
       {competitors.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card px-6 py-12 text-center">
