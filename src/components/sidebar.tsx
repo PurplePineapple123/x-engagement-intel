@@ -214,22 +214,31 @@ function SettingsTabs({ items, path }: { items: { href: string; label: string }[
 }
 
 /** Search from anywhere: opens Leads filtered to the text. ⌘K or / focuses it. */
+/** Pages with their own lead table search: the top bar search would be a second box doing the same thing. */
+const hasListSearch = (path: string) => path === "/audience" || path.startsWith("/audience/") || path.startsWith("/posts/") || path === "/followers";
+
 function GlobalSearch() {
   const router = useRouter();
+  const path = usePathname();
+  const local = hasListSearch(path);
   const input = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest?.("input,textarea,select,[contenteditable=true]");
       if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) {
+        // On a list page, ⌘K goes to that list's own search box.
+        const target = (local ? document.querySelector<HTMLInputElement>("[data-list-search]") : null) ?? input.current;
+        if (!target) return;
         e.preventDefault();
-        input.current?.focus();
-        input.current?.select();
+        target.focus();
+        target.select();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [local]);
+  if (local) return <div className="mx-auto hidden w-full max-w-[420px] sm:block" aria-hidden />;
   return (
     <form
       role="search"
