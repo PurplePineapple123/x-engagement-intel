@@ -41,7 +41,7 @@ const shortDate = (t: number) => new Date(t).toLocaleDateString("en-US", { month
 /** Link to the reply or quote itself; falls back to an X search for rows imported before post ids were stored. */
 function writeHref(username: string, w: { type: string; id: string | null; post: string }) {
   if (w.id) return `https://x.com/${username}/status/${w.id}`;
-  const postNum = w.post.replace(/^x:/, "");
+  const postNum = w.post.split(":").pop() ?? w.post;
   const q = w.type === "reply" ? `from:${username} conversation_id:${postNum}` : `from:${username} url:${postNum}`;
   return `https://x.com/search?q=${encodeURIComponent(q)}&f=live`;
 }
@@ -791,6 +791,7 @@ export function LeadList({
                         on {r.post_ids.split(",").length === 1 ? (postLabels[r.post_ids] ?? "1 post") : `${r.post_ids.split(",").length} posts`}
                       </span>
                     )}
+                    {r.via && !(postLabels && r.post_ids && !r.post_ids.includes(",")) && <ViaBadge via={r.via} />}
                     {removedView && r.reengaged ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800" title="They replied or quoted one of your posts after you removed them">
                         Engaged again
@@ -890,6 +891,18 @@ export function LeadList({
 }
 
 const fmtShort = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+/** "via @eightsleep": the lead came from scanning a competitor's post. */
+function ViaBadge({ via }: { via: string }) {
+  const hs = via.split(",");
+  return (
+    <span
+      className="inline-flex items-center rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700"
+      title={`Engaged with ${hs.map((h) => `@${h}`).join(", ")}'s post${hs.length > 1 ? "s" : ""} (competitor)`}
+    >
+      via {hs.length > 2 ? `@${hs[0]} +${hs.length - 1}` : hs.map((h) => `@${h}`).join(", ")}
+    </span>
+  );
+}
 
 /** "Engaged with 4 of your posts since Mar 2": shown only for people who keep coming back. */
 function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {

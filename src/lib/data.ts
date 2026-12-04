@@ -157,20 +157,24 @@ export async function setActiveBusiness(id: number) {
 
 // ---------- posts ----------
 
-async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId: string, category: string | null = null) {
+async function upsertPost(t: Queryable, p: PlatformPost, src: DataMode, ownerId: string, category: string | null = null, competitorId: number | null = null) {
   await t.query(
-    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at, media_checked)
-     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW}, 1)
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at, media_checked, competitor_id)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW}, 1, $16)
      ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
        reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at, media=COALESCE(excluded.media, posts.media), media_checked=1,
        category=COALESCE(posts.category, excluded.category), owner_id=COALESCE(posts.owner_id, excluded.owner_id)`,
-    [`x:${p.platformPostId}`, p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId, p.media?.length ? JSON.stringify(p.media) : null],
+    [
+      competitorId ? competitorPostId(ownerId, p.platformPostId) : `x:${p.platformPostId}`,
+      p.platformPostId, p.authorId, p.text, p.url, p.createdAt, category, p.impressions, p.likes, p.replies, p.reposts, p.quotes, src, ownerId,
+      p.media?.length ? JSON.stringify(p.media) : null, competitorId,
+    ],
   );
 }
 
 /** Live posts synced before images were stored (they need one re-read to pick up their media). */
 export async function postsMissingMedia() {
-  const r = await one<{ n: number }>("SELECT COUNT(*)::int AS n FROM posts WHERE owner_id = $1 AND source = 'live' AND media_checked = 0", [await me()]);
+  const r = await one<{ n: number }>("SELECT COUNT(*)::int AS n FROM posts WHERE owner_id = $1 AND source = 'live' AND media_checked = 0 AND competitor_id IS NULL", [await me()]);
   return Number(r?.n ?? 0);
 }
 
@@ -181,24 +185,24 @@ export async function postsMissingMedia() {
 export async function backfillPostMedia() {
   const owner = await me();
   const oldest = await one<{ created_at: string }>(
-    "SELECT MIN(created_at) AS created_at FROM posts WHERE owner_id = $1 AND source = 'live' AND media_checked = 0",
+    "SELECT MIN(created_at) AS created_at FROM posts WHERE owner_id = $1 AND source = 'live' AND media_checked = 0 AND competitor_id IS NULL",
     [owner],
   );
   if (!oldest?.created_at || (await dataMode()) !== "live") return 0;
   const since = new Date(new Date(oldest.created_at).getTime() - 1000);
-  const inWindow = await one<{ n: number }>("SELECT COUNT(*)::int AS n FROM posts WHERE owner_id = $1 AND source = 'live' AND created_at >= $2", [
+  const inWindow = await one<{ n: number }>("SELECT COUNT(*)::int AS n FROM posts WHERE owner_id = $1 AND source = 'live' AND created_at >= $2 AND competitor_id IS NULL", [
     owner,
     since.toISOString(),
   ]);
   const n = await syncRecentPosts(Math.min(100, Number(inWindow?.n ?? 0) + 5), since);
   // Anything X didn't return (deleted, or past the 100 cap) is not retried on every page load.
-  await q("UPDATE posts SET media_checked = 1 WHERE owner_id = $1 AND source = 'live' AND media_checked = 0", [owner]);
+  await q("UPDATE posts SET media_checked = 1 WHERE owner_id = $1 AND source = 'live' AND media_checked = 0 AND competitor_id IS NULL", [owner]);
   return n;
 }
 
 /** The next page back in time: posts older than the oldest one already synced. */
 export async function syncOlderPosts(limit = 20) {
-  const oldest = await one<{ created_at: string }>("SELECT MIN(created_at) AS created_at FROM posts WHERE owner_id = $1 AND source = $2", [
+  const oldest = await one<{ created_at: string }>("SELECT MIN(created_at) AS created_at FROM posts WHERE owner_id = $1 AND source = $2 AND competitor_id IS NULL", [
     await me(),
     await dataMode(),
   ]);
@@ -223,6 +227,8 @@ export async function addPostByUrl(input: string) {
   if (!id) throw new Error("That doesn't look like an X post URL or ID.");
   const owner = await me();
   if (await one("SELECT id FROM posts WHERE id = $1 AND owner_id = $2", [`x:${id}`, owner])) return `x:${id}`;
+  const comp = await one<{ id: string }>("SELECT id FROM posts WHERE platform_post_id = $1 AND owner_id = $2 AND competitor_id IS NOT NULL", [id, owner]);
+  if (comp) return comp.id;
   const p = await (await source()).post(id);
   if (!p) throw new Error("Post not found (or not available in synthetic mode).");
   await upsertPost({ query: q }, p, await dataMode(), owner);
@@ -260,11 +266,17 @@ export interface PostRow {
   monitor_next_at: string | null;
   monitor_last_at: string | null;
   monitor_note: string | null;
+  /** Set for a competitor's post: whose it is. */
+  competitor_id: number | null;
+  comp_username: string | null;
+  comp_name: string | null;
+  comp_avatar: string | null;
+  comp_company: string | null;
 }
 
 /** SQL: true when the account replied to or quoted one of the owner's posts after `since`. Likes and reposts carry no time on X, so they don't count. */
 export const REENGAGED_SQL = (account: string, owner: string, since: string) => `EXISTS (
-  SELECT 1 FROM engagements re JOIN posts rp ON rp.id = re.post_id AND rp.owner_id = ${owner}
+  SELECT 1 FROM engagements re JOIN posts rp ON rp.id = re.post_id AND rp.owner_id = ${owner} AND rp.competitor_id IS NULL
   WHERE re.account_id = ${account} AND re.type IN ('reply','quote') AND COALESCE(re.occurred_at, rp.created_at) > ${since})`;
 
 /** SQL: true when the owner removed this account. */
@@ -289,19 +301,31 @@ const POST_SELECT = `SELECT p.*,
    (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
       WHERE e.post_id = p.id AND COALESCE(s.user_verdict, s.verdict) = 'maybe' AND NOT ${REMOVED_SQL("e.account_id", "p.owner_id")}) AS maybe,
    (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source) AS cost,
-   (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source AND c.platform = 'x') AS x_cost
- FROM posts p`;
+   (SELECT COALESCE(SUM(c.est_cost_usd),0)::float8 FROM api_calls c WHERE c.post_id = p.id AND c.mode = p.source AND c.platform = 'x') AS x_cost,
+   comp.username AS comp_username, comp.name AS comp_name, comp.avatar_url AS comp_avatar, comp.company AS comp_company
+ FROM posts p LEFT JOIN competitors comp ON comp.id = p.competitor_id`;
 
 export async function listPosts(businessId: number, mode?: DataMode): Promise<PostRow[]> {
-  return q<PostRow>(`${POST_SELECT} WHERE p.source = $2 AND p.owner_id = $3 ORDER BY p.created_at DESC`, [businessId, mode ?? (await dataMode()), await me()]);
+  return q<PostRow>(`${POST_SELECT} WHERE p.source = $2 AND p.owner_id = $3 AND p.competitor_id IS NULL ORDER BY p.created_at DESC`, [
+    businessId,
+    mode ?? (await dataMode()),
+    await me(),
+  ]);
 }
 
 export async function getPost(id: string, businessId: number): Promise<PostRow | null> {
   return (await one<PostRow>(`${POST_SELECT} WHERE p.id = $2 AND p.owner_id = $3`, [businessId, id, await me()])) ?? null;
 }
 
-export function previewEngagementImport(post: PostRow) {
-  return estimateEngagementImport({ likes: post.likes, reposts: post.reposts, quotes: post.quotes, replies: post.replies, createdAt: post.created_at });
+export function previewEngagementImport(post: PostRow, likesReadable: boolean | null = null) {
+  return estimateEngagementImport({
+    likes: post.likes,
+    reposts: post.reposts,
+    quotes: post.quotes,
+    replies: post.replies,
+    createdAt: post.created_at,
+    competitor: post.competitor_id ? { likesReadable } : undefined,
+  });
 }
 
 // ---------- engagement ----------
@@ -346,7 +370,7 @@ export async function storeEngagement(
 }
 
 export async function importEngagement(postId: string) {
-  const row = await one<PostRow & { author_id: string }>("SELECT * FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]);
+  const row = await one<PostRow & { author_id: string; owner_id: string | null }>("SELECT * FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]);
   if (!row) throw new Error("Unknown post.");
   if (row.source === "live" && !gates.liveEngagement()) {
     throw new Error("Live engagement retrieval is disabled (X_LIVE_ENGAGEMENT=off) until X confirms the use case.");
@@ -366,16 +390,26 @@ export async function importEngagement(postId: string) {
   };
   // Snapshot X's real balance around a live scan so Economics can compare charged vs estimated.
   if (row.source === "live") await snapshotBalance("before scan", { force: true });
-  const result = await s.engagement(post);
+  const result = await s.engagement(post, postId);
   if (row.source === "live") await snapshotBalance("after scan", { force: true });
-  await storeEngagement(postId, result.engaged, row.source, row.source === "live" ? "historical_lookup" : "synthetic", result.coverage);
-  return result.engaged.length;
+  let engaged = result.engaged;
+  if (row.competitor_id) {
+    // House accounts aren't leads: the competitor itself, the other accounts you track, and you.
+    const house = new Set(
+      (await q<{ platform_user_id: string }>("SELECT platform_user_id FROM competitors WHERE owner_id = $1", [row.owner_id])).map((r) => r.platform_user_id),
+    );
+    house.add(row.author_id);
+    if (row.owner_id) house.add(row.owner_id);
+    engaged = engaged.filter((e) => !house.has(e.profile.platformUserId));
+  }
+  await storeEngagement(postId, engaged, row.source, row.source === "live" ? "historical_lookup" : "synthetic", result.coverage);
+  return engaged.length;
 }
 
 // ---------- engagement trail ----------
 
 /**
- * Per-person totals across one owner's posts. Likes carry no timestamp on X, so "when" falls back
+ * Per-person totals across one owner's own posts (competitor posts don't count toward "Repeat"). Likes carry no timestamp on X, so "when" falls back
  * to the date of the post they engaged with.
  * ownerParam / modeParam are SQL placeholders such as "$1".
  */
@@ -387,10 +421,8 @@ export const TRAIL_SQL = (ownerParam: string, modeParam?: string) => `
     COUNT(*) FILTER (WHERE e.type = 'repost')::int AS trail_reposts,
     COUNT(*) FILTER (WHERE e.type = 'quote')::int AS trail_quotes,
     MIN(COALESCE(e.occurred_at, tp.created_at)) AS first_seen,
-    MAX(COALESCE(e.occurred_at, tp.created_at)) AS last_seen,
-    MIN(e.found_at) AS found_at,
-    MAX(e.found_at) AS last_found_at
-  FROM engagements e JOIN posts tp ON tp.id = e.post_id AND tp.owner_id = ${ownerParam}${modeParam ? ` AND tp.source = ${modeParam}` : ""}
+    MAX(COALESCE(e.occurred_at, tp.created_at)) AS last_seen
+  FROM engagements e JOIN posts tp ON tp.id = e.post_id AND tp.owner_id = ${ownerParam} AND tp.competitor_id IS NULL${modeParam ? ` AND tp.source = ${modeParam}` : ""}
   GROUP BY e.account_id`;
 
 export interface TrailEvent {
@@ -404,6 +436,10 @@ export interface TrailEvent {
   occurred_at: string | null;
   content: string | null;
   ref_post_id: string | null;
+  /** Set when the post was a competitor's. */
+  comp_username: string | null;
+  comp_name: string | null;
+  comp_avatar: string | null;
 }
 
 export interface Person {
@@ -444,8 +480,9 @@ export async function getPerson(accountId: string, businessId: number): Promise<
   const owner = await me();
   const events = await q<TrailEvent>(
     `SELECT e.post_id, p.text AS post_text, p.url AS post_url, p.created_at AS post_created_at, p.source AS post_source, p.media AS post_media,
-       e.type, e.occurred_at, e.content, e.ref_post_id
+       e.type, e.occurred_at, e.content, e.ref_post_id, c.username AS comp_username, c.name AS comp_name, c.avatar_url AS comp_avatar
      FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $2
+     LEFT JOIN competitors c ON c.id = p.competitor_id
      WHERE e.account_id = $1
      ORDER BY COALESCE(e.occurred_at, p.created_at) DESC, p.created_at DESC,
        CASE e.type WHEN 'reply' THEN 0 WHEN 'quote' THEN 1 WHEN 'repost' THEN 2 ELSE 3 END`,
@@ -462,7 +499,8 @@ export async function getPerson(accountId: string, businessId: number): Promise<
      FROM accounts a LEFT JOIN trail t ON t.account_id = a.id
      LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $3
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
-     WHERE a.id = $1 AND (t.account_id IS NOT NULL OR f.account_id IS NOT NULL)`,
+     WHERE a.id = $1 AND (t.account_id IS NOT NULL OR f.account_id IS NOT NULL
+       OR EXISTS (SELECT 1 FROM engagements e JOIN posts p ON p.id = e.post_id AND p.owner_id = $3 WHERE e.account_id = a.id))`,
     [accountId, businessId, owner],
   );
   return row ? { ...row, events } : null;
@@ -517,6 +555,8 @@ export interface AudienceRow {
   removed_at: string | null;
   /** A removed lead who replied or quoted again after being removed. */
   reengaged: number;
+  /** Competitor handles whose posts they engaged with (comma list), null if only your own posts. */
+  via: string | null;
   /** When a follower check first saw them follow you; null if they don't (or haven't been seen to). */
   followed_at: string | null;
   /** 1 when they already followed you before tracking started, so the date is when tracking began. */
@@ -568,17 +608,20 @@ export async function audience(opts: {
        jsonb_agg(DISTINCT jsonb_build_object('type', e.type, 'text', e.content, 'id', e.ref_post_id, 'post', e.post_id))
          FILTER (WHERE e.content IS NOT NULL) AS writes,
        en.data AS enrichment,
+       string_agg(DISTINCT comp.username, ',') AS via,
        COALESCE(t.trail_posts, 0) AS trail_posts, COALESCE(t.trail_likes, 0) AS trail_likes, COALESCE(t.trail_replies, 0) AS trail_replies,
        COALESCE(t.trail_reposts, 0) AS trail_reposts, COALESCE(t.trail_quotes, 0) AS trail_quotes, t.first_seen, t.last_seen,
        -- A new follower (not one from the first follower check) counts as found when the check saw them.
-       LEAST(t.found_at, CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS found_at,
-       GREATEST(t.last_found_at, CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS last_found_at,
+       -- found_at: when a scan (own post or competitor post) first found them, per engagement.
+       LEAST(MIN(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS found_at,
+       GREATEST(MAX(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END) AS last_found_at,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
        rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged
      FROM accounts a
      LEFT JOIN (engagements e JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4) ON e.account_id = a.id
      LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $4
+     LEFT JOIN competitors comp ON comp.id = mine.competitor_id
      LEFT JOIN reviews r ON r.account_id = a.id AND r.business_id = $2
      LEFT JOIN ai_scores s ON s.account_id = a.id AND s.business_id = $2
      LEFT JOIN enrichments en ON en.account_id = a.id AND en.business_id = $2
@@ -586,7 +629,7 @@ export async function audience(opts: {
      LEFT JOIN removed_leads rl ON rl.account_id = a.id AND rl.owner_id = $4
      WHERE ${where}
      GROUP BY a.id, f.account_id, f.first_seen_at, f.baseline, r.classification, r.status, r.notes, s.verdict, s.score, s.role, s.company, s.reason, s.user_verdict, en.data,
-       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen, rl.account_id, rl.removed_at, t.found_at, t.last_found_at
+       t.trail_posts, t.trail_likes, t.trail_replies, t.trail_reposts, t.trail_quotes, t.first_seen, t.last_seen, rl.account_id, rl.removed_at
      ORDER BY COALESCE(s.score, -1) DESC, a.followers DESC NULLS LAST`,
     params,
   );
@@ -833,6 +876,7 @@ export async function purgeXData(mode: DataMode, ownerId?: string) {
   const owner = ownerId ?? (await me());
   await tx(async (t) => {
     await t.query("DELETE FROM posts WHERE source = $1 AND owner_id = $2", [mode, owner]);
+    await t.query("DELETE FROM competitors WHERE source = $1 AND owner_id = $2", [mode, owner]);
     // Profiles are shared between users: drop only those nobody's posts reference any more.
     await t.query("DELETE FROM follows WHERE owner_id = $1 AND account_id IN (SELECT id FROM accounts WHERE source = $2)", [owner, mode]);
     if (mode === "live") await t.query("DELETE FROM follower_sync WHERE owner_id = $1", [owner]);
@@ -852,6 +896,133 @@ export async function resetSynthetic() {
 /** Throws unless the post belongs to the signed-in user. */
 export async function assertOwnPost(postId: string) {
   if (!(await one("SELECT id FROM posts WHERE id = $1 AND owner_id = $2", [postId, await me()]))) throw new Error("Unknown post.");
+}
+
+// ---------- competitors ----------
+
+export const competitorPostId = (ownerId: string, platformPostId: string) => `cx:${ownerId}:${platformPostId}`;
+
+/** Posts read per "Load posts" (newest first) and per "Load older". */
+export const COMPETITOR_PAGE = 10;
+
+export interface Competitor {
+  id: number;
+  platform_user_id: string;
+  username: string;
+  name: string | null;
+  bio: string | null;
+  avatar_url: string | null;
+  followers: number | null;
+  company: string | null;
+  source: DataMode;
+  added_at: string;
+  posts_synced_at: string | null;
+  posts: number;
+  scanned: number;
+  people: number;
+  qualified: number;
+}
+
+export async function listCompetitors(businessId: number, mode?: DataMode): Promise<Competitor[]> {
+  return q<Competitor>(
+    `SELECT c.*,
+       (SELECT COUNT(*)::int FROM posts p WHERE p.competitor_id = c.id) AS posts,
+       (SELECT COUNT(*)::int FROM posts p WHERE p.competitor_id = c.id AND p.engagement_fetched_at IS NOT NULL) AS scanned,
+       (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN posts p ON p.id = e.post_id WHERE p.competitor_id = c.id) AS people,
+       (SELECT COUNT(DISTINCT e.account_id)::int FROM engagements e JOIN posts p ON p.id = e.post_id
+          JOIN ai_scores s ON s.account_id = e.account_id AND s.business_id = $1
+          WHERE p.competitor_id = c.id AND COALESCE(s.user_verdict, s.verdict) = 'qualified') AS qualified
+     FROM competitors c WHERE c.owner_id = $2 AND c.source = $3
+     ORDER BY LOWER(COALESCE(c.company, c.username)), c.added_at`,
+    [businessId, await me(), mode ?? (await dataMode())],
+  );
+}
+
+export async function listCompetitorPosts(businessId: number, opts: { competitorId?: number; mode?: DataMode } = {}): Promise<PostRow[]> {
+  const params: unknown[] = [businessId, opts.mode ?? (await dataMode()), await me()];
+  let where = "p.source = $2 AND p.owner_id = $3 AND p.competitor_id IS NOT NULL";
+  if (opts.competitorId) {
+    params.push(opts.competitorId);
+    where += " AND p.competitor_id = $4";
+  }
+  return q<PostRow>(`${POST_SELECT} WHERE ${where} ORDER BY p.created_at DESC`, params);
+}
+
+const cleanHandle = (v: string) =>
+  v.trim().replace(/^@/, "").replace(/^(https?:\/\/)?(www\.)?(x|twitter)\.com\//i, "").split(/[/?#]/)[0];
+
+/** Looks the account up on X (one user read), saves it, then loads its newest posts. */
+export async function addCompetitor(input: string, company: string | null) {
+  const handle = cleanHandle(input);
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(handle)) throw new Error("That doesn't look like an X handle.");
+  const owner = await requireUser();
+  if (owner.username.toLowerCase() === handle.toLowerCase()) throw new Error("That's your own account. Your posts are on the Posts page.");
+  const mode = await dataMode();
+  const existing = await one<{ id: number }>("SELECT id FROM competitors WHERE owner_id = $1 AND LOWER(username) = LOWER($2) AND source = $3", [owner.id, handle, mode]);
+  if (existing) throw new Error(`You already track @${handle}.`);
+  const s = await source();
+  const u = await s.userByUsername(handle);
+  if (!u) throw new Error(`@${handle} wasn't found on X.`);
+  if (u.protected) throw new Error(`@${u.username} is protected, so X doesn't share their posts or engagement.`);
+  const row = await one<{ id: number }>(
+    `INSERT INTO competitors (owner_id, platform_user_id, username, name, bio, avatar_url, followers, company, source)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (owner_id, platform_user_id, source) DO UPDATE SET username = excluded.username, company = COALESCE(excluded.company, competitors.company)
+     RETURNING id`,
+    [owner.id, u.platformUserId, u.username, u.name, u.bio, u.avatarUrl, u.followers, company?.trim() || null, mode],
+  );
+  const n = await syncCompetitorPosts(row!.id);
+  return { id: row!.id, username: u.username, posts: n };
+}
+
+/** Reads the competitor's newest original posts, or (older) the page before the oldest one already loaded. */
+export async function syncCompetitorPosts(competitorId: number, opts: { older?: boolean; limit?: number } = {}) {
+  const owner = await me();
+  const c = await one<{ id: number; platform_user_id: string; username: string; source: DataMode }>(
+    "SELECT id, platform_user_id, username, source FROM competitors WHERE id = $1 AND owner_id = $2",
+    [competitorId, owner],
+  );
+  if (!c) throw new Error("Unknown competitor.");
+  const s = await source();
+  if (s.mode !== c.source) throw new Error("Switch back to the data mode you added this competitor in.");
+  let until: Date | undefined;
+  if (opts.older) {
+    const oldest = await one<{ created_at: string | null }>("SELECT MIN(created_at) AS created_at FROM posts WHERE competitor_id = $1", [c.id]);
+    if (oldest?.created_at) until = new Date(oldest.created_at);
+  }
+  const posts = await s.userPosts({ platformUserId: c.platform_user_id, username: c.username }, opts.limit ?? COMPETITOR_PAGE, until);
+  await tx(async (t) => {
+    for (const p of posts) await upsertPost(t, p, s.mode, owner, null, c.id);
+    await t.query(`UPDATE competitors SET posts_synced_at = ${SQL_NOW} WHERE id = $1`, [c.id]);
+  });
+  return posts.length;
+}
+
+export async function setCompetitorCompany(competitorId: number, company: string | null) {
+  await q("UPDATE competitors SET company = $1 WHERE id = $2 AND owner_id = $3", [company?.trim() || null, competitorId, await me()]);
+}
+
+/** Stops tracking: its posts and their engagement go; profiles nobody else references are dropped. */
+export async function removeCompetitor(competitorId: number) {
+  const owner = await me();
+  await tx(async (t) => {
+    await t.query("DELETE FROM competitors WHERE id = $1 AND owner_id = $2", [competitorId, owner]);
+    await t.query("DELETE FROM accounts WHERE id NOT IN (SELECT DISTINCT account_id FROM engagements)");
+  });
+}
+
+/**
+ * What the first live scans of competitor posts showed about likes: X may not share who liked
+ * someone else's post. true / false once a scanned competitor post with likes has told us, else null.
+ */
+export async function competitorLikesReadable(mode?: DataMode): Promise<boolean | null> {
+  const rows = await q<{ likes: number; coverage: string }>(
+    `SELECT likes, coverage FROM posts WHERE owner_id = $1 AND source = $2 AND competitor_id IS NOT NULL
+       AND coverage IS NOT NULL AND likes > 0 ORDER BY engagement_fetched_at DESC LIMIT 5`,
+    [await me(), mode ?? (await dataMode())],
+  );
+  if (!rows.length) return null;
+  return rows.some((r) => (JSON.parse(r.coverage) as { like?: { accessible?: number } }).like?.accessible);
 }
 
 export type { EngagementType };

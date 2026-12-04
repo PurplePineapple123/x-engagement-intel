@@ -1,12 +1,13 @@
 import { demoAiOn } from "@/lib/demo-ai";
 import Link from "next/link";
+import { compact } from "@/lib/utils";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Heart, Info, MessageCircle, Quote, Repeat2 } from "lucide-react";
 import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { ScoreMenu } from "@/components/score-button";
 import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
-import { activeBusiness, audience, getPost, freshConfig, previewEngagementImport, removedSummary } from "@/lib/data";
+import { activeBusiness, audience, competitorLikesReadable, freshConfig, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { enrichmentReady, estimateEnrichment } from "@/lib/enrichment";
@@ -28,7 +29,8 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const aiOn = gates.autoQualification() || demoAiOn();
   const summary = await scoreSummary(post.id, biz.id);
   const scoredAny = summary.qualified + summary.maybe + summary.not > 0;
-  const estimate = previewEngagementImport(post);
+  const isCompetitor = Boolean(post.competitor_id);
+  const estimate = previewEngagementImport(post, isCompetitor ? await competitorLikesReadable(post.source) : null);
   const expectedPeople = estimate.lines.reduce((n, l) => n + l.userReads, 0);
   const analysed = Boolean(post.engagement_fetched_at);
   const me = await currentUser();
@@ -54,8 +56,11 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
 
   return (
     <div className="mx-auto max-w-[1000px] px-6 py-6">
-      <Link href="/" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" /> Posts
+      <Link
+        href={isCompetitor ? `/competitors?c=${post.competitor_id}` : "/"}
+        className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="size-4" /> {isCompetitor ? "Competitors" : "Posts"}
       </Link>
 
       {/* The post as X shows it, with one summary line and the post's actions as its footer. */}
@@ -63,7 +68,11 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
         <div className="px-5 pt-4 pb-1 [&_img]:max-h-[220px]!">
           <XPostCard
             compact
-            author={{ name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }}
+            author={
+              isCompetitor
+                ? { name: post.comp_name, username: post.comp_username ?? "competitor", avatarUrl: post.comp_avatar }
+                : { name: me?.name ?? null, username: me?.username ?? "you", avatarUrl: me?.avatar_url ?? null }
+            }
             text={tweetText(post.text)}
             media={media}
             createdAt={post.created_at}
@@ -77,6 +86,12 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
             }))}
           />
         </div>
+        {isCompetitor && (
+          <div className="border-t border-border bg-violet-500/5 px-5 py-1.5 text-xs text-violet-800">
+            Competitor post{post.comp_company ? ` · ${post.comp_company}` : ""}. People found here are marked &ldquo;via @{post.comp_username}&rdquo; in All leads.
+            {analysed && coverage?.like && post.likes > 0 && ` X returned ${coverage.like.accessible} of ${compact(post.likes)} likers.`}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3">
           {analysed ? (
             <div className="flex min-w-0 items-center gap-3 text-[13px] whitespace-nowrap">

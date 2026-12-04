@@ -23,6 +23,10 @@ import {
   removeLeads,
   restoreLeads,
   setResurfaceRemoved,
+  addCompetitor,
+  removeCompetitor,
+  setCompetitorCompany,
+  syncCompetitorPosts,
 } from "@/lib/data";
 import { disconnect } from "@/lib/platforms/x/oauth";
 import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
@@ -371,6 +375,36 @@ export async function setFollowerDailyAction(on: boolean): Promise<ActionResult>
   return run(async () => {
     await setFollowerDaily(on);
     return on ? "Checking your followers once a day." : "Daily follower check is off.";
+  });
+}
+
+// ---------- competitors ----------
+
+export async function addCompetitorAction(handle: string, company: string): Promise<ActionResult & { id?: number }> {
+  let id: number | undefined;
+  const r = await run(async () => {
+    const c = await addCompetitor(handle, company || null);
+    id = c.id;
+    return `Tracking @${c.username}. Loaded ${c.posts} recent post${c.posts === 1 ? "" : "s"}.`;
+  });
+  return { ...r, id };
+}
+
+export async function syncCompetitorPostsAction(competitorId: number, older = false): Promise<ActionResult> {
+  return run(async () => {
+    const n = await syncCompetitorPosts(competitorId, { older });
+    return n ? `Loaded ${n} ${older ? "older " : ""}post${n === 1 ? "" : "s"}.` : older ? "No older posts found." : "No posts found.";
+  });
+}
+
+export async function setCompetitorCompanyAction(competitorId: number, company: string): Promise<ActionResult> {
+  return run(() => setCompetitorCompany(competitorId, company || null));
+}
+
+export async function removeCompetitorAction(competitorId: number): Promise<ActionResult> {
+  return run(async () => {
+    await removeCompetitor(competitorId);
+    return "Stopped tracking. Its posts and their engagement were removed.";
   });
 }
 

@@ -12,6 +12,8 @@ import { outcomeAction, setReviewAction, userVerdictAction } from "@/app/actions
 
 export interface AudienceItem {
   enrichment?: string | null;
+  /** Competitor handles (comma list) whose posts they engaged with. */
+  via?: string | null;
   /** When a follower check first saw them follow you (null: not a follower). */
   followed_at?: string | null;
   /** 1 when they already followed before tracking started. */

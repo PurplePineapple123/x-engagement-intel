@@ -77,7 +77,7 @@ export interface Example {
   verdict: Verdict;
 }
 
-export type Scorer = (args: { business: Business; people: ScoreInput[]; examples: Example[] }) => Promise<{
+export type Scorer = (args: { business: Business; people: ScoreInput[]; examples: Example[]; context?: string }) => Promise<{
   results: ScoreResult[];
   costUsd: number;
   model: string;
@@ -157,7 +157,7 @@ Following: "followed_you" means they follow the founder's account ("new follower
 
 Rules: judge the role and company, not the person. Do not infer sensitive characteristics. Unknown stays unknown: an empty bio is "maybe" or "not", never "qualified". A reply or quote that shows the problem the company solves counts as strong evidence. Return one entry per input ref.`;
 
-export const claudeScorer: Scorer = async ({ business, people, examples }) => {
+export const claudeScorer: Scorer = async ({ business, people, examples, context }) => {
   const client = new Anthropic();
   const model = env.scoringModel();
   const ex = examples.length
@@ -170,7 +170,7 @@ export const claudeScorer: Scorer = async ({ business, people, examples }) => {
     max_tokens: 16000,
     output_config: { effort: "low", format: zodOutputFormat(ResultSchema) },
     system: [{ type: "text", text: `${SYSTEM}\n\n${describeBusiness(business)}${ex}`, cache_control: { type: "ephemeral" } }],
-    messages: [{ role: "user", content: `People to qualify (one JSON object per line):\n${people.map(personJson).join("\n")}` }],
+    messages: [{ role: "user", content: `${context ? `${context}\n\n` : ""}People to qualify (one JSON object per line):\n${people.map(personJson).join("\n")}` }],
   });
   if (response.stop_reason === "refusal") throw new Error("Claude declined to score this batch.");
   if (!response.parsed_output) throw new Error(`Scoring returned no usable result (stop reason: ${response.stop_reason}).`);
@@ -283,6 +283,11 @@ async function trailFor(owner: string, postId: string, accountIds: string[]): Pr
   return out;
 }
 
+/** Told to Claude when the post is a competitor's rather than the founder's own. */
+export function competitorContext(username: string, company: string | null) {
+  return `Context: these people engaged with a post by @${username}${company ? ` (${company})` : ""}, a competitor or adjacent brand the founder tracks, not with the founder's own post. Engaging with a competitor shows interest in the category, so a fitting profile is a warm lead. People who work for that competitor and fans with no business role are "not". Their "history" (if any) is about the founder's own posts.`;
+}
+
 /**
  * Scores every account that engaged with a post and has no score yet for this business
  * (pass rescore to redo them all). Protected accounts are skipped: we store no profile for them.
@@ -290,8 +295,12 @@ async function trailFor(owner: string, postId: string, accountIds: string[]): Pr
  */
 export async function scorePost(postId: string, business: Business, opts: { rescore?: boolean } = {}) {
   const scorer = activeScorer();
-  const post = await one<{ owner_id: string | null }>("SELECT owner_id FROM posts WHERE id = $1", [postId]);
+  const post = await one<{ owner_id: string | null; comp_username: string | null; comp_company: string | null }>(
+    "SELECT p.owner_id, c.username AS comp_username, c.company AS comp_company FROM posts p LEFT JOIN competitors c ON c.id = p.competitor_id WHERE p.id = $1",
+    [postId],
+  );
   const owner = post?.owner_id ?? "";
+  const context = post?.comp_username ? competitorContext(post.comp_username, post.comp_company) : undefined;
   // New people, plus anyone who has engaged with more of the owner's posts since they were last scored.
   const rows = await q<Row>(
     `WITH trail AS (${TRAIL_SQL("$3")})
@@ -305,13 +314,13 @@ export async function scorePost(postId: string, business: Business, opts: { resc
   if (!rows.length) return { scored: 0, costUsd: 0 };
   const examples = await feedbackExamples(business.id);
   const trails = await trailFor(owner, postId, rows.map((r) => r.account_id));
-  return scoreRows(rows, { business, owner, scorer, examples, trails, postId });
+  return scoreRows(rows, { business, owner, scorer, examples, trails, postId, context });
 }
 
 /** Sends rows to Claude in batches of 25 (4 at a time), records the cost, and saves each verdict unless dryRun. */
 async function scoreRows(
   rows: Row[],
-  o: { business: Business; owner: string; scorer: Scorer; examples: Example[]; trails: Map<string, History>; postId?: string; dryRun?: boolean },
+  o: { business: Business; owner: string; scorer: Scorer; examples: Example[]; trails: Map<string, History>; postId?: string; dryRun?: boolean; context?: string },
 ): Promise<{ scored: number; costUsd: number; results: (ScoreResult & { account_id: string })[] }> {
   const mode = rows[0]?.source ?? "synthetic";
   const follows = await followsFor(o.owner, rows.map((r) => r.account_id));
@@ -327,7 +336,7 @@ async function scoreRows(
       batches.slice(i, i + 4).map(async (batch) => {
         const inputs = batch.map((r, j) => toInput(r, `p${j + 1}`, o.trails.get(r.account_id), follows.get(r.account_id)));
         const byRef = new Map(inputs.map((inp, j) => [inp.ref, batch[j]]));
-        const { results, costUsd, model } = await o.scorer({ business: o.business, people: inputs, examples: o.examples });
+        const { results, costUsd, model } = await o.scorer({ business: o.business, people: inputs, examples: o.examples, context: o.context });
         total += costUsd;
         await recordCall({
           platform: "anthropic",

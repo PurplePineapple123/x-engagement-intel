@@ -46,9 +46,11 @@ export function PersonTrail({
         const live = post.post_source === "live";
         const writes = evs.filter((e) => e.content && (e.type === "reply" || e.type === "quote"));
         const light = evs.filter((e) => !writes.includes(e));
+        // A competitor's post shows its own author; yours shows you.
+        const author: TweetAuthor = post.comp_username ? { name: post.comp_name, username: post.comp_username, avatarUrl: post.comp_avatar } : owner;
         const yours = (
           <EmbeddedTweet
-            author={owner}
+            author={author}
             text={post.post_text}
             media={parseMedia(post.post_media)}
             createdAt={post.post_created_at}
@@ -62,7 +64,8 @@ export function PersonTrail({
               return T ? <T.icon key={e.type} className="size-3.5" /> : null;
             })}
             <span>
-              {person.name ?? person.username} {joinWords(light.map((e) => TYPE[e.type as keyof typeof TYPE]?.verb))} your post
+              {person.name ?? person.username} {joinWords(light.map((e) => TYPE[e.type as keyof typeof TYPE]?.verb))}{" "}
+              {post.comp_username ? `@${post.comp_username}'s post` : "your post"}
             </span>
           </>
         ) : null;
@@ -83,7 +86,7 @@ export function PersonTrail({
                     createdAt={e.occurred_at ?? post.post_created_at}
                     url={live && e.ref_post_id ? `https://x.com/${person.username}/status/${e.ref_post_id}` : null}
                     social={i === 0 ? social : null}
-                    replyingTo={e.type === "reply" ? owner.username : null}
+                    replyingTo={e.type === "reply" ? author.username : null}
                     quoted={yours}
                   />
                 ))}
