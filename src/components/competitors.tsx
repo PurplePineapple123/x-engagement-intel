@@ -23,6 +23,7 @@ import {
 import { cn, compact } from "@/lib/utils";
 import { Avatar } from "./avatar";
 import { AccountSearch } from "./account-search";
+import { CompetitorFollowersCell, type CompetitorFollowersProps } from "./competitor-followers";
 
 /** Account search + Track, sized for the page's header row. The cost sits in the tooltip; a result line shows only after a Track. */
 export function AddCompetitor({
@@ -116,7 +117,7 @@ export interface CompetitorCard {
 }
 
 const COLS =
-  "grid-cols-[minmax(0,1fr)_64px_72px] md:grid-cols-[minmax(200px,1.6fr)_minmax(110px,0.8fr)_90px_90px_80px_90px_84px]";
+  "grid-cols-[minmax(0,1fr)_64px_72px] md:grid-cols-[minmax(180px,1.5fr)_minmax(100px,0.7fr)_76px_72px_64px_76px_minmax(150px,0.9fr)_64px]";
 const MD = "hidden md:block";
 
 /** Tracked accounts as one table, grouped by company (founders sit under their brand). Clicking a row narrows the posts below to it. */
@@ -124,10 +125,13 @@ export function CompetitorTable({
   groups,
   selected,
   loadEstimate,
+  followers,
 }: {
   groups: { company: string; items: CompetitorCard[] }[];
   selected: number | null;
   loadEstimate: string;
+  /** New-follower watching per account (see CompetitorFollowersCell). */
+  followers?: Record<number, CompetitorFollowersProps>;
 }) {
   const names = groups.map((g) => g.company);
   return (
@@ -142,6 +146,7 @@ export function CompetitorTable({
           <span className={`${MD} text-right`}>Scanned</span>
           <span className={`${MD} text-right`}>People</span>
           <span className="text-right">Qualified</span>
+          <span className={`${MD} pl-4`}>New followers</span>
           <span />
         </div>
         {groups.map((g) =>
@@ -151,6 +156,7 @@ export function CompetitorTable({
               c={c}
               active={selected === c.id}
               loadEstimate={loadEstimate}
+              followers={followers?.[c.id]}
               company={
                 i === 0 ? (
                   <GroupName
@@ -269,11 +275,13 @@ function CompetitorRow({
   active,
   loadEstimate,
   company,
+  followers,
 }: {
   c: CompetitorCard;
   active: boolean;
   loadEstimate: string;
   company: ReactNode;
+  followers?: CompetitorFollowersProps;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -316,12 +324,6 @@ function CompetitorRow({
             >
               @{c.username}
             </a>
-            {c.fw_started_at ? (
-              <span className="text-[12px] text-muted-foreground">
-                {" "}
-                · +{c.new_followers} new followers
-              </span>
-            ) : null}
           </div>
         </div>
       </div>
@@ -346,6 +348,7 @@ function CompetitorRow({
           <span className="text-muted-foreground">0</span>
         )}
       </span>
+      <div className={`${MD} min-w-0 pl-4`}>{followers ? <CompetitorFollowersCell {...followers} /> : null}</div>
       <div
         className="relative z-10 flex items-center justify-end gap-0.5"
         title={note ?? undefined}

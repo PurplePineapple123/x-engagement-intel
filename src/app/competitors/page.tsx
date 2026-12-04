@@ -10,7 +10,7 @@ import {
   CompetitorTable,
   LoadOlderCompetitorPosts,
 } from "@/components/competitors";
-import { CompetitorFollowers } from "@/components/competitor-followers";
+import type { CompetitorFollowersProps } from "@/components/competitor-followers";
 import {
   COMPETITOR_FOLLOWERS,
   competitorFollowerStatus,
@@ -122,10 +122,6 @@ export default async function CompetitorsPage(
   const addEstimate = `Track reads the account's ${COMPETITOR_PAGE} newest posts: ≤ $${(X_PRICING.userRead + pageCost).toFixed(2)}. Founders who tag their company in their bio join its group.`;
   const loadEstimate = `Reads up to ${COMPETITOR_PAGE} posts: ≤ $${pageCost.toFixed(2)}.`;
 
-  // New followers of the selected account: status and costs, shown before anything is read.
-  const fw = selected
-    ? await competitorFollowerStatus(selected.id, biz.id)
-    : null;
   const fwUnit = mode === "live" ? X_PRICING.followerRead : 0;
   const fwAi = scoringAvailableHere(aiOn, mode);
   const fwDaily = estimateCompetitorFollowers({
@@ -133,8 +129,54 @@ export default async function CompetitorsPage(
     unit: fwUnit,
     ai: fwAi,
   });
+  const fwStarts = COMPETITOR_FOLLOWERS.startOptions.map((size) => ({
+    size,
+    cost: estimateCompetitorFollowers({ start: size, cap: size, unit: fwUnit, ai: fwAi }).worst,
+  }));
+  const fwCheck = {
+    typical: fwDaily.typical,
+    perMonth: fwDaily.perMonth ?? 0,
+    worstByCap: Object.fromEntries(COMPETITOR_FOLLOWERS.capOptions.map((c) => [c, estimateCompetitorFollowers({ cap: c, unit: fwUnit, ai: fwAi }).worst])),
+  };
   const fwScopeOk =
     mode !== "live" || hasFollowsScope((await getConnection())?.scopes);
+
+  // New-follower watching for every tracked account, shown as a cell in its row.
+  const followerCells: Record<number, CompetitorFollowersProps> = Object.fromEntries(
+    await Promise.all(
+      competitors.map(async (c) => {
+        const fw = await competitorFollowerStatus(c.id, biz.id);
+        return [
+          c.id,
+          {
+            competitorId: c.id,
+            username: c.username,
+            followers: c.followers,
+            scopeOk: fwScopeOk,
+            started: fw.started,
+            startedAt: fw.startedAt,
+            total: fw.total,
+            newThisWeek: fw.newThisWeek,
+            newQualifiedThisWeek: fw.newQualifiedThisWeek,
+            daily: fw.daily,
+            cap: fw.cap,
+            capOptions: [...COMPETITOR_FOLLOWERS.capOptions],
+            nextAt: fw.nextAt,
+            lastAt: fw.lastAt,
+            lastNote: fw.lastNote,
+            aiOn: fw.aiOn,
+            running: fw.running,
+            runDone: fw.runDone,
+            runError: fw.runError,
+            remaining: b.remaining,
+            live: mode === "live",
+            starts: fwStarts,
+            check: fwCheck,
+          } satisfies CompetitorFollowersProps,
+        ] as const;
+      }),
+    ),
+  );
 
   const suggestions = await listSuggestions(biz.id, mode);
   const findNote = competitorFinderOn()
@@ -209,57 +251,9 @@ export default async function CompetitorsPage(
               }))}
               selected={selected?.id ?? null}
               loadEstimate={loadEstimate}
+              followers={followerCells}
             />
 
-            {selected && fw && (
-              <CompetitorFollowers
-                key={selected.id}
-                competitorId={selected.id}
-                username={selected.username}
-                followers={selected.followers}
-                scopeOk={fwScopeOk}
-                started={fw.started}
-                startedAt={fw.startedAt}
-                total={fw.total}
-                newThisWeek={fw.newThisWeek}
-                newQualifiedThisWeek={fw.newQualifiedThisWeek}
-                daily={fw.daily}
-                cap={fw.cap}
-                capOptions={[...COMPETITOR_FOLLOWERS.capOptions]}
-                nextAt={fw.nextAt}
-                lastAt={fw.lastAt}
-                lastNote={fw.lastNote}
-                aiOn={fw.aiOn}
-                running={fw.running}
-                runDone={fw.runDone}
-                runError={fw.runError}
-                remaining={b.remaining}
-                live={mode === "live"}
-                starts={COMPETITOR_FOLLOWERS.startOptions.map((size) => ({
-                  size,
-                  cost: estimateCompetitorFollowers({
-                    start: size,
-                    cap: size,
-                    unit: fwUnit,
-                    ai: fwAi,
-                  }).worst,
-                }))}
-                check={{
-                  typical: fwDaily.typical,
-                  perMonth: fwDaily.perMonth ?? 0,
-                  worstByCap: Object.fromEntries(
-                    COMPETITOR_FOLLOWERS.capOptions.map((c) => [
-                      c,
-                      estimateCompetitorFollowers({
-                        cap: c,
-                        unit: fwUnit,
-                        ai: fwAi,
-                      }).worst,
-                    ]),
-                  ),
-                }}
-              />
-            )}
 
             <div className="mt-6 mb-2 flex items-center gap-2">
               <h2 className="text-[15px] font-semibold">Posts</h2>
