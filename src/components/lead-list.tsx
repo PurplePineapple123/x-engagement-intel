@@ -706,7 +706,7 @@ export function LeadList({
               }}
               aria-current={openId === r.account_id || undefined}
               className={cn(
-                "group/lead group relative grid cursor-pointer grid-cols-[1fr_auto] gap-x-4 py-4 pr-5 pl-9 transition-colors",
+                "group/lead group relative grid cursor-pointer grid-cols-1 gap-x-4 py-4 pr-4 pl-9 sm:grid-cols-[1fr_auto] sm:pr-5 transition-colors",
                 openId === r.account_id
                   ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]"
                   : selected.has(r.account_id)
@@ -840,7 +840,7 @@ export function LeadList({
               </div>
 
               {/* One quiet row: icon actions that surface on hover (always on the open lead), then the verdict pill. */}
-              <div className="flex items-center gap-0.5 self-start">
+              <div className="mt-2 flex items-center gap-0.5 self-start sm:mt-0">
                 <div
                   className={cn(
                     "flex items-center gap-0.5 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/lead:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:has-[[aria-expanded=true]]:opacity-100",
