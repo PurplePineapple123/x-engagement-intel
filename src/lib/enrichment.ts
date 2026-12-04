@@ -304,7 +304,9 @@ Also give the company name, a one-sentence summary of what the company sells and
   },
 };
 
-const CONTACT_PATHS = ["", "/contact", "/contact-us", "/about", "/about-us"];
+/** Pages that usually print an address; privacy policies almost always do. Used when the home page doesn't link them. */
+const CONTACT_PATHS = ["/contact", "/contact-us", "/pages/contact", "/about", "/privacy", "/privacy-policy", "/policies/privacy-policy", "/terms"];
+const CONTACT_LINK = /(contact|about|privacy|terms|legal|support|imprint|impressum)/i;
 
 /** Every email on a page: plain text, mailto links, and Cloudflare's obfuscated ones. */
 export function emailsInHtml(html: string): string[] {
@@ -324,22 +326,39 @@ export function emailsInHtml(html: string): string[] {
   );
 }
 
+async function getHtml(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; EngagementIntel/1.0)", Accept: "text/html" },
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    return res.ok ? (await res.text()).slice(0, 2_000_000) : null;
+  } catch {
+    return null;
+  }
+}
+
 live.siteEmails = async (domain) => {
-  const pages = await Promise.all(
-    CONTACT_PATHS.map(async (path) => {
-      try {
-        const res = await fetch(`https://${domain}${path}`, {
-          headers: { "User-Agent": "Mozilla/5.0 (compatible; EngagementIntel/1.0)", Accept: "text/html" },
-          redirect: "follow",
-          cache: "no-store",
-          signal: AbortSignal.timeout(8000),
-        });
-        return res.ok ? await res.text() : null;
-      } catch {
-        return null;
-      }
-    }),
-  );
+  const home = await getHtml(`https://${domain}`);
+  // Follow the site's own contact / about / privacy links, else the usual paths.
+  const linked = home
+    ? [...home.matchAll(/href=["']([^"'#?]+)["']/gi)]
+        .map((m) => m[1])
+        .filter((h) => CONTACT_LINK.test(h))
+        .map((h) => {
+          try {
+            const u = new URL(h, `https://${domain}`);
+            return rootDomain(u.hostname) === rootDomain(domain) ? u.toString() : null;
+          } catch {
+            return null;
+          }
+        })
+        .filter((u): u is string => Boolean(u))
+    : [];
+  const urls = [...new Set([...linked, ...CONTACT_PATHS.map((p) => `https://${domain}${p}`)])].slice(0, 8);
+  const pages = [home, ...(await Promise.all(urls.map(getHtml)))];
   let costUsd = 0;
   let found = pages.flatMap((h) => (h ? emailsInHtml(h) : []));
   // The site blocks plain requests: one Firecrawl read of the contact page.
@@ -353,25 +372,6 @@ live.siteEmails = async (domain) => {
     }
   }
   return { emails: [...new Set(found)], costUsd };
-};
-
-live.xProfile = async (username) => {
-  const { LiveXSource } = await import("./platforms/x/live");
-  const p = await new LiveXSource().userByUsername(username);
-  return p ? { name: p.name, bio: p.bio, website: p.website } : null;
-};
-
-live.companyDomain = async (name) => {
-  const u = new URL("https://api.hunter.io/v2/domain-search");
-  u.searchParams.set("company", name);
-  u.searchParams.set("limit", "1");
-  const res = await fetch(u, { headers: { "X-API-KEY": process.env.HUNTER_API_KEY ?? "" }, cache: "no-store" });
-  const body = (await res.json().catch(() => ({}))) as { data?: { domain?: string | null; emails?: unknown[] } };
-  const domain = body.data?.domain ?? null;
-  const charged = Boolean(body.data?.emails?.length);
-  await recordCall({ platform: "hunter", mode: "live", endpoint: "GET /v2/domain-search (company)", status: res.status, usage: {}, costUsd: charged ? hunterUsd() : 0, note: name });
-  if (!res.ok && res.status !== 404 && res.status !== 400) throw new Error(`Hunter ${res.status}`);
-  return { domain: domain ? domain.toLowerCase() : null, charged };
 };
 
 let providers: Providers = live;
@@ -690,7 +690,7 @@ export async function enrichLead(accountId: string, business: Business, opts: { 
   }
 }
 
-const GENERIC_ORDER = ["founders", "founder", "hello", "hi", "team", "contact", "sales", "info", "support"];
+const GENERIC_ORDER = ["founders", "founder", "hello", "hi", "team", "contact", "sales", "info", "support", "help", "press", "privacy", "legal"];
 
 /**
  * Finds an email for an enriched lead: Hunter's email finder (name + domain), then its domain search,
@@ -766,7 +766,7 @@ async function fromSite(e: Enrichment, first?: string, last?: string): Promise<b
   const mine = pool.find((x) => (last && local(x).includes(norm(last))) || (first && local(x) === norm(first)));
   const pick = mine ?? [...pool].sort((a, b) => rank(a) - rank(b))[0];
   if (!pick) {
-    e.steps.push(`No email on ${e.domain}'s home, contact or about pages${r.costUsd ? "" : " (free check)"}.`);
+    e.steps.push(`No email on ${e.domain}'s website (home, contact, about and privacy pages${r.costUsd ? "" : ", free check"}).`);
     return false;
   }
   const kind = mine ? "person" : "inbox";
