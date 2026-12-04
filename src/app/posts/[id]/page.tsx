@@ -59,7 +59,8 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const tooOld = isPast(stopsAt);
 
   return (
-    <div className="mx-auto max-w-[1000px] px-6 py-6">
+    <div className="pb-6">
+      <div className="mx-auto max-w-[1000px] px-6 pt-6">
       <Link
         href={isCompetitor ? `/competitors?c=${post.competitor_id}` : "/"}
         className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -168,15 +169,19 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
         </div>
         <ScanProgress postId={post.id} initial={scan} scoring={aiOn} />
       </section>
+      </div>
 
       {analysed || rows.length > 0 ? (
-        <div className="mt-5">
-          {!scoredAny && !scanning && (
-            <p className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm text-muted-foreground">
-              {aiOn ? "Nobody on this post has been scored yet. Use the button above to score them." : "AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY to sort people automatically."}
-            </p>
-          )}
+        <div className="mt-5 border-t border-border">
           <LeadList
+            intro={
+              !scoredAny &&
+              !scanning && (
+                <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-[13px] text-muted-foreground">
+                  {aiOn ? "Nobody on this post has been scored yet. Use the button above to score them." : "AI scoring is off. Set AI_SCORING=on and ANTHROPIC_API_KEY to sort people automatically."}
+                </p>
+              )
+            }
             items={rows}
             fresh={await freshConfig()}
             removedCount={(await removedSummary(post.source)).removed}
@@ -184,7 +189,9 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
           />
         </div>
       ) : (
-        <ScanEmpty postId={post.id} initial={scan} />
+        <div className="mx-auto max-w-[1000px] px-6">
+          <ScanEmpty postId={post.id} initial={scan} />
+        </div>
       )}
     </div>
   );

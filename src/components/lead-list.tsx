@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, CheckCheck, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, Sparkles, UserPlus, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronDown, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -11,20 +11,14 @@ import { Popover } from "@/components/ui/popover";
 import { markLeadsSeenAction, removeLeadsAction, restoreLeadsAction, userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
-import { RichText } from "./x-post-card";
-import { activeFilterCount, LeadFilters, NO_FILTERS, type LeadFilterState } from "./lead-filters";
-import { EnrichButton, EnrichmentResult, EnrichProgress, type EnrichConfig, type EnrichmentView } from "./enrich";
+import { activeFilterCount, NO_FILTERS, type LeadFilterState } from "./lead-filters";
+import { FRESH_LABEL, LeadPanel, type FreshMode } from "./lead-panel";
+import { canFindEmail, canFindLinkedIn, EmailChip, emailState, EnrichButton, EnrichProgress, FindFieldButton, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LeadDrawer, loadTrail } from "./lead-drawer";
 import { CsvButton, writeHref } from "./reach";
 import { useRefreshOnEnrich } from "./enrich-runs";
 import { ICON_BUTTON, OpenOnX, Tip, VerdictMenu, verdictForKey, type Verdict } from "./verdict";
 
-const FILTERS: { value: Verdict | "unscored"; label: string; dot: string }[] = [
-  { value: "qualified", label: "Qualified", dot: "bg-emerald-500" },
-  { value: "maybe", label: "Maybe", dot: "bg-amber-400" },
-  { value: "not", label: "Not a fit", dot: "bg-zinc-400" },
-  { value: "unscored", label: "Not scored", dot: "bg-zinc-200" },
-];
 
 // Soft tinted pills so signals stand out without shouting; colours follow X's own (reply blue, repost green, like pink).
 const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string; pill: string }> = {
@@ -86,9 +80,6 @@ const SORTS = {
 } as const;
 export type SortKey = keyof typeof SORTS;
 
-/** The New view: people the app found since your last check, or in the last day / week. */
-type FreshMode = "seen" | "24h" | "7d";
-const FRESH_LABEL: Record<FreshMode, string> = { seen: "Since last check", "24h": "Last 24h", "7d": "Last 7 days" };
 /** since: your last "Mark all seen"; now: when the page was rendered (server time, so counts match on hydration). */
 export interface FreshConfig {
   since: string;
@@ -131,6 +122,9 @@ export function LeadList({
   view = "active",
   removedCount = 0,
   initialQuery,
+  heading,
+  intro,
+  views = true,
 }: {
   items: AudienceItem[];
   postLabels?: Record<string, string>;
@@ -144,6 +138,12 @@ export function LeadList({
   removedCount?: number;
   /** Search text from the top bar (?q=); wins over the remembered search. */
   initialQuery?: string;
+  /** Title at the top of the filter panel (e.g. "Leads"). */
+  heading?: string;
+  /** Shown above the toolbar, e.g. a notice about removed people. */
+  intro?: React.ReactNode;
+  /** All / New / Removed at the top of the panel (off on Followers). */
+  views?: boolean;
 }) {
   const [, start] = useTransition();
   const removedView = view === "removed";
@@ -198,8 +198,6 @@ export function LeadList({
     [removedView, counts.qualified, counts.maybe],
   );
   const [shown, setShown] = useState<Set<string>>(() => new Set(defaultShown));
-  const [confirmNot, setConfirmNot] = useState(false);
-  const clearNotRef = useRef<HTMLButtonElement>(null);
   const toggle = (k: string) => {
     hold();
     setShown((prev) => {
@@ -213,7 +211,7 @@ export function LeadList({
   const [filters, setFiltersRaw] = useState<LeadFilterState>({ ...NO_FILTERS, ...initialFilters });
   // Keep the list at least as tall as it was before a filter change, so a shorter result
   // doesn't shrink the page under the cursor and make the browser jump the scroll position.
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [minH, setMinH] = useState(0);
   const hold = () => {
     const el = listRef.current;
@@ -338,9 +336,6 @@ export function LeadList({
     }
     return c;
   }, [rows, shown, fresh]);
-  const toggleSignal = (t: string) =>
-    setFilters((f) => ({ ...f, signals: f.signals.includes(t) ? f.signals.filter((x) => x !== t) : [...f.signals, t] }));
-
   const visible = useMemo(() => {
     const needle = q.toLowerCase();
     const cmp = SORTS[sort].cmp;
@@ -463,409 +458,313 @@ export function LeadList({
     show(id);
   };
 
+  const [panelOpen, setPanelOpen] = useState(false);
+  const allSelected = visible.length > 0 && visible.every((r) => selected.has(r.account_id));
+  const toggleOne = (id: string) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const selectedRows = visible.filter((r) => selected.has(r.account_id));
+  const enrichable = (list: AudienceItem[]) => list.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id);
+  const panel = (
+    <LeadPanel
+      heading={heading}
+      views={views}
+      removedView={removedView}
+      removedCount={removedCount}
+      total={rows.length}
+      fresh={
+        fresh && !removedView
+          ? { mode: freshMode, set: setFreshMode, counts: freshCounts, since: fresh.since, markSeen, marking }
+          : undefined
+      }
+      shown={shown}
+      toggleFit={toggle}
+      setFits={(k) => {
+        hold();
+        setShown(new Set(k));
+      }}
+      defaultFits={defaultShown}
+      fitCounts={counts}
+      filters={filters}
+      setFilters={setFilters}
+      signalCounts={signalCounts}
+      hasFollows={rows.some((r) => r.followed_at)}
+      posts={postLabels ? Object.entries(postLabels).map(([id, label]) => ({ id, label })) : undefined}
+      showEnrichment={Boolean(enrich) || hasEnrichment}
+      onRemoveNot={removedView ? undefined : () => act(rows.filter((r) => verdictOf(r) === "not").map((r) => r.account_id))}
+      onClearAll={clearAll}
+    />
+  );
+
   return (
-    <div>
-      {/* Toolbar, two rows: what you're looking at (New, verdicts, how they engaged, Clear all), then search, filters, sort and enrich. */}
-      <div className="mb-2 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0 [&_button]:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-ring/40">
-        {fresh && (
-          <button
-            type="button"
-            onClick={() => setFreshMode(freshMode ? null : "seen")}
-            aria-pressed={Boolean(freshMode)}
-            title="People found since you last marked your leads as seen (new scans, rescans, auto-monitor runs and new followers)"
-            className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-sm select-none transition-colors",
-              freshMode ? "border-sky-600 bg-sky-600 text-white" : "border-sky-200 bg-sky-50 text-sky-800 hover:border-sky-300",
-            )}
-          >
-            <span className={cn("size-2 rounded-full", freshMode ? "bg-white" : "bg-sky-500")} />
-            New
-            <span className={cn("tabular-nums", freshMode ? "text-white/80" : "text-sky-700/70")}>{freshCounts[freshMode ?? "seen"]}</span>
-            {freshMode && <X className="-mr-0.5 size-3.5 text-white/80" aria-hidden />}
-          </button>
-        )}
-        <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Show verdicts">
-          {FILTERS.filter((f) => f.value !== "unscored" || counts.unscored > 0).map((f) => {
-            const on = shown.has(f.value);
-            // Verdicts outside the default view (Not a fit, Not scored) get an × while on, so it's obvious how to drop them.
-            const extra = on && !defaultShown.includes(f.value);
-            return (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={on}
-                onClick={() => toggle(f.value)}
-                title={on ? `Hide ${f.label}` : `Show ${f.label}`}
-                className={cn(
-                  "inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors",
-                  on ? "bg-muted font-medium text-foreground" : "text-muted-foreground/70 hover:text-foreground",
-                )}
-              >
-                <span className={cn("size-2 rounded-full", f.dot, !on && "opacity-40")} />
-                {f.label}
-                <span className="tabular-nums text-muted-foreground">{counts[f.value]}</span>
-                {extra && <X className="-mr-1 size-3.5 text-muted-foreground" aria-hidden />}
-              </button>
-            );
-          })}
-        </div>
-        {!removedView && counts.not > 0 && (
-          <div className="relative">
-            <button
-              ref={clearNotRef}
-              type="button"
-              onClick={() => setConfirmNot((o) => !o)}
-              className={cn(control, "px-2")}
-              title={`Clear out Not a fit: remove ${people(counts.not)} from your leads`}
-              aria-label="Clear out Not a fit"
-            >
-              <EyeOff />
+    <div className="flex min-w-0 items-start">
+      {/* Filter panel: a column beside the table on wide screens, a drawer on narrow ones. */}
+      <aside className="sticky top-12 hidden h-[calc(100dvh-3rem)] w-64 shrink-0 border-r border-border bg-white lg:block">{panel}</aside>
+      {panelOpen && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/30 lg:hidden" onClick={() => setPanelOpen(false)} aria-hidden />
+          <aside className="fixed inset-y-0 left-0 z-50 w-72 bg-white shadow-xl lg:hidden">
+            <button type="button" onClick={() => setPanelOpen(false)} aria-label="Close filters" className="absolute top-3 right-3 rounded p-1 text-muted-foreground hover:bg-muted">
+              <X className="size-4" />
             </button>
-            <Popover anchor={clearNotRef} open={confirmNot} onClose={() => setConfirmNot(false)} align="start" className="w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
-                  <div className="text-sm font-medium">Remove {people(counts.not)} marked Not a fit?</div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    They leave {postLabels ? "All leads and every post" : "this post and All leads"}, stay gone on rescans, and won&apos;t be scored by AI
-                    again. You can restore them any time from Removed.
-                  </p>
-                  <div className="mt-3 flex justify-end gap-2">
-                    <button type="button" onClick={() => setConfirmNot(false)} className="h-8 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground">
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmNot(false);
-                        act(rows.filter((r) => verdictOf(r) === "not").map((r) => r.account_id));
-                      }}
-                      className="h-8 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:bg-foreground/90"
-                    >
-                      Remove {counts.not}
-                    </button>
-                  </div>
-            </Popover>
-          </div>
-        )}
-        <div className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Filter by how they engaged">
-          {ENGAGEMENT_ORDER.filter((t) => t !== "follow" || (signalCounts.follow > 0 && rows.some((r) => !r.followed_at))).map((t) => {
-            const e = ENGAGEMENT[t];
-            const Icon = e.icon;
-            const on = filters.signals.includes(t);
-            return (
+            {panel}
+          </aside>
+        </>
+      )}
+
+      <div className="min-w-0 flex-1 px-4 pt-3 pb-24 md:px-5">
+        {intro}
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0">
+          <button type="button" onClick={() => setPanelOpen(true)} className={cn(control, "lg:hidden")}>
+            <SlidersHorizontal />
+            Filters
+          </button>
+          <label className="relative min-w-48 flex-1 shrink! sm:max-w-sm">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={q}
+              onChange={(e) => {
+                hold();
+                setQ(e.target.value);
+              }}
+              placeholder="Search name, role, company, bio"
+              className="h-8 w-full rounded-lg border border-border bg-card pr-8 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
+            />
+            {q && (
               <button
-                key={t}
                 type="button"
-                onClick={() => toggleSignal(t)}
-                aria-pressed={on}
-                title={on ? `Stop filtering to people who ${e.label.toLowerCase()}` : `Only people who ${e.label.toLowerCase()}`}
-                className={cn(
-                  "inline-flex h-full items-center gap-1 rounded-md px-2 text-[13px] transition-colors",
-                  on ? e.pill + " font-medium" : "text-muted-foreground hover:text-foreground",
-                )}
+                onClick={() => {
+                  hold();
+                  setQ("");
+                }}
+                aria-label="Clear search"
+                className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
               >
-                <Icon className="size-3.5" />
-                <span className="tabular-nums">{signalCounts[t]}</span>
-                {on && <X className="-mr-0.5 size-3 opacity-70" aria-hidden />}
+                <X className="size-3.5" />
               </button>
-            );
-          })}
+            )}
+          </label>
+          <span className="px-1 text-xs text-muted-foreground tabular-nums">
+            {visible.length} {visible.length === 1 ? "person" : "people"}
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
+            <CsvButton rows={visible} parse={enrichmentOf} />
+            {enrich && !removedView && <EnrichButton ids={enrichable(visible)} config={enrich} label="Enrich" />}
+          </div>
         </div>
         {narrowed && (
-          <button type="button" onClick={clearAll} className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground" title="Back to the default view: Qualified and Maybe, no filters or search">
-            <X className="size-3.5" />
-            Clear all
-          </button>
-        )}
-      </div>
-      <div className="mb-3 flex flex-wrap items-center gap-1.5 [&>*]:shrink-0">
-        <label className="relative min-w-48 flex-1 shrink!">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            value={q}
-            onChange={(e) => {
-              hold();
-              setQ(e.target.value);
-            }}
-            placeholder="Search name, role, company, bio"
-            className="h-8 w-full rounded-lg border border-border bg-card pr-8 pl-8 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
-          />
-          {q && (
-            <button
-              type="button"
-              onClick={() => {
-                hold();
-                setQ("");
-              }}
-              aria-label="Clear search"
-              className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </label>
-        <LeadFilters
-          value={filters}
-          onChange={setFilters}
-          posts={postLabels ? Object.entries(postLabels).map(([id, label]) => ({ id, label })) : undefined}
-          showEnrichment={Boolean(enrich) || hasEnrichment}
-        />
-        <SortMenu value={sort} onChange={chooseSort} hasEnrichment={hasEnrichment} />
-        <CsvButton rows={visible} parse={enrichmentOf} />
-        {enrich && !removedView && (
-          <EnrichButton
-            ids={visible.filter((r) => r.source === "live" && !r.protected && !r.enrichment).map((r) => r.account_id)}
-            config={enrich}
-            label="Enrich"
-          />
-        )}
-        {!removedView && removedCount > 0 && (
-          <Link href="/audience/removed" className={cn(control, "text-muted-foreground")} title="People you removed. Restore them any time.">
-            <EyeOff />
-            <span className="tabular-nums">{removedCount}</span>
-          </Link>
-        )}
-      </div>
-
-      {fresh && freshMode && (
-        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-1.5 text-sm text-sky-950/80">
-          <span>
-            <span className="font-medium tabular-nums">{visible.length}</span> new {visible.length === 1 ? "lead" : "leads"}{" "}
-            {freshMode === "seen" ? <>since your last check, {fmtWhen(fresh.since)}</> : <>in the {FRESH_LABEL[freshMode].toLowerCase()}</>}
-          </span>
-          <div className="inline-flex overflow-hidden rounded-md border border-sky-200 bg-card text-xs" role="group" aria-label="New since">
-            {(Object.keys(FRESH_LABEL) as FreshMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setFreshMode(m)}
-                aria-pressed={freshMode === m}
-                className={cn(
-                  "border-l border-sky-200 px-2 py-1 first:border-l-0",
-                  freshMode === m ? "bg-sky-600 text-white" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {FRESH_LABEL[m]}
-                <span className="ml-1 tabular-nums opacity-70">{freshCounts[m]}</span>
-              </button>
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-muted-foreground">Showing</span>
+            {FIT_ORDER.filter((k) => shown.has(k)).map((k) => (
+              <span key={k} className="rounded-md bg-muted px-1.5 leading-5">
+                {FIT_LABEL[k]}
+              </span>
             ))}
-          </div>
-          <button
-            type="button"
-            onClick={markSeen}
-            disabled={marking || freshCounts.seen === 0}
-            title="Clear the New badges. Anything found after this page loaded stays new."
-            className="ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100 disabled:opacity-50 disabled:hover:bg-transparent"
-          >
-            <CheckCheck className="size-3.5" />
-            {marking ? "Marking…" : "Mark all seen"}
-          </button>
-        </div>
-      )}
-      {selected.size > 0 && (
-        <div className="sticky top-2 z-10 mb-2 flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-2 text-sm shadow-md">
-          <span className="font-medium tabular-nums">{selected.size} selected</span>
-          {visible.length > selected.size && (
-            <button type="button" onClick={() => setSelected(new Set(visible.map((r) => r.account_id)))} className="text-muted-foreground hover:text-foreground hover:underline">
-              Select all {visible.length} shown
-            </button>
-          )}
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            <button type="button" onClick={() => setSelected(new Set())} className="h-8 rounded-md px-3 text-muted-foreground hover:text-foreground">
-              Clear
-            </button>
-            <CsvButton rows={visible.filter((r) => selected.has(r.account_id))} parse={enrichmentOf} label={`Download ${selected.size}`} />
-            {enrich && !removedView && (() => {
-              const live = visible.filter((r) => selected.has(r.account_id) && r.source === "live" && !r.protected);
-              const noEmail = live.filter((r) => !enrichmentOf(r)?.email).map((r) => r.account_id);
-              const noLinkedIn = live.filter((r) => { const e = enrichmentOf(r); return !e?.linkedin_url && e?.linkedin_outcome !== "not_found"; }).map((r) => r.account_id);
-              const notEnriched = live.filter((r) => !r.enrichment).map((r) => r.account_id);
-              return (
-                <>
-                  {notEnriched.length > 0 && <EnrichButton ids={notEnriched} config={enrich} label={`Enrich ${notEnriched.length}`} />}
-                  {noEmail.length > 0 && <EnrichButton ids={noEmail} config={enrich} fields={["email"]} label={`Find ${noEmail.length === 1 ? "email" : `${noEmail.length} emails`}`} />}
-                  {noLinkedIn.length > 0 && <EnrichButton ids={noLinkedIn} config={enrich} fields={["linkedin"]} label={`Find LinkedIn${noLinkedIn.length > 1 ? ` (${noLinkedIn.length})` : ""}`} />}
-                </>
-              );
-            })()}
-            <button
-              type="button"
-              onClick={() => act([...selected])}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 font-medium text-background hover:bg-foreground/90"
-            >
-              {removedView ? <RotateCcw className="size-3.5" /> : <EyeOff className="size-3.5" />}
-              {removedView ? "Restore" : "Remove"} {selected.size}
+            {q && <span className="rounded-md bg-muted px-1.5 leading-5">“{q}”</span>}
+            {freshMode && <span className="rounded-md bg-sky-50 px-1.5 leading-5 text-sky-800 ring-1 ring-sky-200 ring-inset">New · {FRESH_LABEL[freshMode]}</span>}
+            {activeFilterCount(filters) > 0 && (
+              <span className="rounded-md bg-muted px-1.5 leading-5">
+                {activeFilterCount(filters)} more {activeFilterCount(filters) === 1 ? "filter" : "filters"}
+              </span>
+            )}
+            <button type="button" onClick={clearAll} className="font-medium text-sky-700 hover:underline">
+              Clear all
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      <ul ref={listRef} style={minH && visible.length ? { minHeight: minH } : undefined} className="divide-y divide-border self-start rounded-xl border border-border bg-card [&>li:first-child]:rounded-t-xl [&>li:last-child]:rounded-b-xl">
-        {visible.map((r) => {
-          const v = verdictOf(r);
-          const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
-          const writes = r.writes?.length
-            ? r.writes
-            : (r.wrote?.split("\n---\n").map((text) => ({ type: "reply", text, id: null, post: "" })) ?? []);
-          return (
-            <li
-              key={r.account_id}
-              id={`lead-${r.account_id}`}
-              data-lead-card
-              onClickCapture={() => {
-                last.current = r.account_id;
-                remember(true);
-              }}
-              onClick={(e) => {
-                // The card body opens the quick view; links, buttons and text selection keep their own behaviour.
-                if ((e.target as Element).closest("a,button,input,label,select,textarea,details,[role=menu]")) return;
-                if (window.getSelection()?.toString()) return;
-                show(openId === r.account_id ? null : r.account_id);
-              }}
-              aria-current={openId === r.account_id || undefined}
-              className={cn(
-                "group/lead group relative grid cursor-pointer grid-cols-1 gap-x-4 py-4 pr-4 pl-9 sm:grid-cols-[1fr_auto] sm:pr-5 transition-colors",
-                openId === r.account_id
-                  ? "bg-sky-50/70 shadow-[inset_3px_0_0_var(--color-sky-500)]"
-                  : selected.has(r.account_id)
-                    ? "bg-sky-50/40 hover:bg-sky-50/60"
-                    : "hover:bg-muted/30",
-              )}>
+        {/* The table: one row per person, leading with what they did and on which post. */}
+        <div
+          ref={listRef}
+          role="table"
+          aria-label="Leads"
+          style={minH && visible.length ? { minHeight: minH } : undefined}
+          className="rounded-lg border border-border bg-card text-[13px]"
+        >
+          <div
+            role="row"
+            className="sticky top-12 z-[5] hidden items-center rounded-t-lg border-b border-border bg-[#fafbfc] text-[11px] font-medium tracking-wide text-muted-foreground uppercase lg:grid lg:grid-cols-[36px_minmax(200px,1.15fr)_minmax(0,1.6fr)_140px_minmax(150px,0.8fr)_72px]"
+          >
+            <div role="columnheader" className="grid place-items-center py-2">
               <input
                 type="checkbox"
-                aria-label={`Select @${r.username}`}
-                checked={selected.has(r.account_id)}
-                onChange={() =>
-                  setSelected((s) => {
-                    const next = new Set(s);
-                    if (next.has(r.account_id)) next.delete(r.account_id);
-                    else next.add(r.account_id);
-                    return next;
-                  })
-                }
-                className={cn(
-                  // 16px box centered on the 40px avatar (16px row padding + 20px - 8px), 8px clear of it.
-                  "absolute top-[28px] left-3 size-4 cursor-pointer rounded accent-foreground transition-opacity",
-                  selected.size ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
-                )}
+                aria-label="Select all shown"
+                checked={allSelected}
+                onChange={() => setSelected(allSelected ? new Set() : new Set(visible.map((r) => r.account_id)))}
+                className="size-3.5 cursor-pointer accent-foreground"
               />
-              <div className="flex min-w-0 gap-3">
-                <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="shrink-0 self-start rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
-                  <Avatar src={r.avatar_url} name={r.username} size={40} />
-                </Link>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2 leading-6">
-                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="text-[15px] font-semibold hover:underline" title="Quick view (Cmd-click for full profile)">
-                      {r.name ?? `@${r.username}`}
-                    </Link>
-                    <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="text-sm text-muted-foreground hover:text-sky-600 hover:underline" title="Open their X profile">
-                      @{r.username}
-                    </a>
-                    {badgeCutoff && isFresh(r, badgeCutoff) && <NewBadge r={r} cutoff={badgeCutoff} />}
-                    {r.followers != null && <span className="text-xs text-muted-foreground">· {compact(r.followers)} followers</span>}
-                    {(() => {
-                      const site = websiteFor(r);
-                      const host = site && domainOf(site);
-                      return host ? (
-                        <a
-                          href={site}
-                          target="_blank"
-                          rel="noreferrer nofollow"
-                          className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"
-                          title={site}
-                        >
-                          · {host} <ExternalLink className="size-3" />
-                        </a>
-                      ) : null;
-                    })()}
-                  </div>
-                  {/* Their own X profile, word for word: links and @mentions clickable. */}
-                  <p className="mt-1 max-w-2xl text-[13.5px] leading-relaxed break-words whitespace-pre-line text-foreground/75">
-                    {r.bio ? <RichText text={decodeEntities(r.bio)} /> : <span className="text-muted-foreground">{r.protected ? "Protected account." : "No bio."}</span>}
-                  </p>
-                  {r.ai_reason && (
-                    <p className="mt-3 flex max-w-2xl items-start gap-1.5 rounded-lg bg-violet-50/70 px-2.5 py-1.5 text-xs leading-relaxed text-violet-950/75" title="Why the AI scored them this way">
-                      <Sparkles className="mt-0.5 size-3 shrink-0 text-violet-500" />
-                      <span>{r.ai_reason}</span>
-                    </p>
-                  )}
-                  {writes.slice(0, 2).map((w, i) =>
-                    r.source === "live" && w.post ? (
-                      <a
-                        key={i}
-                        href={writeHref(r.username, w)}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={`Open this ${w.type} on X`}
-                        className="group mt-3 block max-w-2xl rounded-xl border border-border px-3 py-2 text-sm text-foreground/85 hover:bg-muted/40"
+            </div>
+            <div role="columnheader" className="border-l border-border/60 px-3 py-2">Person</div>
+            <div role="columnheader" className="border-l border-border/60 px-3 py-2">What they did</div>
+            <div role="columnheader" className="border-l border-border/60 px-3 py-2">Fit</div>
+            <div role="columnheader" className="border-l border-border/60 px-3 py-2">Contact</div>
+            <div role="columnheader" className="border-l border-border/60 px-3 py-2"><span className="sr-only">Actions</span></div>
+          </div>
+          {visible.map((r) => {
+            const v = verdictOf(r);
+            const types = ENGAGEMENT_ORDER.filter((t) => r.types.split(",").includes(t));
+            const writes = r.writes?.length
+              ? r.writes
+              : (r.wrote?.split("\n---\n").map((text) => ({ type: "reply", text, id: null, post: "" })) ?? []);
+            const w = writes[0];
+            const e = enrichmentOf(r);
+            const postIds = r.post_ids ? r.post_ids.split(",") : [];
+            const role = [r.ai_role, r.ai_company].filter(Boolean).join(" · ");
+            const on = openId === r.account_id;
+            const followAt = newFollowAt(r);
+            return (
+              <div
+                key={r.account_id}
+                id={`lead-${r.account_id}`}
+                role="row"
+                data-lead-card
+                onClickCapture={() => {
+                  last.current = r.account_id;
+                  remember(true);
+                }}
+                onClick={(ev) => {
+                  // The row opens the side panel; links, buttons and text selection keep their own behaviour.
+                  if ((ev.target as Element).closest("a,button,input,label,select,textarea,details,[role=menu]")) return;
+                  if (window.getSelection()?.toString()) return;
+                  show(on ? null : r.account_id);
+                }}
+                aria-current={on || undefined}
+                className={cn(
+                  "group/lead group relative grid cursor-pointer grid-cols-[36px_minmax(0,1fr)] items-start border-b border-border/70 transition-colors last:rounded-b-lg last:border-b-0 lg:grid-cols-[36px_minmax(200px,1.15fr)_minmax(0,1.6fr)_140px_minmax(150px,0.8fr)_72px] lg:items-center",
+                  on ? "bg-sky-50/80 shadow-[inset_2px_0_0_var(--color-sky-600)]" : selected.has(r.account_id) ? "bg-sky-50/40" : "hover:bg-muted/40",
+                )}
+              >
+                <div role="cell" className="grid place-items-center self-stretch py-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select @${r.username}`}
+                    checked={selected.has(r.account_id)}
+                    onChange={() => toggleOne(r.account_id)}
+                    className="size-3.5 cursor-pointer accent-foreground"
+                  />
+                </div>
+                {/* Person */}
+                <div role="cell" className="flex min-w-0 items-center gap-2.5 py-2.5 pr-3 lg:self-stretch lg:border-l lg:border-border/50 lg:pl-3">
+                  <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="shrink-0 rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
+                    <Avatar src={r.avatar_url} name={r.username} size={32} />
+                  </Link>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Link
+                        href={`/people/${encodeURIComponent(r.account_id)}`}
+                        onClick={quick(r.account_id)}
+                        className="truncate font-medium underline decoration-border underline-offset-[3px] hover:decoration-foreground"
+                        title="Quick view (Cmd-click for full profile)"
                       >
-                        <span className="line-clamp-3">{tweetText(w.text)}</span>
-                        <span className="mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground group-hover:text-foreground">
-                          View {w.type} on X <ExternalLink className="size-3" />
-                        </span>
+                        {r.name ?? `@${r.username}`}
+                      </Link>
+                      {badgeCutoff && isFresh(r, badgeCutoff) && <NewBadge r={r} cutoff={badgeCutoff} />}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="hover:text-sky-700 hover:underline" title="Open their X profile">
+                        @{r.username}
                       </a>
-                    ) : (
-                      <blockquote key={i} className="mt-3 max-w-2xl rounded-xl border border-border px-3 py-2 text-sm text-foreground/85 line-clamp-3">
-                        {tweetText(w.text)}
-                      </blockquote>
-                    ),
-                  )}
-                  {writes.length > 2 && <div className="mt-1 text-xs text-muted-foreground">+{writes.length - 2} more</div>}
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      {r.followers != null && <> · {compact(r.followers)}</>}
+                      {role ? <> · {role}</> : r.bio ? <> · {decodeEntities(r.bio)}</> : null}
+                    </div>
+                  </div>
+                  {/* Narrow screens: the fit sits on the person line. */}
+                  <div className="lg:hidden">
+                    {removedView ? null : r.ai_verdict ? (
+                      <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} />
+                    ) : null}
+                  </div>
+                </div>
+                {/* What they did, on which post, in their words */}
+                <div role="cell" className="col-start-2 min-w-0 pr-3 pb-2.5 lg:col-start-auto lg:self-stretch lg:border-l lg:border-border/50 lg:py-2.5 lg:pl-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                     {types.map((t) => {
                       const E = ENGAGEMENT[t];
-                      const at = t === "follow" ? newFollowAt(r) : null;
                       return (
                         <span
                           key={t}
-                          className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ring-1 ring-inset", E.pill)}
+                          className="inline-flex items-center gap-1 font-medium text-foreground/75"
                           title={
                             t === "follow"
-                              ? at
-                                ? `First seen following you on ${shortDate(at)}. X doesn’t give the exact follow date.`
+                              ? followAt
+                                ? `First seen following you on ${shortDate(followAt)}. X doesn’t give the exact follow date.`
                                 : "Already followed you when tracking started. X doesn’t say when they followed."
                               : undefined
                           }
                         >
-                          <E.icon className="size-3.5" />
-                          {t === "follow"
-                            ? at
-                              ? `Followed you · ${shortDate(at)}`
-                              : r.followed_at
-                                ? `Follows you · since before ${shortDate(new Date(r.followed_at).getTime())}`
-                                : "Follows you"
-                            : E.label}
+                          <E.icon className="size-3.5 text-muted-foreground" />
+                          {t === "follow" ? (followAt ? `Followed you ${shortDate(followAt)}` : "Follows you") : E.label}
                         </span>
                       );
                     })}
-                    {postLabels && r.post_ids && (
-                      <span className="ml-1 truncate" title={r.post_ids.split(",").map((p) => postLabels[p] ?? p).join("\n")}>
-                        on {r.post_ids.split(",").length === 1 ? (postLabels[r.post_ids] ?? "1 post") : `${r.post_ids.split(",").length} posts`}
+                    {postLabels && postIds.length > 0 && (
+                      <span className="min-w-0 truncate" title={postIds.map((p) => postLabels[p] ?? p).join("\n")}>
+                        on {postIds.length === 1 ? (postLabels[postIds[0]] ?? "1 post") : `${postIds.length} posts`}
                       </span>
                     )}
-                    {r.via && !(postLabels && r.post_ids && !r.post_ids.includes(",")) && <ViaBadge via={r.via} />}
-                    {removedView && r.reengaged ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800" title="They replied or quoted one of your posts after you removed them">
-                        Engaged again
-                      </span>
-                    ) : null}
-                    {removedView && r.removed_at && <span>Removed {fmtShort(r.removed_at)}</span>}
+                    {r.via && !(postLabels && postIds.length === 1) && <ViaBadge via={r.via} />}
                     <TrailBadge r={r} showCount={!postLabels} />
+                    {removedView && r.reengaged ? <span className="font-medium text-amber-700">Engaged again</span> : null}
+                    {removedView && r.removed_at && <span>Removed {fmtShort(r.removed_at)}</span>}
                   </div>
+                  {w &&
+                    (r.source === "live" && w.post ? (
+                      <a
+                        href={writeHref(r.username, w)}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`Open this ${w.type} on X`}
+                        className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-foreground/85 hover:underline"
+                      >
+                        “{tweetText(w.text)}”
+                      </a>
+                    ) : (
+                      <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-foreground/85">“{tweetText(w.text)}”</p>
+                    ))}
+                  {writes.length > 1 && <div className="text-[11px] text-muted-foreground">+{writes.length - 1} more</div>}
+                  {!w && r.ai_reason && (
+                    <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground" title={r.ai_reason}>
+                      {r.ai_reason}
+                    </p>
+                  )}
                   <EnrichProgress id={r.account_id} />
-                  {enrichmentOf(r) && <EnrichmentResult id={r.account_id} e={enrichmentOf(r)!} config={enrich} />}
                 </div>
-              </div>
-
-              {/* One quiet row: icon actions that surface on hover (always on the open lead), then the verdict pill. */}
-              <div className="mt-2 flex items-center gap-0.5 self-start sm:mt-0">
+                {/* Fit */}
+                <div role="cell" className="hidden lg:block lg:self-stretch lg:border-l lg:border-border/50 lg:px-3 lg:py-2.5" title={r.ai_reason ?? undefined}>
+                  {removedView ? (
+                    <button
+                      type="button"
+                      onClick={() => act([r.account_id])}
+                      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium ring-1 ring-border ring-inset hover:bg-muted"
+                      title="Put them back in your leads"
+                    >
+                      <RotateCcw className="size-3" />
+                      Restore
+                    </button>
+                  ) : r.ai_verdict ? (
+                    <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} />
+                  ) : (
+                    <span className="text-xs text-muted-foreground">Not scored</span>
+                  )}
+                </div>
+                {/* Contact */}
+                <div role="cell" className="col-start-2 min-w-0 pr-3 pb-2.5 lg:col-start-auto lg:self-stretch lg:border-l lg:border-border/50 lg:py-2.5 lg:pl-3">
+                  <ContactCell r={r} e={e} enrich={removedView ? undefined : enrich} />
+                </div>
+                {/* Row actions */}
                 <div
+                  role="cell"
                   className={cn(
-                    "flex items-center gap-0.5 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/lead:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:has-[[aria-expanded=true]]:opacity-100",
-                    openId === r.account_id && "[@media(hover:hover)]:opacity-100",
+                    "absolute top-2 right-2 flex items-center gap-0.5 transition-opacity lg:static lg:justify-end lg:self-stretch lg:border-l lg:border-border/50 lg:px-1.5",
+                    "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/lead:opacity-100 [@media(hover:hover)]:focus-within:opacity-100",
+                    on && "[@media(hover:hover)]:opacity-100",
                   )}
                 >
-                  {enrich && !removedView && r.source === "live" && !r.protected && (
-                    <EnrichButton ids={[r.account_id]} config={enrich} label={enrichmentOf(r)?.status === "error" ? "Retry enrich" : r.enrichment ? "Re-enrich" : "Enrich"} size="icon" />
-                  )}
                   {r.source === "live" && <OpenOnX username={r.username} />}
                   {!removedView && (
                     <Tip label="Remove from leads">
@@ -875,44 +774,71 @@ export function LeadList({
                     </Tip>
                   )}
                 </div>
-                {removedView ? (
-                  <button
-                    type="button"
-                    onClick={() => act([r.account_id])}
-                    className="ml-1 inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-foreground ring-1 ring-border ring-inset hover:bg-muted"
-                    title="Put them back in your leads"
-                  >
-                    <RotateCcw className="size-3" />
-                    Restore
-                  </button>
-                ) : (
-                  r.ai_verdict && (
-                    <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} className="ml-1" />
-                  )
+              </div>
+            );
+          })}
+          {visible.length === 0 && (
+            <div className="px-5 py-14 text-center text-sm text-muted-foreground">
+              {removedView && !rows.length
+                ? "You haven't removed anyone."
+                : shown.size === 0
+                  ? "Tick a fit in the panel to see people."
+                  : freshMode && !q && activeFilterCount(filters) === 0
+                    ? freshMode === "seen"
+                      ? "You're all caught up. New people show up here after a scan or an auto-monitor run."
+                      : `Nobody new in the ${FRESH_LABEL[freshMode].toLowerCase()}.`
+                    : "Nobody matches."}
+              {narrowed && !(removedView && !rows.length) && (
+                <button type="button" onClick={clearAll} className="ml-1.5 font-medium text-foreground hover:underline">
+                  Clear all
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Floating bar for the selection (Instantly style). */}
+      {selected.size > 0 && (
+        <div className="fixed bottom-5 left-1/2 z-30 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl bg-zinc-900 py-1.5 pr-1.5 pl-4 text-sm text-white shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)]">
+          <span className="font-medium tabular-nums">{selected.size} selected</span>
+          {visible.length > selected.size && (
+            <button type="button" onClick={() => setSelected(new Set(visible.map((r) => r.account_id)))} className="px-1.5 text-white/70 hover:text-white">
+              Select all {visible.length}
+            </button>
+          )}
+          <button type="button" onClick={() => setSelected(new Set())} className="px-1.5 text-white/70 hover:text-white">
+            Clear
+          </button>
+          <span className="mx-1 h-5 w-px bg-white/15" />
+          <CsvButton rows={selectedRows} parse={enrichmentOf} label="Export" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium ring-1 ring-white/15 ring-inset hover:bg-white/15 disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:text-white/70" />
+          <button
+            type="button"
+            onClick={() => act([...selected])}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium ring-1 ring-white/15 ring-inset hover:bg-white/15"
+          >
+            {removedView ? <RotateCcw className="size-3.5" /> : <EyeOff className="size-3.5" />}
+            {removedView ? "Restore" : "Remove"}
+          </button>
+          {enrich && !removedView && (() => {
+            const live = selectedRows.filter((r) => r.source === "live" && !r.protected);
+            const noEmail = live.filter((r) => !enrichmentOf(r)?.email).map((r) => r.account_id);
+            const noLinkedIn = live.filter((r) => canFindLinkedIn(enrichmentOf(r))).map((r) => r.account_id);
+            const notEnriched = enrichable(selectedRows);
+            return (
+              <div className="flex flex-wrap items-center gap-1.5 [&_button]:h-8 [&_button]:rounded-lg [&_button]:border-white/15 [&_button]:bg-white/10 [&_button]:text-white [&_button]:hover:bg-white/15 [&_svg]:text-white/70">
+                {noEmail.length > 0 && <EnrichButton ids={noEmail} config={enrich} fields={["email"]} label={`Find ${noEmail.length === 1 ? "email" : `${noEmail.length} emails`}`} />}
+                {noLinkedIn.length > 0 && <EnrichButton ids={noLinkedIn} config={enrich} fields={["linkedin"]} label={`Find LinkedIn${noLinkedIn.length > 1 ? ` (${noLinkedIn.length})` : ""}`} />}
+                {notEnriched.length > 0 && (
+                  <span className="[&_button]:border-sky-500 [&_button]:bg-sky-600 [&_button]:hover:bg-sky-500 [&_svg]:text-white">
+                    <EnrichButton ids={notEnriched} config={enrich} label={`Enrich ${notEnriched.length}`} />
+                  </span>
                 )}
               </div>
-            </li>
-          );
-        })}
-        {visible.length === 0 && (
-          <li className="px-5 py-12 text-center text-sm text-muted-foreground">
-            {removedView && !rows.length
-              ? "You haven't removed anyone."
-              : shown.size === 0
-              ? "Tick a verdict above to see people."
-              : freshMode && !q && activeFilterCount(filters) === 0
-                ? freshMode === "seen"
-                  ? "You're all caught up. New people show up here after a scan or an auto-monitor run."
-                  : `Nobody new in the ${FRESH_LABEL[freshMode].toLowerCase()}.`
-                : "Nobody matches."}
-            {narrowed && !(removedView && !rows.length) && (
-              <button type="button" onClick={clearAll} className="ml-1.5 font-medium text-foreground hover:underline">
-                Clear all
-              </button>
-            )}
-          </li>
-        )}
-      </ul>
+            );
+          })()}
+        </div>
+      )}
 
       {toast && (
         <div role="status" className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm text-white shadow-lg">
@@ -945,13 +871,45 @@ export function LeadList({
   );
 }
 
+const FIT_ORDER = ["qualified", "maybe", "not", "unscored"];
+const FIT_LABEL: Record<string, string> = { qualified: "Qualified", maybe: "Maybe", not: "Not a fit", unscored: "Not scored" };
+
+/** Email if we have it; otherwise the next step to get it, priced on the button. */
+function ContactCell({ r, e, enrich }: { r: AudienceItem; e: EnrichmentView | null; enrich?: EnrichConfig }) {
+  const site = websiteFor(r);
+  const host = site && domainOf(site);
+  const s = e ? emailState(e) : null;
+  if (s && s.email !== null) return <EmailChip s={s} />;
+  const domain = e?.domain ?? host ?? null;
+  const canFind = enrich && r.source === "live" && !r.protected && (!s || canFindEmail(s, domain));
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      {canFind ? (
+        <FindFieldButton id={r.account_id} field="email" config={enrich} enriched={Boolean(e)} />
+      ) : s ? (
+        <span className="text-xs text-muted-foreground">{noEmailText(s, domain)}</span>
+      ) : null}
+      {host ? <SiteLink site={site!} host={host} /> : !canFind && !s && <span className="text-xs text-muted-foreground/70">No website</span>}
+    </div>
+  );
+}
+
+function SiteLink({ site, host }: { site: string; host: string }) {
+  return (
+    <a href={site} target="_blank" rel="noreferrer nofollow" title={site} className="inline-flex max-w-full items-center gap-1 truncate text-xs text-sky-700 hover:underline">
+      <span className="truncate">{host}</span>
+      <ExternalLink className="size-3 shrink-0" />
+    </a>
+  );
+}
+
 const fmtShort = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 /** "via @eightsleep": the lead came from scanning a competitor's post. */
 function ViaBadge({ via }: { via: string }) {
   const hs = via.split(",");
   return (
     <span
-      className="inline-flex items-center rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700"
+      className="inline-flex items-center"
       title={`Engaged with ${hs.map((h) => `@${h}`).join(", ")}'s post${hs.length > 1 ? "s" : ""} (competitor)`}
     >
       via {hs.length > 2 ? `@${hs[0]} +${hs.length - 1}` : hs.map((h) => `@${h}`).join(", ")}
@@ -967,7 +925,7 @@ function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
   return (
     <Link
       href={`/people/${encodeURIComponent(r.account_id)}`}
-      className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 font-medium text-sky-700 hover:bg-sky-500/20"
+      className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline"
       title={`${r.trail_posts} of your posts${wrote ? `, ${wrote} repl${wrote === 1 ? "y or quote" : "ies or quotes"}` : ""}. Open their engagement trail.`}
     >
       Repeat{showCount && ` · ${r.trail_posts} posts`}{since && ` since ${since}`}
