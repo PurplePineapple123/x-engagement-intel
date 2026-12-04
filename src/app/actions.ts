@@ -8,6 +8,7 @@ import {
   audience,
   assertOwnPost,
   importEngagement,
+  listBusinesses,
   purgeXData,
   removeOutcome,
   resetSynthetic,
@@ -24,9 +25,13 @@ import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
 import { gates } from "@/lib/config";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { scorePost, setUserVerdict, type Verdict } from "@/lib/scoring";
+import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type Verdict } from "@/lib/scoring";
+import { proposeEdit, proposeFromWebsite, proposeRecalibration } from "@/lib/icp-ai";
+import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
+import type { Business } from "@/lib/data";
 import { enrichLead, markQueued, type Enrichment } from "@/lib/enrichment";
 import { setMonitor } from "@/lib/monitor";
+import { demoAiOn } from "@/lib/demo-ai";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -73,7 +78,7 @@ export async function addPostAction(url: string): Promise<ActionResult> {
 export async function importEngagementAction(postId: string): Promise<ActionResult> {
   return run(async () => {
     const n = await importEngagement(postId);
-    if (!gates.autoQualification()) return `Imported ${n} engagement records.`;
+    if (!gates.autoQualification() && !demoAiOn()) return `Imported ${n} engagement records.`;
     const s = await scorePost(postId, await activeBusiness());
     return `Imported ${n} engagement records and scored ${s.scored} people ($${s.costUsd.toFixed(3)} AI).`;
   });
@@ -164,6 +169,88 @@ export async function saveBusinessAction(form: FormData): Promise<ActionResult> 
     });
     if (!id) await setActiveBusiness(newId);
     return "Saved.";
+  });
+}
+
+// ---------- ICP with AI ----------
+
+async function ownBusiness(id: number | null): Promise<Business | null> {
+  if (!id) return null;
+  const b = (await listBusinesses()).find((x) => x.id === id);
+  if (!b) throw new Error("Unknown business.");
+  return b;
+}
+
+const cleanFields = (f: IcpFields): IcpFields =>
+  Object.fromEntries(ICP_FIELDS.map(({ key }) => [key, String(f?.[key] ?? "").slice(0, 8000)])) as IcpFields;
+
+/**
+ * Asks Claude for a proposal. `fields` is the form as it is now (saved or not), so edits stack on
+ * unsaved work. Nothing is saved: the person accepts or rejects the proposal in the form.
+ */
+export async function proposeIcpAction(args: {
+  kind: IcpProposal["source"];
+  businessId: number | null;
+  name: string;
+  website: string;
+  fields: IcpFields;
+  instruction?: string;
+}): Promise<{ ok: true; proposal: IcpProposal } | { ok: false; error: string }> {
+  try {
+    const b = await ownBusiness(args.businessId);
+    const fields = cleanFields(args.fields);
+    const meta = { name: args.name.trim() || b?.name || "", website: args.website.trim() || null };
+    let proposal: IcpProposal;
+    if (args.kind === "edit") proposal = await proposeEdit(meta, fields, args.instruction ?? "");
+    else if (args.kind === "website") proposal = await proposeFromWebsite(meta, fields);
+    else {
+      if (!b) throw new Error("Save this business first.");
+      proposal = await proposeRecalibration(b, (await requireUser()).id, fields);
+    }
+    return { ok: true, proposal };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+const lines = (s: string) =>
+  s
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** Dry-runs the scorer with the ICP as it is in the form, on people already scored. Saves nothing. */
+export async function previewIcpAction(
+  businessId: number,
+  fields: IcpFields,
+): Promise<{ ok: true; tested: number; reviewed: number; agreeBefore: number; agreeAfter: number; flips: Flip[]; costUsd: number } | { ok: false; error: string }> {
+  try {
+    const b = (await ownBusiness(businessId))!;
+    const f = cleanFields(fields);
+    const draft: Business = {
+      ...b,
+      product_description: f.product_description || null,
+      icp: f.icp || null,
+      industries: lines(f.industries),
+      buyer_roles: lines(f.buyer_roles),
+      secondary_relationships: lines(f.secondary_relationships),
+      exclusions: f.exclusions || null,
+      enrich_rules: f.enrich_rules || null,
+      enrich_keywords: f.enrich_keywords || null,
+    };
+    const r = await previewIcp(draft, (await requireUser()).id);
+    return { ok: true, ...r };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Re-scores everyone this business has scored, with its saved ICP. */
+export async function rescoreBusinessAction(businessId: number): Promise<ActionResult> {
+  return run(async () => {
+    const b = (await ownBusiness(businessId))!;
+    const r = await rescoreBusiness(b, (await requireUser()).id);
+    return `Re-scored ${r.scored} ${r.scored === 1 ? "person" : "people"} ($${r.costUsd.toFixed(2)}).`;
   });
 }
 
