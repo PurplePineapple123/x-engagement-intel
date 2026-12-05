@@ -41,6 +41,8 @@ export interface EnrichmentView {
   post_points: number;
   total_score: number;
   threshold: number;
+  first_name?: string | null;
+  last_name?: string | null;
   email: string | null;
   email_score: number | null;
   email_kind?: "person" | "inbox" | null;
