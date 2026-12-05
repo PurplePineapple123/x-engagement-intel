@@ -15,7 +15,7 @@ import { activeFilterCount, NO_FILTERS, type LeadFilterState } from "./lead-filt
 import { FRESH_LABEL, LeadPanel, type FreshMode } from "./lead-panel";
 import { canFindEmail, canFindLinkedIn, EmailChip, emailButtonInbox, emailState, EnrichButton, EnrichProgress, FindFieldButton, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LeadDrawer, loadTrail } from "./lead-drawer";
-import { CopyEmailsButton, CsvButton, writeHref } from "./reach";
+import { CsvButton, writeHref } from "./reach";
 import { useRefreshOnEnrich } from "./enrich-runs";
 import { SortHead } from "./ui/sort-head";
 import { ICON_BUTTON, OpenOnX, Tip, VerdictMenu, verdictForKey, type Verdict } from "./verdict";
@@ -954,10 +954,10 @@ export function LeadList({
 
       {/* Floating bar for the selection (Instantly style). */}
       {selected.size > 0 && (
-        <div className="fixed bottom-5 left-1/2 z-30 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl bg-zinc-900 py-1.5 pr-1.5 pl-4 text-sm text-white shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)]">
+        <div className="fixed bottom-5 left-1/2 z-30 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl bg-zinc-900 py-1.5 pr-1.5 pl-4 text-sm whitespace-nowrap text-white shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)] [scrollbar-width:none] [&>*]:shrink-0">
           <span className="font-medium tabular-nums">{selected.size} selected</span>
           {visible.length > selected.size && (
-            <button type="button" onClick={() => setSelected(new Set(visible.map((r) => r.account_id)))} className="px-1.5 text-white/70 hover:text-white">
+            <button type="button" onClick={() => setSelected(new Set(visible.map((r) => r.account_id)))} className="hidden px-1.5 text-white/70 hover:text-white sm:inline">
               Select all {visible.length}
             </button>
           )}
@@ -966,7 +966,6 @@ export function LeadList({
           </button>
           <span className="mx-1 h-5 w-px bg-white/15" />
           <CsvButton rows={selectedRows} parse={enrichmentOf} label="Export" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium ring-1 ring-white/15 ring-inset hover:bg-white/15 disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:text-white/70" />
-          <CopyEmailsButton rows={selectedRows} parse={enrichmentOf} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium ring-1 ring-white/15 ring-inset hover:bg-white/15 [&_svg]:size-3.5 [&_svg]:text-white/70" />
           <button
             type="button"
             onClick={() => act([...selected])}
@@ -987,7 +986,7 @@ export function LeadList({
             const noLinkedIn = live.filter((r) => canFindLinkedIn(enrichmentOf(r))).map((r) => r.account_id);
             const notEnriched = enrichable(selectedRows);
             return (
-              <div className="flex flex-wrap items-center gap-1.5 [&_button]:h-8 [&_button]:rounded-lg [&_button]:border-white/15 [&_button]:bg-white/10 [&_button]:text-white [&_button]:hover:bg-white/15 [&_svg]:text-white/70">
+              <div className="flex flex-nowrap items-center gap-1.5 [&_button]:h-8 [&_button]:rounded-lg [&_button]:border-white/15 [&_button]:bg-white/10 [&_button]:text-white [&_button]:hover:bg-white/15 [&_svg]:text-white/70">
                 {noEmail.length > 0 && <EnrichButton ids={noEmail} config={enrich} fields={["email"]} label={`Find ${noEmail.length === 1 ? "email" : `${noEmail.length} emails`}`} />}
                 {noLinkedIn.length > 0 && <EnrichButton ids={noLinkedIn} config={enrich} fields={["linkedin"]} label={`Find LinkedIn${noLinkedIn.length > 1 ? ` (${noLinkedIn.length})` : ""}`} />}
                 {notEnriched.length > 0 && (
