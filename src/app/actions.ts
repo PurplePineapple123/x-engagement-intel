@@ -12,7 +12,6 @@ import {
   resetSynthetic,
   saveBusiness,
   setActiveBusiness,
-  setPostCategory,
   setReview,
   syncRecentPosts,
   syncOlderPosts,
@@ -121,10 +120,6 @@ export async function restoreLeadsAction(accountIds: string[]): Promise<ActionRe
 
 export async function setResurfaceRemovedAction(on: boolean): Promise<ActionResult> {
   return run(() => setResurfaceRemoved(on));
-}
-
-export async function setCategoryAction(postId: string, category: string): Promise<ActionResult> {
-  return run(() => setPostCategory(postId, category).then(() => undefined));
 }
 
 export async function setReviewAction(

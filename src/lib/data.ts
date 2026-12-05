@@ -254,10 +254,6 @@ export async function addPostByUrl(input: string) {
   return dbId;
 }
 
-export async function setPostCategory(postId: string, category: string | null) {
-  await q("UPDATE posts SET category = $1 WHERE id = $2 AND owner_id = $3", [category || null, postId, await me()]);
-}
-
 export interface PostRow {
   id: string;
   /** Competitor posts: first found by the latest refresh. */
@@ -951,19 +947,9 @@ export async function economics(businessId: number, mode?: DataMode) {
       opportunities: await outcomesFor(ids, "opportunity"),
     };
   };
-  const cats = [
-    { key: "broad", label: "Broad / viral" },
-    { key: "industry", label: "Industry (subscriptions, payments, SaaS)" },
-    { key: "product", label: "Redux product / educational" },
-    { key: "uncategorized", label: "Uncategorized" },
-  ];
   // Only posts whose engagement has been retrieved count toward the comparison.
   const analysed = posts.filter((p) => p.engagement_fetched_at);
-  const byCategory = (
-    await Promise.all(cats.map((c) => group(c.key, c.label, analysed.filter((p) => (p.category ?? "uncategorized") === c.key))))
-  ).filter((g) => g.posts > 0);
   return {
-    byCategory,
     total: await group("total", "All analysed posts", analysed),
     byPost: await Promise.all(analysed.map((p) => group(p.id, p.text, [p]))),
   };

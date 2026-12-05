@@ -9,7 +9,6 @@ import type { PostMedia } from "@/lib/platforms/types";
 import { tweetDate, tweetText } from "@/lib/web";
 import { compact } from "@/lib/utils";
 import { Avatar } from "./avatar";
-import { CategorySelect } from "./category-select";
 import { AnalyzeButton, type Estimate } from "./analyze-button";
 
 /** One post row, for your posts and competitors' posts alike. */
@@ -40,9 +39,8 @@ export interface TablePost {
   fresh?: boolean;
 }
 
-/** Post, tag, four X numbers, three lead numbers, the scan action. Phones get the post and the action. */
+/** Post, four X numbers, three lead numbers, the scan action. Phones get the post and the action. */
 const COLS = "grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_52px_60px_48px_56px_48px_68px_48px_148px]";
-const COLS_TAG = "grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_52px_60px_48px_56px_48px_68px_48px_148px] xl:grid-cols-[minmax(0,1fr)_128px_52px_60px_48px_56px_48px_68px_48px_148px]";
 const PAGE = 30;
 
 /** "https://grok.com/marketplace/plugins/cursor/eight-sleep" -> "grok.com/marketplace/plugins/cu…" */
@@ -82,12 +80,12 @@ function Lead({ n, scanned, dot }: { n: number; scanned: boolean; dot: string })
   );
 }
 
-function Row({ p, remaining, tag, showAuthor }: { p: TablePost; remaining: number; tag: boolean; showAuthor: boolean }) {
+function Row({ p, remaining, showAuthor }: { p: TablePost; remaining: number; showAuthor: boolean }) {
   const href = `/posts/${encodeURIComponent(p.id)}`;
   const text = tweetText(p.text);
   const num = "hidden text-right text-[13px] text-muted-foreground tabular-nums md:block";
   return (
-    <div className={`group relative grid ${tag ? COLS_TAG : COLS} items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0 hover:bg-muted/40`}>
+    <div className={`group relative grid ${COLS} items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0 hover:bg-muted/40`}>
       <Link href={href} className="absolute inset-0" aria-label="Open post" />
       <div className="pointer-events-none relative flex min-w-0 items-start gap-3 [&_a]:pointer-events-auto">
         <span className="relative shrink-0">
@@ -129,11 +127,6 @@ function Row({ p, remaining, tag, showAuthor }: { p: TablePost; remaining: numbe
           </p>
         </div>
       </div>
-      {tag && (
-        <div className="relative z-10 hidden min-w-0 xl:block">
-          <CategorySelect postId={p.id} value={p.category} />
-        </div>
-      )}
       <span className={num}>{compact(p.replies)}</span>
       <span className={num}>{compact(p.reposts)}</span>
       <span className={num}>{compact(p.likes)}</span>
@@ -165,15 +158,12 @@ function Row({ p, remaining, tag, showAuthor }: { p: TablePost; remaining: numbe
 export function PostTable({
   posts,
   remaining,
-  tag = false,
   showAuthor = false,
   empty,
   footer,
 }: {
   posts: TablePost[];
   remaining: number;
-  /** Show the experiment tag column (your own posts). */
-  tag?: boolean;
   /** Show @author in each row (competitors, several accounts at once). */
   showAuthor?: boolean;
   empty: React.ReactNode;
@@ -210,9 +200,8 @@ export function PostTable({
     <>
       <div className="overflow-hidden rounded-lg border border-border bg-card">
         {posts.length > 0 && (
-          <div className={`hidden ${tag ? COLS_TAG : COLS} items-center gap-3 border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:grid`}>
+          <div className={`hidden ${COLS} items-center gap-3 border-b border-border bg-muted/40 px-3 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:grid`}>
             <SortHead label={cur.key === "oldest" ? "Post · oldest" : "Post · newest"} align="left" active={cur.key === "newest" || cur.key === "oldest"} dir={cur.key === "oldest" ? "asc" : "desc"} onSort={() => sortBy(cur.key === "newest" ? "oldest" : "newest")} tip="Sort by date" />
-            {tag && <span className="hidden xl:block" data-tip="Tag posts by type to compare them on Usage & costs">Tag</span>}
             {h("replies", "Replies")}
             {h("reposts", "Reposts")}
             {h("likes", "Likes")}
@@ -224,7 +213,7 @@ export function PostTable({
           </div>
         )}
         {posts.slice(0, count).map((p) => (
-          <Row key={p.id} p={p} remaining={remaining} tag={tag} showAuthor={showAuthor} />
+          <Row key={p.id} p={p} remaining={remaining} showAuthor={showAuthor} />
         ))}
         {posts.length === 0 && <div className="px-4 py-14 text-center text-[13px] text-muted-foreground">{empty}</div>}
       </div>
