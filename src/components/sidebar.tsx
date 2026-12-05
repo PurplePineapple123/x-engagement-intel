@@ -166,7 +166,8 @@ function RailLink({ href, label, active, children }: { href: string; label: stri
       aria-label={label}
       className={cn(
         "group relative grid size-9 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-black/[0.04] hover:text-foreground",
-        active && "bg-sky-50 text-sky-700 ring-1 ring-sky-200 ring-inset hover:bg-sky-50 hover:text-sky-700",
+        // Selected is neutral (like X): a gray fill and a dark icon. Blue is kept for the count badges.
+        active && "bg-black/[0.07] text-foreground hover:bg-black/[0.07] hover:text-foreground",
       )}
     >
       {children}

@@ -236,6 +236,13 @@ export function LeadList({
     scrollCheck.current = true;
     const el = listRef.current;
     if (!el) return;
+    // Scrolled down into the list: any filter, search, view or sort change starts the results from the top,
+    // so a shorter list never reads as "no leads". (Back-navigation restore is separate and untouched.)
+    if (el.getBoundingClientRect().top < 60) {
+      window.scrollTo({ top: Math.max(0, window.scrollY + el.getBoundingClientRect().top - 120) });
+      setMinH(0);
+      return;
+    }
     // Only as tall as needed to keep the current viewport filled; no long blank card below.
     const needed = window.scrollY + window.innerHeight - (el.getBoundingClientRect().top + window.scrollY);
     setMinH(Math.max(0, Math.min(el.offsetHeight, needed)));
@@ -299,12 +306,15 @@ export function LeadList({
   const [marking, startMarking] = useTransition();
   const markSeen = () => startMarking(async () => void (await markLeadsSeenAction(fresh?.now)));
   const chooseSort = (k: SortKey) => {
+    hold();
     setSort(k);
     setSortAsc(false);
   };
   const headerSort = (k: SortKey) => {
-    if (k === sort) setSortAsc((a) => !a);
-    else chooseSort(k);
+    if (k === sort) {
+      hold();
+      setSortAsc((a) => !a);
+    } else chooseSort(k);
   };
   // Anything narrowing the list beyond the default view: shows "Clear all" in the toolbar.
   const shownIsDefault = shown.size === defaultShown.length && defaultShown.every((k) => shown.has(k));
