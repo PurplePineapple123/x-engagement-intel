@@ -99,11 +99,11 @@ export function Hero({ cta }: { cta: React.ReactNode }) {
     <section className="relative isolate">
       <div aria-hidden className="absolute inset-x-0 -top-14 -z-10 h-[760px]" style={{ background: "radial-gradient(60% 70% at 50% 0%, var(--brand-soft) 0%, transparent 75%)" }} />
       <div aria-hidden className="site-grid absolute inset-x-0 -top-14 -z-10 h-[760px] [mask-image:radial-gradient(60%_75%_at_50%_0%,black,transparent_80%)]" />
-      <div className="mx-auto max-w-[1000px] px-4 pt-14 text-center sm:px-8 sm:pt-24">
+      <div className="mx-auto max-w-[1040px] px-4 pt-14 text-center sm:px-8 sm:pt-24">
         <h1 className="mx-auto max-w-[900px] text-[48px] leading-[1] font-semibold tracking-[-0.04em] text-balance sm:text-[88px]">
           Find customers in your <span className="text-[var(--brand)]">X posts</span>
         </h1>
-        <p className="mx-auto mt-6 max-w-[600px] text-[17px] leading-relaxed text-pretty text-muted-foreground sm:text-[19px]">
+        <p className="mx-auto mt-6 max-w-[780px] text-[17px] leading-relaxed text-pretty text-muted-foreground sm:text-[22px]">
           Everyone who likes, replies, reposts or follows you, checked against your ideal customer. You get the short list worth contacting.
         </p>
         <div className="mt-9 flex flex-wrap items-center justify-center gap-2">{cta}</div>
