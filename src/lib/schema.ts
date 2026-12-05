@@ -299,6 +299,13 @@ CREATE TABLE IF NOT EXISTS competitors (
   UNIQUE (owner_id, platform_user_id, source)
 );
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS competitor_id INTEGER REFERENCES competitors(id) ON DELETE CASCADE;
+-- When the app first saw a post (NULL for posts saved before this column). Competitor posts first seen
+-- in the latest refresh are marked new: first_seen_at > competitors.posts_prev_synced_at.
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS first_seen_at TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS posts_prev_synced_at TEXT;
+-- Refresh every tracked competitor's newest posts once a day (per user).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS comp_posts_daily INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS comp_posts_next_at TEXT;
 -- Competitor followers: people seen following a tracked competitor. They become leads "via @handle".
 -- baseline = 1 for the newest followers read when tracking started (their follow date is unknown).
 CREATE TABLE IF NOT EXISTS competitor_follows (

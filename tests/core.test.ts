@@ -646,6 +646,42 @@ test("competitors: track an account, scan its post into labelled leads, keep own
   assert.equal(await count(`SELECT COUNT(*)::int AS n FROM posts WHERE id LIKE 'cx:42:%'`), 0);
 });
 
+test("competitor posts: refresh marks only newly found posts as new, older pages aren't new, and the daily refresh runs from the cron", async () => {
+  const biz = await m.data.activeBusiness();
+  const added = await m.data.addCompetitor("@eightsleep", null);
+  const list = () => m.data.listCompetitorPosts(biz.id, { mode: "synthetic" });
+  assert.ok((await list()).length > 0);
+  assert.ok((await list()).every((p) => !p.fresh), "the first load isn't 'new'");
+
+  // A refresh that finds nothing new marks nothing.
+  assert.deepEqual(await m.data.refreshCompetitorPosts(), { accounts: 1, fresh: 0 });
+  assert.ok((await list()).every((p) => !p.fresh));
+
+  // One post X returns that we hadn't seen: it's the only one marked new.
+  const gone = (await list())[0];
+  await m.db.q("DELETE FROM posts WHERE id = $1", [gone.id]);
+  // Pin the earlier times so "first seen after the last refresh" can't tie within the same millisecond.
+  await m.db.q("UPDATE posts SET first_seen_at = '2001-01-01T00:00:00Z' WHERE competitor_id = $1", [added.id]);
+  await m.db.q("UPDATE competitors SET posts_synced_at = '2002-01-01T00:00:00Z' WHERE id = $1", [added.id]);
+  assert.deepEqual(await m.data.refreshCompetitorPosts(), { accounts: 1, fresh: 1 });
+  const after = await list();
+  assert.deepEqual(after.filter((p) => p.fresh).map((p) => p.id), [gone.id]);
+
+  // Daily refresh: on schedules the next run a day out; the cron runs it when due and moves it on.
+  await m.data.setCompetitorPostsDaily(true);
+  const s1 = await m.data.competitorPostsSchedule();
+  assert.ok(s1.daily && s1.nextAt && Date.parse(s1.nextAt) > Date.now());
+  assert.equal((await m.data.runDueCompetitorPostRefreshes()).length, 0, "not due yet");
+  await m.db.q("UPDATE users SET comp_posts_next_at = '2000-01-01T00:00:00Z' WHERE id = '42'");
+  const ran = await m.data.runDueCompetitorPostRefreshes();
+  assert.equal(ran.length, 1);
+  assert.ok(ran[0].ok, ran[0].note);
+  assert.ok(Date.parse((await m.data.competitorPostsSchedule()).nextAt!) > Date.now());
+  await m.data.setCompetitorPostsDaily(false);
+  assert.deepEqual(await m.data.competitorPostsSchedule(), { daily: false, nextAt: null });
+  await m.data.removeCompetitor(added.id);
+});
+
 test("competitor suggestions: AI list is checked on X, tracked for free, and tracked rivals' staff are excluded when scoring", async () => {
   const ca = await import("../src/lib/competitor-ai");
   const scoring = await import("../src/lib/scoring");

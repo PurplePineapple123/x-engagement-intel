@@ -7,7 +7,7 @@ import { snapshotBalance } from "./platforms/x/balance";
 import { LiveXSource } from "./platforms/x/live";
 import { SyntheticXSource, SYNTHETIC_POSTS } from "./platforms/x/synthetic";
 import { getConnection } from "./platforms/x/oauth";
-import { requireUser } from "./session";
+import { requireUser, runAsUser } from "./session";
 import { bioHandles } from "./web";
 import { parsePostId } from "./platforms/x/map";
 import type { EngagedProfile, EngagementFetchResult, EngagementSource, EngagementType, PlatformPost, PlatformProfile, PostCounts } from "./platforms/types";
@@ -170,8 +170,8 @@ async function upsertPost(
   id?: string,
 ) {
   await t.query(
-    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at, media_checked, competitor_id)
-     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW}, 1, $16)
+    `INSERT INTO posts (id, platform, platform_post_id, author_id, text, url, created_at, category, impressions, likes, replies, reposts, quotes, source, owner_id, media, fetched_at, media_checked, competitor_id, first_seen_at)
+     VALUES ($1, 'x', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${SQL_NOW}, 1, $16, ${SQL_NOW})
      ON CONFLICT(id) DO UPDATE SET text=excluded.text, impressions=excluded.impressions, likes=excluded.likes, replies=excluded.replies,
        reposts=excluded.reposts, quotes=excluded.quotes, fetched_at=excluded.fetched_at, media=COALESCE(excluded.media, posts.media), media_checked=1,
        category=COALESCE(posts.category, excluded.category), owner_id=COALESCE(posts.owner_id, excluded.owner_id)`,
@@ -260,6 +260,8 @@ export async function setPostCategory(postId: string, category: string | null) {
 
 export interface PostRow {
   id: string;
+  /** Competitor posts: first found by the latest refresh. */
+  fresh?: number;
   platform_post_id: string;
   text: string;
   url: string;
@@ -1081,7 +1083,64 @@ export async function listCompetitorPosts(businessId: number, opts: { competitor
     params.push(opts.competitorId);
     where += " AND p.competitor_id = $4";
   }
-  return q<PostRow>(`${POST_SELECT} WHERE ${where} ORDER BY p.created_at DESC`, params);
+  const select = POST_SELECT.replace(
+    "SELECT p.*,",
+    "SELECT p.*, (p.first_seen_at IS NOT NULL AND comp.posts_prev_synced_at IS NOT NULL AND p.first_seen_at > comp.posts_prev_synced_at)::int AS fresh,",
+  );
+  return q<PostRow>(`${select} WHERE ${where} ORDER BY p.created_at DESC`, params);
+}
+
+/** Refreshes every tracked competitor's newest posts (in the current data mode). Returns how many posts are new. */
+export async function refreshCompetitorPosts() {
+  const owner = await me();
+  const mode = await dataMode();
+  const list = await q<{ id: number }>("SELECT id FROM competitors WHERE owner_id = $1 AND source = $2 ORDER BY id", [owner, mode]);
+  let fresh = 0;
+  for (const c of list) fresh += await syncCompetitorPosts(c.id);
+  return { accounts: list.length, fresh };
+}
+
+/**
+ * Hourly cron: users with daily competitor post refresh on get every tracked account's newest posts,
+ * once a day. Budget or connection errors turn it off instead of failing every day.
+ */
+export async function runDueCompetitorPostRefreshes(now = new Date(), limit = 20) {
+  const due = await q<{ id: string }>(
+    "SELECT id FROM users WHERE comp_posts_daily = 1 AND (comp_posts_next_at IS NULL OR comp_posts_next_at <= $1) ORDER BY comp_posts_next_at LIMIT $2",
+    [now.toISOString(), limit],
+  );
+  const results: { user: string; ok: boolean; note: string }[] = [];
+  for (const u of due) {
+    let keepOn = true;
+    let note: string;
+    let ok = true;
+    // Claim it first, so an overlapping cron run doesn't refresh twice.
+    await q("UPDATE users SET comp_posts_next_at = $2 WHERE id = $1", [u.id, new Date(now.getTime() + 86_400_000).toISOString()]);
+    try {
+      const r = await runAsUser(u.id, () => refreshCompetitorPosts());
+      note = `${r.fresh} new from ${r.accounts} accounts.`;
+    } catch (err) {
+      ok = false;
+      note = err instanceof Error ? err.message : String(err);
+      if (/budget|spending limit|not connected|disabled|data mode/i.test(note)) keepOn = false;
+    }
+    if (!keepOn) await q("UPDATE users SET comp_posts_daily = 0, comp_posts_next_at = NULL WHERE id = $1", [u.id]);
+    results.push({ user: u.id, ok, note });
+  }
+  return results;
+}
+
+export async function competitorPostsSchedule() {
+  const r = await one<{ daily: number; next_at: string | null }>("SELECT comp_posts_daily AS daily, comp_posts_next_at AS next_at FROM users WHERE id = $1", [await me()]);
+  return { daily: Boolean(r?.daily), nextAt: r?.next_at ?? null };
+}
+
+export async function setCompetitorPostsDaily(on: boolean, now = new Date()) {
+  await q("UPDATE users SET comp_posts_daily = $2, comp_posts_next_at = $3 WHERE id = $1", [
+    await me(),
+    on ? 1 : 0,
+    on ? new Date(now.getTime() + 86_400_000).toISOString() : null,
+  ]);
 }
 
 const cleanHandle = (v: string) =>
@@ -1252,11 +1311,21 @@ export async function syncCompetitorPosts(competitorId: number, opts: { older?: 
     if (oldest?.created_at) until = new Date(oldest.created_at);
   }
   const posts = await s.userPosts({ platformUserId: c.platform_user_id, username: c.username }, opts.limit ?? COMPETITOR_PAGE, until);
+  let fresh = 0;
   await tx(async (t) => {
-    for (const p of posts) await upsertPost(t, p, s.mode, owner, null, c.id);
-    await t.query(`UPDATE competitors SET posts_synced_at = ${SQL_NOW} WHERE id = $1`, [c.id]);
+    const known = new Set(
+      (await t.query<{ id: string }>("SELECT id FROM posts WHERE competitor_id = $1", [c.id])).map((r) => r.id),
+    );
+    for (const p of posts) {
+      const id = competitorPostId(owner, p.platformPostId);
+      if (!known.has(id)) fresh++;
+      await upsertPost(t, p, s.mode, owner, null, c.id);
+      // Older pages aren't news: only posts found by a refresh of the newest get the New marker.
+      if (opts.older && !known.has(id)) await t.query("UPDATE posts SET first_seen_at = NULL WHERE id = $1", [id]);
+    }
+    if (!opts.older) await t.query(`UPDATE competitors SET posts_prev_synced_at = posts_synced_at, posts_synced_at = ${SQL_NOW} WHERE id = $1`, [c.id]);
   });
-  return posts.length;
+  return opts.older ? posts.length : fresh;
 }
 
 export async function setCompetitorCompany(competitorId: number, company: string | null) {

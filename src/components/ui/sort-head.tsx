@@ -33,13 +33,20 @@ export function SortHead({
       onClick={onSort}
       data-tip={tip ?? `Sort by ${label.toLowerCase()}`}
       className={cn(
-        "group/sort inline-flex min-w-0 items-center gap-1 uppercase tracking-wide hover:text-foreground",
-        align === "right" ? "justify-self-end text-right" : "flex-row-reverse justify-self-start",
+        // The arrow sits outside the label's box, so it never takes width from a narrow column.
+        "group/sort relative inline-flex min-w-0 items-center uppercase tracking-wide hover:text-foreground",
+        align === "right" ? "justify-self-end text-right" : "justify-self-start",
         active && "text-foreground",
         className,
       )}
     >
-      <Icon className={cn("size-3 shrink-0", active ? "opacity-100" : "opacity-0 group-hover/sort:opacity-60")} />
+      <Icon
+        className={cn(
+          "absolute top-1/2 size-3 -translate-y-1/2",
+          align === "right" ? "-left-4" : "-right-4",
+          active ? "opacity-100" : "opacity-0 group-hover/sort:opacity-60",
+        )}
+      />
       <span className="truncate">{label}</span>
     </button>
   );

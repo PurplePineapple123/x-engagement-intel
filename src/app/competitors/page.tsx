@@ -1,10 +1,12 @@
-import Link from "next/link";
 import { postSort, sortPosts } from "@/lib/post-sort";
-import { PostTable, type TablePost } from "@/components/post-table";
-import { Info, X } from "lucide-react";
+import { type TablePost } from "@/components/post-table";
+import { PostsFeed } from "@/components/posts-feed";
+import { Info } from "lucide-react";
 import { parseMedia } from "@/components/post-media";
 import {
+  AccountFilter,
   AddCompetitor,
+  CompetitorPostsBar,
   CompetitorTable,
   LoadOlderCompetitorPosts,
 } from "@/components/competitors";
@@ -30,6 +32,7 @@ import {
   dataMode,
   listCompetitorPosts,
   listCompetitors,
+  competitorPostsSchedule,
   previewEngagementImport,
 } from "@/lib/data";
 import { budget } from "@/lib/costs";
@@ -96,6 +99,8 @@ export default async function CompetitorsPage(
       ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)."
       : null;
   const aiOn = gates.autoQualification();
+  const schedule = await competitorPostsSchedule();
+  const lastRefreshed = competitors.reduce<string | null>((m, c) => (c.posts_synced_at && (!m || c.posts_synced_at > m) ? c.posts_synced_at : m), null);
   const pageCost = COMPETITOR_PAGE * (X_PRICING.postRead + X_PRICING.mediaRead);
   const addEstimate = `Track reads the account's ${COMPETITOR_PAGE} newest posts: ≤ $${(X_PRICING.userRead + pageCost).toFixed(2)}. Founders who tag their company in their bio join its group.`;
   const loadEstimate = `Reads up to ${COMPETITOR_PAGE} posts: ≤ $${pageCost.toFixed(2)}.`;
@@ -233,37 +238,33 @@ export default async function CompetitorsPage(
             />
 
 
-            <div className="mt-6 mb-2 flex items-center gap-2">
+            <div className="mt-6 mb-3 flex flex-wrap items-center gap-x-2 gap-y-2">
               <h2 className="text-[15px] font-semibold">Posts</h2>
-              {selected && (
-                <Link
-                  href="/competitors"
-                  scroll={false}
-                  className="inline-flex items-center gap-1 rounded-md bg-foreground px-1.5 py-0.5 text-[12px] font-medium text-background hover:bg-foreground/85"
-                  title="Show posts from every account"
-                >
-                  @{selected.username} <X className="size-3" />
-                </Link>
-              )}
-              <span
-                className="inline-flex cursor-help text-muted-foreground"
-                title={tip}
-              >
+              <span className="inline-flex cursor-help text-muted-foreground" data-tip={tip}>
                 <Info className="size-3.5" />
               </span>
+              <div className="ml-auto">
+                <CompetitorPostsBar
+                  accounts={competitors.length}
+                  cost={competitors.length * pageCost}
+                  daily={schedule.daily}
+                  nextAt={schedule.nextAt}
+                  lastAt={lastRefreshed}
+                />
+              </div>
             </div>
 
-            <PostsFilter
-              range={range}
-              from={from}
-              to={to}
-              sort={sort}
-              dir={dir}
-              shown={posts.length}
-              total={total}
-            />
-
-            <PostTable
+            <PostsFeed
+              competitors
+              placeholder="Search competitor posts"
+              initialQuery={typeof sp.q === "string" ? sp.q : ""}
+              remaining={b.remaining}
+              controls={
+                <>
+                  <AccountFilter accounts={competitors.map((c) => ({ id: c.id, username: c.username }))} value={selected?.id ?? null} />
+                  <PostsFilter bare range={range} from={from} to={to} sort={sort} dir={dir} shown={posts.length} total={total} />
+                </>
+              }
               posts={posts.map((p): TablePost => {
                 const est = previewEngagementImport(p, likesReadable);
                 const people = est.lines.reduce((n, l) => n + l.userReads, 0);
@@ -289,11 +290,10 @@ export default async function CompetitorsPage(
                   blockedReason: p.source === "live" ? blocked : null,
                   author: { username: p.comp_username ?? "competitor", avatarUrl: p.comp_avatar ?? null },
                   highSignal: highSignal(p),
+                  fresh: Boolean(p.fresh),
                 };
               })}
-              remaining={b.remaining}
-              showAuthor
-              empty={total === 0 ? "No posts loaded yet. Use the refresh icon on an account to load its newest posts." : "No posts in this date range."}
+              emptyText={total === 0 ? "No posts loaded yet. Use Refresh posts to read every account's newest posts." : "No posts in this date range."}
               footer={
                 selected && total > 0 ? (
                   <LoadOlderCompetitorPosts
