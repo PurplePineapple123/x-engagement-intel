@@ -176,7 +176,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               <Stat label="Not a fit" value={summary.not} dot="bg-zinc-300" />
               {summary.removed > 0 && (
                 <Link href="/audience/removed" className="group" title="Hidden here and skipped on rescans">
-                  <Stat label="Removed" value={summary.removed} hover />
+                  <Stat label="Archived" value={summary.removed} hover />
                 </Link>
               )}
               <span className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">

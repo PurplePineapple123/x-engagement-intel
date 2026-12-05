@@ -110,8 +110,8 @@ export async function removeLeadsAction(accountIds: string[]): Promise<ActionRes
     const ids = accountIds.slice(0, 5000);
     const n = await removeLeads(ids);
     // Nothing removed and nobody was already removed: don't report a removal that didn't happen.
-    if (n === 0 && ids.length && (await removedLeadCount(ids)) === 0) throw new Error("Couldn't remove them.");
-    return `Removed ${people(n)}.`;
+    if (n === 0 && ids.length && (await removedLeadCount(ids)) === 0) throw new Error("Couldn't archive them.");
+    return `Archived ${people(n)}.`;
   });
 }
 

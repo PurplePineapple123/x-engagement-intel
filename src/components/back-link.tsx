@@ -26,7 +26,7 @@ export function NavTracker() {
 
 function labelFor(path: string) {
   if (path === "/followers") return "Followers";
-  if (path.startsWith("/audience/removed")) return "Removed leads";
+  if (path.startsWith("/audience/removed")) return "Archived leads";
   if (path.startsWith("/audience")) return "All leads";
   if (path.startsWith("/posts/")) return "Post";
   if (path === "/") return "Posts";

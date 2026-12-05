@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { EyeOff, RotateCcw } from "lucide-react";
+import { Archive, RotateCcw } from "lucide-react";
 import { removeLeadsAction, restoreLeadsAction, setResurfaceRemovedAction } from "@/app/actions";
 import { cn } from "@/lib/utils";
 
@@ -25,10 +25,10 @@ export function RemoveLeadButton({ id, removed }: { id: string; removed: boolean
           "inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-sm disabled:opacity-60",
           removed ? "font-medium text-foreground hover:bg-muted" : "text-muted-foreground hover:text-foreground",
         )}
-        title={removed ? "Put them back in your leads" : "Remove from your leads. They stay gone on rescans; restore any time."}
+        title={removed ? "Put them back in your leads" : "Archive: hide from your leads and rescans; restore any time."}
       >
-        {removed ? <RotateCcw className="size-3.5" /> : <EyeOff className="size-3.5" />}
-        {removed ? "Restore" : "Remove"}
+        {removed ? <RotateCcw className="size-3.5" /> : <Archive className="size-3.5" />}
+        {removed ? "Restore" : "Archive"}
       </button>
     </span>
   );
