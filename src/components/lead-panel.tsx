@@ -16,6 +16,7 @@ const FITS = [
   { value: "maybe", label: "Maybe", dot: "bg-amber-400" },
   { value: "not", label: "Not a fit", dot: "bg-zinc-400" },
   { value: "unscored", label: "Not scored", dot: "bg-zinc-200" },
+  { value: "private", label: "Private", dot: "bg-zinc-200" },
 ];
 const SIGNALS = [
   { value: "follow", label: "Followed you" },
@@ -90,7 +91,7 @@ export function LeadPanel(p: PanelProps) {
       tags: fitOn ? FITS.filter((x) => p.shown.has(x.value)).map((x) => ({ label: x.label, drop: () => p.toggleFit(x.value) })) : [],
       body: (
         <>
-          {FITS.filter((x) => x.value !== "unscored" || p.fitCounts.unscored > 0).map((x) => (
+          {FITS.filter((x) => (x.value !== "unscored" && x.value !== "private") || p.fitCounts[x.value] > 0).map((x) => (
             <Check key={x.value} on={p.shown.has(x.value)} onChange={() => p.toggleFit(x.value)} count={p.fitCounts[x.value]}>
               <span className={cn("size-2 rounded-full", x.dot)} />
               {x.label}

@@ -37,6 +37,8 @@ const newFollowAt = (r: AudienceItem) => (r.followed_at && !r.follow_baseline ? 
 const shortDate = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 const verdictOf = (r: AudienceItem) => (r.user_verdict ?? r.ai_verdict) as Verdict | null;
+/** The Fit bucket: a verdict, "private" for protected accounts X hides (nothing to score), or "unscored". */
+const fitOf = (r: AudienceItem) => verdictOf(r) ?? (r.protected ? "private" : "unscored");
 
 /** The lead list: one card per person, sorted by score, filtered by verdict tab. */
 const enrichmentOf = (r: AudienceItem): EnrichmentView | null => {
@@ -207,13 +209,13 @@ export function LeadList({
     });
   };
   const counts = useMemo(() => {
-    const c = { qualified: 0, maybe: 0, not: 0, unscored: 0 };
-    for (const r of rows) c[verdictOf(r) ?? "unscored"]++;
+    const c = { qualified: 0, maybe: 0, not: 0, unscored: 0, private: 0 };
+    for (const r of rows) c[fitOf(r)]++;
     return c;
   }, [rows]);
   // Multi-select: show anyone whose verdict is ticked. Defaults to Qualified + Maybe when anything is scored.
   const defaultShown = useMemo(
-    () => (!removedView && counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored"]),
+    () => (!removedView && counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored", "private"]),
     [removedView, counts.qualified, counts.maybe],
   );
   const [shown, setShown] = useState<Set<string>>(() => new Set(defaultShown));
@@ -419,7 +421,7 @@ export function LeadList({
   const signalCounts = useMemo(() => {
     const c: Record<string, number> = { follow: 0, reply: 0, quote: 0, repost: 0, like: 0 };
     for (const r of rows) {
-      if (!shown.has(verdictOf(r) ?? "unscored")) continue;
+      if (!shown.has(fitOf(r))) continue;
       if (cutoff && !isFresh(r, cutoff)) continue;
       for (const t of r.types ? r.types.split(",") : []) if (t in c) c[t]++;
     }
@@ -431,7 +433,7 @@ export function LeadList({
     if (!fresh) return c;
     const cuts = (Object.keys(c) as FreshMode[]).map((m) => [m, freshCutoff(m, fresh)] as const);
     for (const r of rows) {
-      if (!shown.has(verdictOf(r) ?? "unscored")) continue;
+      if (!shown.has(fitOf(r))) continue;
       for (const [m, cut] of cuts) if (m === "seen" ? isNew(r, cut, viewed) : isFresh(r, cut)) c[m]++;
     }
     return c;
@@ -447,7 +449,7 @@ export function LeadList({
     const cmp = sortAsc ? (a: AudienceItem, b: AudienceItem) => -base(a, b) : base;
     return rows
       .filter((r) => {
-        if (!shown.has(verdictOf(r) ?? "unscored")) return false;
+        if (!shown.has(fitOf(r))) return false;
         if (cutoff && !(freshMode === "seen" ? isNew(r, cutoff) : isFresh(r, cutoff))) return false;
         if (!passes(r, filters)) return false;
         if (!needle) return true;
@@ -874,6 +876,10 @@ export function LeadList({
                     </button>
                   ) : r.ai_verdict ? (
                     <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} />
+                  ) : r.protected ? (
+                    <span className="text-xs text-muted-foreground" data-tip="Private account: X hides their bio and posts, so there's nothing to score.">
+                      Private
+                    </span>
                   ) : (
                     <span className="text-xs text-muted-foreground">Not scored</span>
                   )}
@@ -1017,8 +1023,8 @@ export function LeadList({
   );
 }
 
-const FIT_ORDER = ["qualified", "maybe", "not", "unscored"];
-const FIT_LABEL: Record<string, string> = { qualified: "Qualified", maybe: "Maybe", not: "Not a fit", unscored: "Not scored" };
+const FIT_ORDER = ["qualified", "maybe", "not", "unscored", "private"];
+const FIT_LABEL: Record<string, string> = { qualified: "Qualified", maybe: "Maybe", not: "Not a fit", unscored: "Not scored", private: "Private" };
 
 /** Email if we have it; otherwise the next step to get it, priced on the button. */
 function ContactCell({ r, e, enrich }: { r: AudienceItem; e: EnrichmentView | null; enrich?: EnrichConfig }) {
