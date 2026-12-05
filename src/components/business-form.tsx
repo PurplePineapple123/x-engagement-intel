@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Check, Globe, Loader2, RefreshCw, Sparkles, Undo2 } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Check, Globe, Loader2, RefreshCw, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
+  deleteBusinessAction,
   previewIcpAction,
   proposeIcpAction,
   rescoreBusinessAction,
@@ -51,29 +53,119 @@ export function BusinessForm({
       setCreating(false);
     }
   }, [businesses, creating]);
-  const b = creating ? null : (businesses.find((x) => x.id === editingId) ?? null);
+  // A deleted business drops out of the list: fall back to the active one.
+  const b = creating ? null : (businesses.find((x) => x.id === editingId) ?? businesses.find((x) => x.id === active.id) ?? businesses[0] ?? null);
+  const [deleting, setDeleting] = useState<Business | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   return (
     <div className="grid gap-6 lg:grid-cols-[200px_1fr]">
       <div className="flex flex-col gap-1">
         {businesses.map((x) => (
-          <button
-            key={x.id}
-            onClick={() => {
-              setCreating(false);
-              setEditingId(x.id);
-            }}
-            className={`flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent ${b?.id === x.id ? "bg-accent font-medium" : ""}`}
-          >
-            {x.name}
-            {x.is_active ? <span className="text-[10px] text-emerald-600">active</span> : null}
-          </button>
+          <div key={x.id} className={`group flex items-center rounded-md hover:bg-accent ${b?.id === x.id ? "bg-accent font-medium" : ""}`}>
+            <button
+              onClick={() => {
+                setCreating(false);
+                setEditingId(x.id);
+                setNote(null);
+              }}
+              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-sm"
+            >
+              <span className="truncate">{x.name}</span>
+              {x.is_active ? <span className="text-[10px] text-emerald-600">active</span> : null}
+            </button>
+            {businesses.length > 1 && (
+              <button
+                type="button"
+                title="Delete business"
+                aria-label={`Delete ${x.name}`}
+                onClick={() => setDeleting(x)}
+                className="mr-1 grid size-6 shrink-0 place-items-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-black/5 hover:text-rose-600 focus-visible:opacity-100"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            )}
+          </div>
         ))}
         <button onClick={() => setCreating(true)} className={`rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent ${creating ? "bg-accent" : ""}`}>
           + New business
         </button>
+        {note && <p className="px-2 pt-1 text-xs text-muted-foreground">{note}</p>}
       </div>
+      {deleting &&
+        createPortal(
+          <DeleteBusinessDialog
+            business={deleting}
+            stats={stats[deleting.id] ?? EMPTY_STATS}
+            nextActive={deleting.is_active ? (businesses.find((x) => x.id !== deleting.id)?.name ?? null) : null}
+            onClose={() => setDeleting(null)}
+            onDeleted={(message) => {
+              setDeleting(null);
+              setNote(message);
+            }}
+          />,
+          document.body,
+        )}
       <Editor key={b?.id ?? "new"} b={b} stats={(b && stats[b.id]) || EMPTY_STATS} aiOn={aiOn} />
+    </div>
+  );
+}
+
+function DeleteBusinessDialog({
+  business,
+  stats,
+  nextActive,
+  onClose,
+  onDeleted,
+}: {
+  business: Business;
+  stats: IcpStats;
+  nextActive: string | null;
+  onClose: () => void;
+  onDeleted: (message: string) => void;
+}) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !pending && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, pending]);
+  const verdicts = stats.scored === 1 ? "1 AI verdict" : `${stats.scored.toLocaleString()} AI verdicts`;
+  const confirm = () =>
+    start(async () => {
+      setError(null);
+      const r = await deleteBusinessAction(business.id);
+      if (!r.ok) return setError(r.error);
+      onDeleted(r.message ?? "Deleted.");
+    });
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[18vh]" onMouseDown={(e) => e.target === e.currentTarget && !pending && onClose()}>
+      <div role="dialog" aria-modal="true" aria-labelledby="delete-biz-title" className="w-full max-w-[440px] rounded-xl border border-border bg-card p-5 shadow-xl">
+        <h2 id="delete-biz-title" className="text-[15px] font-semibold">
+          Delete {business.name}?
+        </h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          This removes its ICP and enrichment rules, plus everything stored for this business:{" "}
+          {stats.scored ? `${verdicts}${stats.reviewed ? ` (${stats.reviewed.toLocaleString()} you corrected)` : ""}` : "its AI verdicts"}, reviews, outcomes and
+          enrichment results. Your posts, leads and followers stay.
+        </p>
+        {nextActive && (
+          <p className="mt-2 text-sm text-muted-foreground">
+            It&apos;s your active business, so <span className="font-medium text-foreground">{nextActive}</span> becomes active.
+          </p>
+        )}
+        {error && <p className="mt-2 text-xs text-rose-600">{error}</p>}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" size="sm" disabled={pending} onClick={confirm} className="bg-rose-600 text-white hover:bg-rose-700">
+            {pending && <Loader2 className="size-3.5 animate-spin" />}
+            {pending ? "Deleting…" : "Delete business"}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   removeOutcome,
   resetSynthetic,
   saveBusiness,
+  deleteBusiness,
   setActiveBusiness,
   setReview,
   syncRecentPosts,
@@ -252,6 +253,14 @@ export async function rescoreBusinessAction(businessId: number): Promise<ActionR
     const b = (await ownBusiness(businessId))!;
     const r = await rescoreBusiness(b, (await requireUser()).id);
     return `Re-scored ${r.scored} ${r.scored === 1 ? "person" : "people"} ($${r.costUsd.toFixed(2)}).`;
+  });
+}
+
+export async function deleteBusinessAction(id: number): Promise<ActionResult> {
+  return run(async () => {
+    const was = (await ownBusiness(id))!;
+    const active = await deleteBusiness(id);
+    return was.is_active ? `Deleted ${was.name}. ${active} is now active.` : `Deleted ${was.name}.`;
   });
 }
 

@@ -158,6 +158,29 @@ export async function setActiveBusiness(id: number) {
   });
 }
 
+/**
+ * Deletes one of the owner's businesses. Its reviews, AI verdicts, outcomes and enrichments go with it
+ * (ON DELETE CASCADE); progress rows and competitor suggestions have no foreign key, so they're cleared here.
+ * The last business can't be deleted. If the active one goes, the oldest remaining becomes active.
+ * Returns the name of the business that is active afterwards.
+ */
+export async function deleteBusiness(id: number): Promise<string> {
+  const owner = await me();
+  return tx(async (t) => {
+    const all = await t.query<{ id: number; name: string; is_active: number }>("SELECT id, name, is_active FROM businesses WHERE owner_id = $1 ORDER BY id", [owner]);
+    const target = all.find((b) => b.id === id);
+    if (!target) throw new Error("Unknown business.");
+    const rest = all.filter((b) => b.id !== id);
+    if (!rest.length) throw new Error("You need at least one business.");
+    await t.query("DELETE FROM enrich_progress WHERE business_id = $1", [id]);
+    await t.query("DELETE FROM competitor_suggestions WHERE business_id = $1 AND owner_id = $2", [id, owner]);
+    await t.query("DELETE FROM businesses WHERE id = $1 AND owner_id = $2", [id, owner]);
+    const next = rest.find((b) => b.is_active) ?? rest[0];
+    if (!rest.some((b) => b.is_active)) await t.query("UPDATE businesses SET is_active = 1 WHERE id = $1", [next.id]);
+    return next.name;
+  });
+}
+
 // ---------- posts ----------
 
 async function upsertPost(

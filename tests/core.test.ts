@@ -1594,3 +1594,27 @@ test("auto-check new posts: on/off, picks up only posts after it was turned on, 
   assert.match(s.note ?? "", /Turned off: .*live/);
   await mon.setOwnAuto("42", false);
 });
+
+test("deleting a business: its scores go, the last one can't be deleted, active moves on", async () => {
+  await connect("44", "deleter", false);
+  try {
+    const first = await m.data.activeBusiness();
+    await assert.rejects(m.data.deleteBusiness(first.id), /at least one business/);
+    const secondId = await m.data.saveBusiness({ ...first, id: null, name: "Second" });
+    await m.data.setActiveBusiness(secondId);
+    const acct = (await m.db.one<{ id: string }>("SELECT id FROM accounts LIMIT 1"))!.id;
+    await m.db.q("INSERT INTO ai_scores (account_id, business_id, verdict, score, model) VALUES ($1, $2, 'qualified', 90, 'test')", [acct, secondId]);
+    await m.db.q("INSERT INTO enrich_progress (account_id, business_id, step) VALUES ($1, $2, 'x')", [acct, secondId]);
+    assert.equal(await m.data.deleteBusiness(secondId), first.name);
+    const left = await m.data.listBusinesses();
+    assert.deepEqual(left.map((b) => b.id), [first.id]);
+    assert.equal((await m.data.activeBusiness()).id, first.id);
+    assert.ok(left[0].is_active, "the remaining business becomes active");
+    assert.equal(await count(`SELECT COUNT(*)::int AS n FROM ai_scores WHERE business_id = ${secondId}`), 0);
+    assert.equal(await count(`SELECT COUNT(*)::int AS n FROM enrich_progress WHERE business_id = ${secondId}`), 0);
+    await connect("42", "me", true);
+    await assert.rejects(m.data.deleteBusiness(first.id), /Unknown business/, "can't delete someone else's business");
+  } finally {
+    m.session.setUserForTests("42");
+  }
+});
