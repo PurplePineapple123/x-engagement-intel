@@ -20,7 +20,7 @@ export const INSTRUCTIONS = `Engagement Intel finds the people who engaged with 
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
-const VERDICTS = ["qualified", "maybe", "not", "unscored"] as const;
+const VERDICTS = ["qualified", "maybe", "not", "unscored", "private"] as const;
 const SIGNALS = ["like", "reply", "repost", "quote"] as const;
 
 /** The app user id the bearer token belongs to (set by the /api/mcp route after verifying it). */
@@ -34,7 +34,8 @@ const userOf = (ctx: ServerContext): string | null => {
 const xUrl = (handle: string) => `https://x.com/${handle}`;
 const postUrl = (id: string | null) => (id ? `https://x.com/i/status/${id.replace(/^.*:/, "")}` : null);
 const clip = (s: string | null, n: number) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const verdictOf = (r: { user_verdict: string | null; ai_verdict: string | null }) => r.user_verdict ?? r.ai_verdict ?? "unscored";
+const verdictOf = (r: { user_verdict: string | null; ai_verdict: string | null; protected?: number | boolean | null }) =>
+  r.user_verdict ?? r.ai_verdict ?? (r.protected ? "private" : "unscored");
 
 function lead(r: AudienceRow) {
   const enr = r.enrichment ? (JSON.parse(r.enrichment) as { status: string; total_score: number; company_name: string | null; email: string | null; domain: string | null; linkedin_url?: string | null }) : null;
@@ -104,7 +105,7 @@ const fail = (message: string) => ({ content: [{ type: "text" as const, text: JS
 // ---------- lead filters ----------
 
 const leadFilters = {
-  verdict: z.array(z.enum(VERDICTS)).optional().describe('Keep only these verdicts. "not" means no fit. Default: all.'),
+  verdict: z.array(z.enum(VERDICTS)).optional().describe("Keep only these verdicts. 'not' means no fit; 'private' is a protected account X hides, so it can't be scored. Default: all."),
   signal: z.array(z.enum(SIGNALS)).optional().describe("Keep only people who engaged in at least one of these ways."),
   min_followers: z.number().int().min(0).optional().describe("Minimum follower count."),
   engaged_since: z.string().optional().describe("ISO date or datetime. Keep people whose latest engagement with the user is on or after it (likes carry no time on X, so the post's date is used)."),
