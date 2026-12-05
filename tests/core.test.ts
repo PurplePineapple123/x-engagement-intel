@@ -565,10 +565,17 @@ test("new leads: found after the last check are new, a rescan of the same people
   // A new follower counts too; people from the first follower check (baseline) don't.
   await db.q("INSERT INTO follows (owner_id, account_id, first_seen_at, baseline) VALUES ('42', $1, '2998-01-01T00:00:00Z', 1)", [k.account_id]);
   assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 0);
+  // Someone you already had who now follows you is "engaged again", not New.
   await db.q("UPDATE follows SET baseline = 0 WHERE owner_id = '42' AND account_id = $1", [k.account_id]);
-  assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 1);
+  assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 0, "a known person following you isn't new");
   const followed = (await m.data.audience({ businessId: biz.id, mode: "synthetic" })).find((r) => r.account_id === k.account_id)!;
   assert.equal(followed.last_found_at, "2998-01-01T00:00:00Z");
+  assert.equal(followed.found_at, "2026-01-01T00:00:00Z", "first found stays at their first engagement");
+  // A brand-new person who follows you is new.
+  const stranger = (await db.q<{ id: string }>("INSERT INTO accounts (id, platform, platform_user_id, username, source) VALUES ('x:3888', 'x', '3888', 'demo_follower', 'synthetic') RETURNING id"))[0];
+  await db.q("INSERT INTO follows (owner_id, account_id, first_seen_at, baseline) VALUES ('42', $1, '2998-01-01T00:00:00Z', 0)", [stranger.id]);
+  assert.equal(await m.data.newLeadCount(await m.data.leadsSeenAt(), "synthetic"), 1);
+  await db.q("DELETE FROM follows WHERE owner_id = '42' AND account_id = $1", [stranger.id]);
   await db.q("DELETE FROM follows WHERE owner_id = '42' AND account_id = $1", [k.account_id]);
 });
 

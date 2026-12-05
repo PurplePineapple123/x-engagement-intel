@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Activity, BarChart3, CheckCheck, ChevronDown, Archive, FileText, Mail, Sparkle, Sparkles, Star, UserCheck, Users, X } from "lucide-react";
+import { Activity, BarChart3, CheckCheck, ChevronDown, Archive, FileText, Mail, RotateCcw, Sparkle, Sparkles, Star, UserCheck, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover } from "@/components/ui/popover";
 import type { LeadFilterState } from "./lead-filters";
@@ -54,7 +54,9 @@ export interface PanelProps {
   removedCount: number;
   total: number;
   /** The New view, when this list tracks new leads. */
-  fresh?: { mode: FreshMode | null; set: (m: FreshMode | null) => void; counts: Record<FreshMode, number>; since: string; markSeen: () => void; marking: boolean };
+  fresh?: { mode: FreshMode | null; set: (m: FreshMode | null) => void; counts: Record<FreshMode, number>; since: string; markSeen: () => void; marking: boolean;
+    /** Known people who engaged again lately (another post, or a reply after a like). */
+    again: { on: boolean; set: (on: boolean) => void; count: number } };
   shown: Set<string>;
   toggleFit: (k: string) => void;
   setFits: (k: string[]) => void;
@@ -323,12 +325,12 @@ function Views(p: PanelProps) {
           <Users className="size-4 text-muted-foreground" /> All leads
         </Link>
       ) : (
-        <button type="button" onClick={() => fresh?.set(null)} className={row(!fresh?.mode)}>
+        <button type="button" onClick={() => { fresh?.set(null); fresh?.again.set(false); }} className={row(!fresh?.mode && !fresh?.again.on)}>
           <Users className="size-4 text-muted-foreground" /> All leads {n(p.total)}
         </button>
       )}
       {fresh && !p.removedView ? (
-        <button type="button" onClick={() => fresh.set(fresh.mode ? null : "seen")} className={row(newOn)} title="People found since you last checked">
+        <button type="button" onClick={() => fresh.set(fresh.mode ? null : "seen")} className={row(newOn)} title="People seen for the first time since you last checked">
           <Sparkle className="size-4 text-muted-foreground" /> New {n(fresh.counts.seen, fresh.counts.seen > 0)}
         </button>
       ) : (
@@ -337,6 +339,16 @@ function Views(p: PanelProps) {
         </Link>
       )}
       {newOn && fresh && <FreshBox fresh={fresh} />}
+      {fresh && !p.removedView && (
+        <button
+          type="button"
+          onClick={() => fresh.again.set(!fresh.again.on)}
+          className={row(fresh.again.on)}
+          title="People you already had who engaged again in the last 7 days: another post, or a reply after a like"
+        >
+          <RotateCcw className="size-4 text-muted-foreground" /> Engaged again {n(fresh.again.count)}
+        </button>
+      )}
       {p.removedView ? (
         <span className={row(true)}>
           <Archive className="size-4 text-muted-foreground" /> Archived {n(p.total)}

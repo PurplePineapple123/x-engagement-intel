@@ -92,8 +92,16 @@ export interface FreshConfig {
 }
 const freshCutoff = (mode: FreshMode, f: FreshConfig) =>
   mode === "seen" ? f.since : new Date(Date.parse(f.now) - (mode === "24h" ? 1 : 7) * 86_400_000).toISOString().replace(/\.\d+Z$/, "Z");
-/** Found anything from them after the cutoff (a new person, or a known person on another post). */
-const isFresh = (r: AudienceItem, cutoff: string) => (r.last_found_at ?? "") > cutoff;
+/** First found after the cutoff: a person you'd never seen before. Known people who turn up again are "engaged again", not new. */
+const isFresh = (r: AudienceItem, cutoff: string) => (r.last_found_at ?? "") > cutoff && (r.found_at ?? "") > cutoff;
+/** How far back "Engaged again" looks. */
+const AGAIN_DAYS = 7;
+/**
+ * Someone you already knew who engaged again within the window: a later post, or a reply after a like.
+ * The hour of slack keeps one scan that found a like and a reply minutes apart from counting.
+ */
+const isAgain = (r: AudienceItem, cutoff: string) =>
+  Boolean(r.found_at && r.last_found_at) && r.last_found_at! > cutoff && Date.parse(r.last_found_at!) - Date.parse(r.found_at!) > 3_600_000;
 /** Opened since anything new turned up (quick view or person page): no longer New. */
 const viewedSince = (r: AudienceItem, viewed?: Set<string>) =>
   Boolean(viewed?.has(r.account_id)) || (r.viewed_at != null && r.viewed_at >= (r.last_found_at ?? ""));
@@ -274,8 +282,17 @@ export function LeadList({
   const setFreshMode = (m: FreshMode | null) => {
     hold();
     setFreshModeRaw(m);
+    if (m) setAgainRaw(false);
   };
   const cutoff = fresh && freshMode ? freshCutoff(freshMode, fresh) : null;
+  // The Engaged again view: known people who came back in the last week. Exclusive with New.
+  const [again, setAgainRaw] = useState(false);
+  const setAgain = (on: boolean) => {
+    hold();
+    setAgainRaw(on);
+    if (on) setFreshModeRaw(null);
+  };
+  const againCutoff = fresh ? new Date(Date.parse(fresh.now) - AGAIN_DAYS * 86_400_000).toISOString().replace(/\.\d+Z$/, "Z") : null;
   // "New" badges on cards always mean "since your last check".
   const badgeCutoff = fresh?.since ?? null;
   // Leads opened on this visit: their New badge goes at once (the server records it too).
@@ -322,13 +339,14 @@ export function LeadList({
   };
   // Anything narrowing the list beyond the default view: shows "Clear all" in the toolbar.
   const shownIsDefault = shown.size === defaultShown.length && defaultShown.every((k) => shown.has(k));
-  const narrowed = !shownIsDefault || Boolean(q) || activeFilterCount(filters) > 0 || Boolean(freshMode);
+  const narrowed = !shownIsDefault || Boolean(q) || activeFilterCount(filters) > 0 || Boolean(freshMode) || again;
   const clearAll = () => {
     hold();
     setShown(new Set(defaultShown));
     setQ("");
     setFiltersRaw(NO_FILTERS);
     setFreshModeRaw(null);
+    setAgainRaw(false);
   };
   const hasEnrichment = useMemo(() => rows.some((r) => r.enrichment), [rows]);
   // The Post filter's choices, each with how many leads (and qualified) it brought.
@@ -440,11 +458,15 @@ export function LeadList({
     }
     return c;
   }, [rows, shown, fresh, viewed]);
+  const againCount = useMemo(
+    () => (againCutoff ? rows.filter((r) => shown.has(fitOf(r)) && isAgain(r, againCutoff)).length : 0),
+    [rows, shown, againCutoff],
+  );
   // The order you're looking at holds still when data refreshes under you (an enrich or Find email landing):
   // it only re-sorts when you change the sort, filters or search. New people go to the end until then.
   const [order, setOrder] = useState<{ key: string; pos: Map<string, number> } | null>(null);
   // A different set of people (a follower check or scan adding some) re-sorts too, so new people land in place, not at the end.
-  const orderKey = JSON.stringify([optimistic.length, sort, sortAsc, filters, q, [...shown].sort(), cutoff, removedView]);
+  const orderKey = JSON.stringify([optimistic.length, sort, sortAsc, filters, q, [...shown].sort(), cutoff, removedView, again]);
   const sorted = useMemo(() => {
     const needle = q.toLowerCase();
     const base: (a: AudienceItem, b: AudienceItem) => number = SORTS[sort].cmp;
@@ -453,6 +475,7 @@ export function LeadList({
       .filter((r) => {
         if (!shown.has(fitOf(r))) return false;
         if (cutoff && !(freshMode === "seen" ? isNew(r, cutoff) : isFresh(r, cutoff))) return false;
+        if (again && againCutoff && !isAgain(r, againCutoff)) return false;
         if (!passes(r, filters)) return false;
         if (!needle) return true;
         return `${r.username} ${r.name ?? ""} ${r.bio ?? ""} ${r.ai_role ?? ""} ${r.ai_company ?? ""}`.toLowerCase().includes(needle);
@@ -462,7 +485,7 @@ export function LeadList({
           // In Removed, people who engaged again come first.
           (removedView ? (b.reengaged ?? 0) - (a.reengaged ?? 0) : 0) || cmp(a, b) || byNum(fitKey, -1)(a, b) || byNum((r) => r.followers, -1)(a, b),
       );
-  }, [rows, shown, q, sort, sortAsc, filters, removedView, cutoff, freshMode]);
+  }, [rows, shown, q, sort, sortAsc, filters, removedView, cutoff, freshMode, again, againCutoff]);
   // Taken during render (React's "adjust state when an input changes" pattern), so the first paint is already in order.
   if (order?.key !== orderKey) setOrder({ key: orderKey, pos: new Map(sorted.map((r, i) => [r.account_id, i])) });
   const held = order?.key === orderKey ? order.pos : null;
@@ -598,7 +621,7 @@ export function LeadList({
       total={rows.length}
       fresh={
         fresh && !removedView
-          ? { mode: freshMode, set: setFreshMode, counts: freshCounts, since: fresh.since, markSeen, marking }
+          ? { mode: freshMode, set: setFreshMode, counts: freshCounts, since: fresh.since, markSeen, marking, again: { on: again, set: setAgain, count: againCount } }
           : undefined
       }
       shown={shown}
@@ -689,6 +712,7 @@ export function LeadList({
             ))}
             {q && <span className="rounded-md bg-muted px-1.5 leading-5">“{q}”</span>}
             {freshMode && <span className="rounded-md bg-sky-50 px-1.5 leading-5 text-sky-800 ring-1 ring-sky-200 ring-inset">New · {FRESH_LABEL[freshMode]}</span>}
+            {again && <span className="rounded-md bg-muted px-1.5 leading-5">Engaged again · last {AGAIN_DAYS} days</span>}
             {activeFilterCount(filters) > 0 && (
               <span className="rounded-md bg-muted px-1.5 leading-5">
                 {activeFilterCount(filters)} more {activeFilterCount(filters) === 1 ? "filter" : "filters"}
@@ -783,7 +807,7 @@ export function LeadList({
                     <Link href={leadHref(r.account_id)} onClick={quick(r.account_id)} className="block rounded-full hover:opacity-90" title="Quick view">
                       <Avatar src={r.avatar_url} name={r.username} size={32} />
                     </Link>
-                    {badgeCutoff && isNew(r, badgeCutoff, viewed) && <NewBadge r={r} cutoff={badgeCutoff} />}
+                    {badgeCutoff && isNew(r, badgeCutoff, viewed) && <NewBadge r={r} />}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
@@ -846,6 +870,7 @@ export function LeadList({
                     )}
                     {r.via && !(postLabels && postIds.length === 1) && <ViaBadge via={r.via} />}
                     {!postLabels && <TrailBadge r={r} />}
+                    {againCutoff && !removedView && isAgain(r, againCutoff) && <AgainBadge r={r} />}
                     {removedView && r.reengaged ? <span className="font-medium text-amber-700">Engaged again</span> : null}
                     {removedView && r.removed_at && <span>Archived {fmtShort(r.removed_at)}</span>}
                   </div>
@@ -926,7 +951,9 @@ export function LeadList({
                   ? "Nothing archived"
                   : shown.size === 0
                     ? "No fit is ticked"
-                    : freshMode && !q && activeFilterCount(filters) === 0
+                    : again && !q && activeFilterCount(filters) === 0
+                      ? `Nobody came back in the last ${AGAIN_DAYS} days`
+                      : freshMode && !q && activeFilterCount(filters) === 0
                       ? freshMode === "seen"
                         ? "You're all caught up"
                         : `Nobody new in the ${FRESH_LABEL[freshMode].toLowerCase()}`
@@ -1113,18 +1140,31 @@ function TrailBadge({ r }: { r: AudienceItem }) {
   );
 }
 
+/** A known person who engaged again lately: quiet, no blue, with when on hover. */
+function AgainBadge({ r }: { r: AudienceItem }) {
+  return (
+    <span
+      suppressHydrationWarning
+      data-tip={`Engaged again ${fmtWhen(r.last_found_at!)}\nFirst found ${fmtWhen(r.found_at!)}`}
+      className="inline-flex h-[18px] items-center gap-1 rounded bg-muted px-1.5 text-[11px] font-medium text-foreground/65"
+    >
+      <RotateCcw className="size-3" />
+      Again
+    </span>
+  );
+}
+
 /**
  * New since your last check: a blue dot in one fixed spot, the avatar's top-left corner (like unread mail),
- * so it never moves with the length of a name. Hover says whether they're new or engaged again.
+ * so it never moves with the length of a name. Only people seen for the first time get it.
  */
-function NewBadge({ r, cutoff }: { r: AudienceItem; cutoff: string }) {
-  const first = (r.found_at ?? "") > cutoff;
+function NewBadge({ r }: { r: AudienceItem }) {
   return (
     <span
       suppressHydrationWarning
       role="img"
-      aria-label={first ? "New" : "New activity"}
-      data-tip={first ? `New: first found ${fmtWhen(r.found_at!)}` : `New activity: engaged again ${fmtWhen(r.last_found_at!)}`}
+      aria-label="New"
+      data-tip={`New: first found ${fmtWhen(r.found_at!)}`}
       className="absolute -top-0.5 -left-0.5 size-3 rounded-full bg-sky-600 ring-2 ring-white"
     />
   );

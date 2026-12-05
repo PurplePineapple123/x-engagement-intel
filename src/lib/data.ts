@@ -304,6 +304,9 @@ export const REMOVED_SQL = (account: string, owner: string) =>
 export const COMP_FOLLOW_SQL = (account: string, owner: string) =>
   `EXISTS (SELECT 1 FROM competitor_follows cf JOIN competitors cc ON cc.id = cf.competitor_id AND cc.owner_id = ${owner} WHERE cf.account_id = ${account})`;
 /** When a check first saw them newly follow one of the owner's competitors (people from the first read don't count). */
+/** When a scan first found this person on any of the owner's posts (own or competitor). */
+const OWN_FOUND_MIN = (account: string, owner: string) =>
+  `(SELECT MIN(e0.found_at) FROM engagements e0 JOIN posts p0 ON p0.id = e0.post_id AND p0.owner_id = ${owner} WHERE e0.account_id = ${account})`;
 const COMP_FOLLOW_FOUND = (account: string, owner: string, agg: "MIN" | "MAX") =>
   `(SELECT ${agg}(cf.first_seen_at) FROM competitor_follows cf JOIN competitors cc ON cc.id = cf.competitor_id AND cc.owner_id = ${owner} WHERE cf.account_id = ${account} AND cf.baseline = 0)`;
 
@@ -639,7 +642,7 @@ export interface AudienceRow {
   trail_quotes: number;
   first_seen: string | null;
   last_seen: string | null;
-  /** When the app first found this person on any of your posts. */
+  /** When the app first found this person anywhere (any of your posts, a follow, a competitor follow). */
   found_at: string | null;
   /** When the app last found a new engagement from them (a later post, or a reply after a like). */
   last_found_at: string | null;
@@ -711,7 +714,9 @@ export async function audience(opts: {
        -- A new follower (not one from the first follower check) counts as found when the check saw them.
        -- found_at: when a scan (own post or competitor post) first found them, per engagement.
        -- So does a new follower of a competitor you track.
-       LEAST(MIN(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END, ${COMP_FOLLOW_FOUND("a.id", "$4", "MIN")}) AS found_at,
+       -- found_at is across ALL your sources (not just this post), and a follower from the first check counts as known from then:
+       -- someone already known who turns up again is "engaged again", never New.
+       LEAST(${OWN_FOUND_MIN("a.id", "$4")}, f.first_seen_at, ${COMP_FOLLOW_FOUND("a.id", "$4", "MIN")}) AS found_at,
        GREATEST(MAX(e.found_at), CASE WHEN f.baseline = 0 THEN f.first_seen_at END, ${COMP_FOLLOW_FOUND("a.id", "$4", "MAX")}) AS last_found_at,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
@@ -856,24 +861,27 @@ export async function markLeadViewed(accountId: string) {
 }
 
 /**
- * People the app found after `since`: new engagers, known people on a new post, and new followers.
+ * People the app found for the first time after `since`: new engagers, new followers, new competitor followers.
+ * Someone already known (an earlier post, a follower from the first check) who turns up again isn't counted.
  * Pass businessId to leave out anyone marked Not a fit for that business, matching the list's default view.
  */
 export async function newLeadCount(since: string, mode?: DataMode, businessId?: number): Promise<number> {
   const m = mode ?? (await dataMode());
   const row = await one<{ n: number }>(
     `WITH hits AS (
-       SELECT e.account_id, e.found_at AS t FROM engagements e
+       SELECT e.account_id, e.found_at AS t, true AS real FROM engagements e
        JOIN posts p ON p.id = e.post_id AND p.owner_id = $1 AND p.source = $2
-       WHERE e.found_at > $3
        UNION ALL
-       SELECT f.account_id, f.first_seen_at FROM follows f JOIN accounts a ON a.id = f.account_id AND a.source = $2
-       WHERE f.owner_id = $1 AND f.baseline = 0 AND f.first_seen_at > $3
+       SELECT f.account_id, f.first_seen_at, f.baseline = 0 FROM follows f JOIN accounts a ON a.id = f.account_id AND a.source = $2
+       WHERE f.owner_id = $1
        UNION ALL
-       SELECT cf.account_id, cf.first_seen_at FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1 AND c.source = $2
-       WHERE cf.baseline = 0 AND cf.first_seen_at > $3
+       SELECT cf.account_id, cf.first_seen_at, true FROM competitor_follows cf JOIN competitors c ON c.id = cf.competitor_id AND c.owner_id = $1 AND c.source = $2
+       WHERE cf.baseline = 0
      ),
-     found AS (SELECT account_id, MAX(t) AS t FROM hits GROUP BY account_id)
+     found AS (
+       SELECT account_id, MAX(t) AS t FROM hits GROUP BY account_id
+       HAVING MIN(t) > $3 AND bool_or(real)
+     )
      SELECT COUNT(*)::int AS n FROM found x
      LEFT JOIN lead_views lv ON lv.account_id = x.account_id AND lv.owner_id = $1
      LEFT JOIN ai_scores s ON s.account_id = x.account_id AND s.business_id = $4
