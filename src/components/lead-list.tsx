@@ -1064,16 +1064,16 @@ function ContactCell({ r, e, enrich }: { r: AudienceItem; e: EnrichmentView | nu
   );
 }
 
-/** Their company was already checked (on any post): saved per person, so seeing them again costs nothing. */
+/** Shown only while there's no email: their company was already checked (on any post): saved per person, so seeing them again costs nothing. */
 function EnrichedMark({ e }: { e: EnrichmentView }) {
   const verdict = { passed: "passed your pass score", below_threshold: "below your pass score", discarded: "ruled out by your rules", no_website: "no company website found", error: "" }[e.status];
   return (
     <span
-      title={`Already enriched${e.company_name ? `: ${e.company_name}` : ""}, ${verdict}. Saved for this person, so it isn't run or charged again.`}
+      title={`Company already checked${e.company_name ? `: ${e.company_name}` : ""}, ${verdict}. Saved for this person, so it isn't run or charged again. ${e.email_outcome === "not_asked" || !e.email_outcome ? "Their email hasn't been looked up yet: use Find email." : "No email was found for them."}`}
       className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-emerald-700"
     >
       <BadgeCheck className="size-3.5" />
-      Enriched
+      Company checked
     </span>
   );
 }
