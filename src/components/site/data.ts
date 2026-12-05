@@ -20,11 +20,14 @@ export type SampleLead = {
   site?: string;
   email?: string;
   isNew?: boolean;
+  /** AI-generated face (public/landing), not a real person. */
+  photo?: string;
 };
 
 export const POST = {
-  name: "Avery Lane",
-  username: "averybuilds",
+  name: "Ryan Cole",
+  username: "ryancole",
+  photo: "/landing/author.jpg",
   time: "2h",
   text: "We just shipped onboarding checklists that adapt to each user. Trial to paid is up 18% in the beta.\n\nWhat's the one setup step your users always skip?",
   replies: 31,
@@ -35,9 +38,10 @@ export const POST = {
 
 export const LEADS: SampleLead[] = [
   {
-    id: "maya",
-    name: "Maya Chen",
-    username: "mayachen",
+    id: "emily",
+    name: "Emily Carter",
+    username: "emilycarter",
+    photo: "/landing/hannah.jpg",
     followers: "4.2K",
     role: "Head of Growth · Loopwise",
     signals: ["reply", "like", "follow"],
@@ -47,13 +51,14 @@ export const LEADS: SampleLead[] = [
     verdict: "qualified",
     score: 94,
     site: "loopwise.co",
-    email: "maya@loopwise.co",
+    email: "emily@loopwise.co",
     isNew: true,
   },
   {
     id: "daniel",
-    name: "Daniel Okafor",
-    username: "dokafor",
+    name: "Daniel Weber",
+    username: "danielweber",
+    photo: "/landing/jordan.jpg",
     followers: "1.8K",
     role: "Founder · Shiftboard",
     signals: ["repost", "like"],
@@ -64,9 +69,10 @@ export const LEADS: SampleLead[] = [
     isNew: true,
   },
   {
-    id: "priya",
-    name: "Priya Raman",
-    username: "priyaraman",
+    id: "claire",
+    name: "Claire Dubois",
+    username: "clairedubois",
+    photo: "/landing/claire.jpg",
     followers: "12K",
     role: "VP Marketing · Fernhill",
     signals: ["quote", "like"],
@@ -79,9 +85,10 @@ export const LEADS: SampleLead[] = [
     isNew: true,
   },
   {
-    id: "lucia",
-    name: "Lucía Ortega",
-    username: "luciaortega",
+    id: "sophie",
+    name: "Sophie Larsen",
+    username: "sophielarsen",
+    photo: "/landing/lena.jpg",
     followers: "3.1K",
     role: "CS Lead · Brightdesk",
     signals: ["reply"],
@@ -94,7 +101,8 @@ export const LEADS: SampleLead[] = [
   {
     id: "tom",
     name: "Tom Becker",
-    username: "tbecker",
+    username: "tombecker",
+    photo: "/landing/dev.jpg",
     followers: "640",
     role: "Product Manager · Ardent",
     signals: ["like"],
@@ -103,21 +111,22 @@ export const LEADS: SampleLead[] = [
     score: 55,
   },
   {
-    id: "gm",
-    name: "gm frens",
-    username: "gmfrens_404",
+    id: "jake",
+    name: "Jake Harris",
+    username: "jakeharris",
+    photo: "/landing/sam.jpg",
     followers: "220",
-    role: "Bio says “wagmi”",
+    role: "Crypto trader",
     signals: ["like"],
-    reason: "No company or role in their profile.",
+    reason: "Trades crypto. No company or role that matches your customer.",
     verdict: "not",
     score: 9,
   },
 ];
 
 export const COMPETITORS = [
-  { handle: "onboardly", name: "Onboardly", posts: 14, people: 1284, qualified: 96, followers: "48K" },
-  { handle: "sarahships", name: "Sarah Kim", posts: 9, people: 702, qualified: 41, followers: "22K" },
+  { handle: "onboardly", name: "Onboardly", photo: undefined as string | undefined, posts: 14, people: 1284, qualified: 96, followers: "48K" },
+  { handle: "sarahships", name: "Sarah Klein", photo: "/landing/elena.jpg", posts: 9, people: 702, qualified: 41, followers: "22K" },
   { handle: "activatehq", name: "Activate HQ", posts: 6, people: 318, qualified: 19, followers: "9.4K" },
 ];
 

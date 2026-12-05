@@ -90,7 +90,7 @@ export function LeadRow({ r, active, hidePill, className, style }: { r: SampleLe
       </div>
       <div className="flex min-w-0 items-center gap-2.5 py-2.5 pr-3 lg:self-stretch lg:border-l lg:border-border/50 lg:pl-3">
         <span className="relative shrink-0">
-          <Avatar src={null} name={r.username} size={32} />
+          <Avatar src={r.photo ?? null} name={r.username} size={32} />
           {r.isNew && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--brand)] ring-2 ring-white" title="New" />}
         </span>
         <div className="min-w-0 flex-1">
@@ -195,7 +195,7 @@ export function PostCard({ counts, footer }: { counts: { replies: number; repost
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex gap-3 px-4 pt-3.5 pb-3 sm:px-5">
-        <Avatar src={null} name="AveryLane" size={40} />
+        <Avatar src={POST.photo} name={POST.username} size={40} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1 text-[14px] leading-5">
             <span className="font-semibold">{POST.name}</span>
@@ -240,7 +240,7 @@ export function QuickView({ r, className }: { r: SampleLead; className?: string 
       </div>
       <section className="px-5 pt-4 pb-4">
         <div className="flex gap-3">
-          <Avatar src={null} name={r.username} size={44} />
+          <Avatar src={r.photo ?? null} name={r.username} size={44} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[15px] leading-6 font-semibold">{r.name}</div>
             <div className="truncate text-[13px] text-muted-foreground">

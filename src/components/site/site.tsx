@@ -176,7 +176,7 @@ export function Site({ brand = "blue" }: { brand?: BrandName }) {
               {[LEADS[0], LEADS[1], LEADS[2]].map((r) => (
                 <div key={r.id} className="flex items-center gap-2.5 border-b border-border/70 px-3.5 py-3 text-[13px] last:border-b-0">
                   <span className="relative shrink-0">
-                    <Avatar src={null} name={r.username} size={32} />
+                    <Avatar src={r.photo ?? null} name={r.username} size={32} />
                     <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--brand)] ring-2 ring-white" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -267,7 +267,7 @@ function QualifyView() {
       </div>
       {rows.map((r) => (
         <div key={r.id} className="flex gap-3 border-b border-border/70 px-4 py-3 last:border-b-0">
-          <Avatar src={null} name={r.username} size={32} />
+          <Avatar src={r.photo ?? null} name={r.username} size={32} />
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 text-[13px]">
@@ -338,7 +338,7 @@ function SignalsView() {
         {rows.map((r) => (
           <div key={r.id} className="flex gap-2.5 border-b border-border/70 px-3 py-2.5 last:border-b-0">
             <span className="relative shrink-0">
-              <Avatar src={null} name={r.username} size={30} />
+              <Avatar src={r.photo ?? null} name={r.username} size={30} />
               {r.isNew && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--brand)] ring-2 ring-white" />}
             </span>
             <div className="min-w-0 flex-1 text-[13px]">
@@ -365,8 +365,8 @@ function SignalsView() {
 
 function CompetitorsView() {
   const leads = [
-    { ...LEADS[2], name: "Jonah Weiss", username: "jonahweiss", role: "Head of Product · Tallyfold", via: "onboardly", wrote: "We switched off our old checklist tool last month. Still looking.", score: 90 },
-    { ...LEADS[1], name: "Ama Mensah", username: "amamensah", role: "Founder · Ledgerline", via: "sarahships", signals: ["reply", "like"] as const, score: 85 },
+    { ...LEADS[2], name: "Mark Jensen", username: "markjensen", photo: "/landing/marcus.jpg", role: "Head of Product · Tallyfold", via: "onboardly", wrote: "We switched off our old checklist tool last month. Still looking.", score: 90 },
+    { ...LEADS[1], name: "Anna Schmidt", username: "annaschmidt", photo: "/landing/nora.jpg", role: "Founder · Ledgerline", via: "sarahships", signals: ["reply", "like"] as const, score: 85 },
   ];
   return (
     <div className="space-y-3">
@@ -380,7 +380,7 @@ function CompetitorsView() {
         {COMPETITORS.map((c) => (
           <div key={c.handle} className="grid grid-cols-[minmax(0,1fr)_auto] items-center border-b border-border/70 text-[13px] last:border-b-0 sm:grid-cols-[minmax(0,1.6fr)_70px_80px_90px]">
             <div className="flex min-w-0 items-center gap-2.5 px-3 py-2.5">
-              <Avatar src={null} name={c.handle} size={28} />
+              <Avatar src={c.photo ?? null} name={c.handle} size={28} />
               <div className="min-w-0">
                 <div className="truncate font-medium">{c.name}</div>
                 <div className="truncate text-xs text-muted-foreground">
@@ -402,7 +402,7 @@ function CompetitorsView() {
       <Frame>
         {leads.map((r) => (
           <div key={r.username} className="flex gap-2.5 border-b border-border/70 px-3 py-2.5 text-[13px] last:border-b-0">
-            <Avatar src={null} name={r.username} size={30} />
+            <Avatar src={r.photo ?? null} name={r.username} size={30} />
             <div className="min-w-0 flex-1">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -441,7 +441,7 @@ function OutreachView() {
               </span>
             </div>
             <div className="flex min-w-0 items-center gap-2.5 py-2.5 pr-3">
-              <Avatar src={null} name={r.username} size={30} />
+              <Avatar src={r.photo ?? null} name={r.username} size={30} />
               <div className="min-w-0">
                 <div className="truncate font-medium">{r.name}</div>
                 <div className="truncate text-xs text-muted-foreground">{r.role}</div>
