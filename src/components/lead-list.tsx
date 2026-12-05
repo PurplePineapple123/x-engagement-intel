@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, ChevronDown, SearchX, ExternalLink, Archive, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { ArrowDownUp, BadgeCheck, Check, ChevronDown, SearchX, ExternalLink, Archive, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -1050,8 +1050,31 @@ function ContactCell({ r, e, enrich }: { r: AudienceItem; e: EnrichmentView | nu
       ) : s ? (
         <span className="text-xs text-muted-foreground">{noEmailText(s, domain)}</span>
       ) : null}
-      {host ? <SiteLink site={site!} host={host} /> : !canFind && !s && <span className="text-xs text-muted-foreground/70">No website</span>}
+      <div className="flex min-w-0 max-w-full items-center gap-2">
+        {e && e.status !== "error" && <EnrichedMark e={e} />}
+        {e?.domain ? (
+          <SiteLink site={`https://${e.domain}`} host={e.domain} />
+        ) : host ? (
+          <SiteLink site={site!} host={host} />
+        ) : (
+          !canFind && !s && <span className="text-xs text-muted-foreground/70">No website</span>
+        )}
+      </div>
     </div>
+  );
+}
+
+/** Shown only while there's no email: their company was already checked (on any post): saved per person, so seeing them again costs nothing. */
+function EnrichedMark({ e }: { e: EnrichmentView }) {
+  const verdict = { passed: "passed your pass score", below_threshold: "below your pass score", discarded: "ruled out by your rules", no_website: "no company website found", error: "" }[e.status];
+  return (
+    <span
+      title={`Company already checked${e.company_name ? `: ${e.company_name}` : ""}, ${verdict}. Saved for this person, so it isn't run or charged again. ${e.email_outcome === "not_asked" || !e.email_outcome ? "Their email hasn't been looked up yet: use Find email." : "No email was found for them."}`}
+      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-emerald-700"
+    >
+      <BadgeCheck className="size-3.5" />
+      Company checked
+    </span>
   );
 }
 
