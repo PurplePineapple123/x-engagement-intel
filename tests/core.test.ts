@@ -222,7 +222,7 @@ test("synthetic flow: sync, import respects caps, review, economics", async () =
   await m.data.setReview(rows[0].account_id, biz.id, { classification: "potential_customer" });
   await m.data.addOutcome(rows[0].account_id, biz.id, "conversation");
   const e = await m.data.economics(biz.id, "synthetic");
-  const broad = e.byCategory.find((c) => c.key === "broad")!;
+  const broad = e.total;
   assert.equal(broad.relevant, 1);
   assert.equal(broad.conversations, 1);
   assert.ok(broad.costPerRelevant! > 0);

@@ -71,7 +71,7 @@ export function PostsFeed({
           {shown.length} {shown.length === 1 ? "post matches" : "posts match"} &ldquo;{query.trim()}&rdquo;
         </div>
       )}
-      <PostTable posts={shown} remaining={remaining} tag={!competitors} showAuthor={competitors} empty={q ? `No posts match "${query.trim()}".` : emptyText} footer={footer} />
+      <PostTable posts={shown} remaining={remaining} showAuthor={competitors} empty={q ? `No posts match "${query.trim()}".` : emptyText} footer={footer} />
     </div>
   );
 }

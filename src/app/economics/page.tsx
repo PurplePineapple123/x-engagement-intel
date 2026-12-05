@@ -105,23 +105,6 @@ export default async function EconomicsPage() {
         {recon && <Reconciliation recon={recon} />}
         <Card>
           <CardHeader>
-            <CardTitle>First experiment: content type vs. commercial value</CardTitle>
-            <CardDescription>Analysed posts only. Assign each post to an arm on the Posts page. Outcomes are attributed to every post the account engaged with.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <Head />
-              <TableBody>
-                {e.byCategory.map((r) => (
-                  <Row key={r.key} r={r} />
-                ))}
-                <Row r={e.total} bold />
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
             <CardTitle>By post</CardTitle>
           </CardHeader>
           <CardContent>
@@ -131,6 +114,7 @@ export default async function EconomicsPage() {
                 {e.byPost.map((r) => (
                   <Row key={r.key} r={r} />
                 ))}
+                {e.byPost.length > 1 && <Row r={e.total} bold />}
               </TableBody>
             </Table>
           </CardContent>

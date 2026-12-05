@@ -317,7 +317,7 @@ export function registerTools(server: McpServer) {
     {
       title: "Get economics",
       description:
-        "What scanning has cost and returned: spend vs cap, and per post and per category the impressions, engagement, leads found, relevant leads, relevant per 1k impressions, X and AI cost, and cost per relevant lead.",
+        "What scanning has cost and returned: spend vs cap, and per post the impressions, engagement, leads found, relevant leads, relevant per 1k impressions, X and AI cost, and cost per relevant lead.",
       inputSchema: z.object({}),
       annotations: { ...READ_ONLY, title: "Get economics" },
     },
@@ -341,7 +341,6 @@ export function registerTools(server: McpServer) {
       return {
         spend_usd: { spent: Number(b.spent.toFixed(4)), limit: b.limit, remaining: Number(b.remaining.toFixed(4)) },
         total: row(e.total),
-        by_category: e.byCategory.map((c) => ({ category: c.key, ...row(c) })),
         by_post: e.byPost.map((p) => ({ post_id: p.key, text: clip(p.label, 120), ...row(p) })),
       };
     }),

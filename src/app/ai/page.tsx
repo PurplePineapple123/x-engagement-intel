@@ -34,7 +34,7 @@ const TOOLS: [string, string][] = [
   ],
   [
     "get_economics",
-    "Spend vs cap, and cost per relevant lead by post and category.",
+    "Spend vs cap, and cost per relevant lead by post.",
   ],
   ["get_account", "Your handle, active business and ICP, and spend cap."],
 ];
