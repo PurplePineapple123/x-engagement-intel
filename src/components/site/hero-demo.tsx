@@ -4,6 +4,7 @@ import { Check, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { LEADS, POST } from "./data";
+import { Stage } from "./brand";
 import { Frame, LeadRow, PostCard, QuickView, Rail, TableHead, TopBar } from "./parts";
 
 /** Steps of the loop, in ms from its start. */
@@ -47,12 +48,12 @@ export function HeroDemo({ onStep }: { onStep?: (i: number) => void }) {
 
   const strip =
     t < T.scan ? null : t < T.done ? (
-      <div className="flex items-center gap-2 border-t border-border bg-sky-50/70 px-4 py-2.5 text-[13px] sm:px-5">
-        <Loader2 className="size-4 shrink-0 animate-spin text-sky-600" />
+      <div className="flex items-center gap-2 border-t border-border bg-[var(--brand-soft)] px-4 py-2.5 text-[13px] sm:px-5">
+        <Loader2 className="size-4 shrink-0 animate-spin text-[var(--brand)]" />
         <span className="font-semibold">Finding leads</span>
         <span className="text-muted-foreground">·</span>
         <span className="tabular-nums">
-          <b className="font-semibold text-sky-700">{found}</b> <span className="text-muted-foreground">found</span>
+          <b className="font-semibold text-[var(--brand)]">{found}</b> <span className="text-muted-foreground">found</span>
         </span>
         <span className="hidden text-muted-foreground sm:inline">· Reading who liked, replied and reposted…</span>
       </div>
@@ -101,28 +102,33 @@ export function HeroDemo({ onStep }: { onStep?: (i: number) => void }) {
 export function Hero({ cta }: { cta: React.ReactNode }) {
   const [step, setStep] = useState(3);
   return (
-    <section className="mx-auto max-w-[1200px] px-4 pt-10 sm:px-8 sm:pt-14">
+    <section className="relative isolate">
+      <div aria-hidden className="absolute inset-x-0 -top-14 -z-10 h-[760px]" style={{ background: "radial-gradient(55% 70% at 85% 0%, var(--brand-soft) 0%, transparent 70%), radial-gradient(40% 50% at 5% 10%, var(--brand-soft) 0%, transparent 70%)" }} />
+      <div aria-hidden className="site-grid absolute inset-x-0 -top-14 -z-10 h-[760px] [mask-image:radial-gradient(70%_80%_at_70%_0%,black,transparent_75%)]" />
+      <div className="mx-auto max-w-[1200px] px-4 pt-10 sm:px-8 sm:pt-16">
       <div className="grid items-end gap-10 lg:grid-cols-[1.15fr_1fr] lg:gap-16">
         <div>
-          <h1 className="text-[44px] leading-[1.02] font-semibold tracking-[-0.035em] text-balance sm:text-[60px]">Find customers in your X posts</h1>
+          <h1 className="text-[44px] leading-[1.02] font-semibold tracking-[-0.035em] text-balance sm:text-[60px]">
+            Find customers in your <span className="text-[var(--brand)]">X posts</span>
+          </h1>
           <p className="mt-5 max-w-[520px] text-[17px] leading-relaxed text-pretty text-muted-foreground">
             Everyone who likes, replies, reposts or follows you, checked against your ideal customer. You get the short list worth contacting.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-2">{cta}</div>
         </div>
-        <ol className="overflow-hidden rounded-lg border border-border bg-card text-[14px]">
+        <ol className="overflow-hidden rounded-xl border border-border bg-card text-[14px] shadow-[0_12px_32px_-16px_rgb(0_0_0/0.18)]">
           {STEPS.map((s, i) => (
             <li
               key={s}
               className={cn(
                 "flex items-center gap-3 border-b border-border/70 px-4 py-3 transition-colors duration-300 last:border-b-0",
-                i === step ? "bg-sky-50/70 text-foreground shadow-[inset_2px_0_0_var(--color-sky-600)]" : i < step ? "text-foreground" : "text-muted-foreground",
+                i === step ? "bg-[var(--brand-soft)] text-foreground shadow-[inset_2px_0_0_var(--brand)]" : i < step ? "text-foreground" : "text-muted-foreground",
               )}
             >
               <span
                 className={cn(
                   "grid size-5 shrink-0 place-items-center rounded-md border text-[11px] font-semibold tabular-nums transition-colors duration-300",
-                  i < step ? "border-foreground bg-foreground text-background" : i === step ? "border-sky-600 text-sky-700" : "border-border",
+                  i < step ? "border-[var(--brand)] bg-[var(--brand)] text-white" : i === step ? "border-[var(--brand)] text-[var(--brand)]" : "border-border",
                 )}
               >
                 {i < step ? <Check className="size-3" strokeWidth={3} /> : i + 1}
@@ -132,8 +138,13 @@ export function Hero({ cta }: { cta: React.ReactNode }) {
           ))}
         </ol>
       </div>
-      <div className="mt-10 sm:mt-12">
-        <HeroDemo onStep={setStep} />
+      </div>
+      <div className="mx-auto mt-10 max-w-[1320px] px-2 sm:mt-14 sm:px-6">
+        <Stage className="px-3 pt-4 sm:px-12 sm:pt-12">
+          <div className="-mb-6 sm:-mb-8">
+            <HeroDemo onStep={setStep} />
+          </div>
+        </Stage>
       </div>
     </section>
   );

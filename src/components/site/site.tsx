@@ -1,9 +1,10 @@
-import { Activity, Check, ChevronDown, Download, Globe, Loader2, Mail, MessageCircle, Sparkles, Star } from "lucide-react";
+import { Activity, Check, ChevronDown, Crosshair, Download, Globe, Loader2, Mail, MessageCircle, Send, Sparkles, Star } from "lucide-react";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
 import { XLogo } from "@/components/brand";
 import { cn } from "@/lib/utils";
 import { COMPETITORS, FAQS, LEADS } from "./data";
+import { BrandMark, brandVars, IconTile, SoftStage, Stage, Wordmark, type BrandName } from "./brand";
 import { Hero } from "./hero-demo";
 import { Frame, SignalIcons, VerdictPill } from "./parts";
 
@@ -15,12 +16,13 @@ const NAV = [
   { href: "#faq", label: "FAQ" },
 ];
 
-function Primary({ children, size = "md", className }: { children: ReactNode; size?: "sm" | "md"; className?: string }) {
+function Primary({ children, size = "md", white, className }: { children: ReactNode; size?: "sm" | "md"; white?: boolean; className?: string }) {
   return (
     <a
       href="/login"
       className={cn(
-        "inline-flex items-center gap-2 rounded-lg bg-primary font-medium text-primary-foreground transition-colors hover:bg-primary/90",
+        "inline-flex items-center gap-2 rounded-lg font-medium transition-colors",
+        white ? "bg-white text-foreground hover:bg-white/90" : "bg-primary text-primary-foreground hover:bg-primary/90",
         size === "sm" ? "h-8 px-3 text-[13px]" : "h-11 px-5 text-[15px]",
         className,
       )}
@@ -43,14 +45,13 @@ function Secondary({ href, children }: { href: string; children: ReactNode }) {
  * Public homepage, built from the dashboard's own patterns: the same top bar, Inter, hairline
  * borders, grid tables, verdict pills, quiet X-style signal icons and one black primary per area.
  */
-export function Site() {
+export function Site({ brand = "blue" }: { brand?: BrandName }) {
   return (
-    <div className="min-h-screen overflow-x-hidden bg-background">
+    <div className="min-h-screen overflow-x-hidden bg-background" style={brandVars(brand)}>
       <header className="sticky top-0 z-30 border-b border-border bg-white/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-6 px-4 sm:px-8">
-          <a href="/site" className="flex items-center gap-2">
-            <span className="grid size-8 place-items-center rounded-lg bg-primary text-[13px] font-bold text-primary-foreground">E</span>
-            <span className="text-[15px] font-semibold tracking-tight">Engagement Intel</span>
+          <a href="/site">
+            <Wordmark />
           </a>
           <nav className="hidden items-center gap-0.5 text-[13px] text-muted-foreground md:flex">
             {NAV.map((n) => (
@@ -78,11 +79,12 @@ export function Site() {
       />
 
       <div className="mx-auto max-w-[1200px] px-4 sm:px-8">
-        <p className="mt-4 text-center text-xs text-muted-foreground">Sample data. Your dashboard looks exactly like this, with your posts and your people.</p>
+        <p className="mt-3 text-center text-xs text-muted-foreground">Sample data. Your dashboard looks exactly like this, with your posts and your people.</p>
       </div>
 
       <Section
         id="how"
+        icon={<Sparkles />}
         title="Every post is a lead list"
         body="Pick a post and we read everyone who liked, replied, reposted or quoted it, plus who followed you. Each person is checked against your ideal customer and sorted into Qualified, Maybe or Not a fit, with a one-line reason."
         points={["Likes included, which most tools skip", "You see the cost before a scan runs", "Leads stream in while it works"]}
@@ -92,7 +94,8 @@ export function Site() {
 
       <Section
         id="signals"
-        flip
+        icon={<Activity />}
+        dark
         title="See everything they did"
         body="A like is a hint. Three likes, a reply and a follow is someone raising their hand. Every signal across all your posts lands on one row, and you filter the list the same way you would in any sales tool."
         points={["Liked, replied, reposted, quoted and followed you", "Repeat engagers across your posts", "New leads marked since your last visit"]}
@@ -102,6 +105,7 @@ export function Site() {
 
       <Section
         id="competitors"
+        icon={<Crosshair />}
         title="Sell to your competitors' audience"
         body="Add the brands and founders you compete with. We read the people engaging with their posts, qualify them the same way, and tag each lead with where we found them."
         points={["AI suggests competitors from your website", "Leads labelled via @their_handle", "Watch their new followers daily"]}
@@ -111,6 +115,7 @@ export function Site() {
 
       <Section
         id="outreach"
+        icon={<Send />}
         flip
         title="Reach out from the same list"
         body="Select the people worth talking to and enrich them in one go. We find their company, LinkedIn and a work email when one exists. Then reply on X, send a DM or an email, or export a CSV."
@@ -129,7 +134,9 @@ export function Site() {
               { title: "Check a post", body: "Pick a post, see the cost, and watch the qualified leads come in." },
             ].map((s, i) => (
               <div key={s.title} className="grid grid-cols-[44px_1fr] items-start border-b border-border/70 last:border-b-0 sm:grid-cols-[56px_240px_1fr] sm:items-center">
-                <div className="grid place-items-center self-stretch border-r border-border/50 py-4 text-[13px] font-semibold text-muted-foreground tabular-nums">{i + 1}</div>
+                <div className="grid place-items-center self-stretch border-r border-border/50 py-4">
+                  <span className="grid size-6 place-items-center rounded-md bg-[var(--brand)] text-[12px] font-semibold text-white tabular-nums">{i + 1}</span>
+                </div>
                 <div className="px-4 pt-4 text-[15px] font-medium sm:py-4">{s.title}</div>
                 <div className="col-start-2 px-4 pt-1 pb-4 text-sm text-muted-foreground sm:col-start-auto sm:border-l sm:border-border/50 sm:py-4">{s.body}</div>
               </div>
@@ -156,18 +163,40 @@ export function Site() {
       </section>
 
       <section className="mx-auto max-w-[1200px] px-4 pb-16 sm:px-8">
-        <div className="flex flex-col items-start justify-between gap-6 rounded-xl border border-border bg-card px-6 py-10 sm:flex-row sm:items-center sm:px-10">
-          <div>
-            <h2 className="text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[32px]">Your next customer already liked your post.</h2>
-            <p className="mt-2 text-[15px] text-muted-foreground">Find out who it was. New accounts start with free credit.</p>
+        <Stage glow="right" className="px-6 py-10 sm:px-12 sm:py-14">
+          <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_1fr]">
+            <div>
+              <h2 className="text-[30px] leading-[1.08] font-semibold tracking-[-0.025em] text-balance text-white sm:text-[40px]">Your next customer already liked your post.</h2>
+              <p className="mt-3 text-[15px] text-white/70">Find out who it was. New accounts start with free credit.</p>
+              <Primary white className="mt-7">
+                Find my leads
+              </Primary>
+            </div>
+            <Frame className="border-white/10">
+              {[LEADS[0], LEADS[1], LEADS[2]].map((r) => (
+                <div key={r.id} className="flex items-center gap-2.5 border-b border-border/70 px-3.5 py-3 text-[13px] last:border-b-0">
+                  <span className="relative shrink-0">
+                    <Avatar src={null} name={r.username} size={32} />
+                    <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--brand)] ring-2 ring-white" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium">{r.name}</div>
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <SignalIcons signals={r.signals} />
+                      <span className="truncate">{r.role}</span>
+                    </div>
+                  </div>
+                  <VerdictPill v={r.verdict} score={r.score} />
+                </div>
+              ))}
+            </Frame>
           </div>
-          <Primary className="shrink-0">Find my leads</Primary>
-        </div>
+        </Stage>
       </section>
 
       <footer className="border-t border-border bg-white">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-4 px-4 py-6 text-xs text-muted-foreground sm:px-8">
-          <span className="grid size-5 place-items-center rounded-md bg-primary text-[10px] font-bold text-primary-foreground">E</span>
+          <BrandMark size={20} />
           <span>© {new Date().getFullYear()} Engagement Intel</span>
           <a href="/privacy" className="hover:text-foreground">
             Privacy
@@ -184,23 +213,39 @@ export function Site() {
   );
 }
 
-function Section({ id, title, body, points, flip, children }: { id: string; title: string; body: string; points: string[]; flip?: boolean; children: ReactNode }) {
+function Section({ id, icon, title, body, points, flip, dark, children }: { id: string; icon: ReactNode; title: string; body: string; points: string[]; flip?: boolean; dark?: boolean; children: ReactNode }) {
+  const copy = (
+    <div className={cn("min-w-0", flip && "lg:order-2")}>
+      <IconTile dark={dark}>{icon}</IconTile>
+      <h2 className={cn("mt-5 text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-balance sm:text-[34px]", dark && "text-white")}>{title}</h2>
+      <p className={cn("mt-4 text-[15px] leading-relaxed", dark ? "text-white/70" : "text-muted-foreground")}>{body}</p>
+      <ul className="mt-6 space-y-2">
+        {points.map((p) => (
+          <li key={p} className={cn("flex gap-2.5 text-sm", dark && "text-white/90")}>
+            <Check className={cn("mt-0.5 size-4 shrink-0", dark ? "text-[var(--brand-glow)]" : "text-[var(--brand)]")} strokeWidth={2.5} />
+            {p}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  const cols = cn("grid items-center gap-10 lg:gap-14", flip ? "lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]" : "lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]");
+  if (dark)
+    return (
+      <section id={id} className="mx-auto max-w-[1320px] scroll-mt-16 px-2 py-6 sm:px-6">
+        <Stage glow="right" className="px-5 py-12 sm:px-14 sm:py-16">
+          <div className={cols}>
+            {copy}
+            <div className="min-w-0">{children}</div>
+          </div>
+        </Stage>
+      </section>
+    );
   return (
     <section id={id} className="mx-auto max-w-[1200px] scroll-mt-16 px-4 sm:px-8">
-      <div className={cn("grid items-center gap-10 border-t border-border py-14 sm:py-16 lg:gap-14", flip ? "lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]" : "lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]", id === "how" && "mt-14")}>
-        <div className={cn("min-w-0", flip && "lg:order-2")}>
-          <h2 className="text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-balance sm:text-[34px]">{title}</h2>
-          <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">{body}</p>
-          <ul className="mt-6 space-y-2">
-            {points.map((p) => (
-              <li key={p} className="flex gap-2.5 text-sm">
-                <Check className="mt-0.5 size-4 shrink-0 text-foreground/60" />
-                {p}
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div className="min-w-0">{children}</div>
+      <div className={cn(cols, "border-t border-border py-14 sm:py-16", id === "how" && "mt-14")}>
+        {copy}
+        <SoftStage className="min-w-0">{children}</SoftStage>
       </div>
     </section>
   );
@@ -294,7 +339,7 @@ function SignalsView() {
           <div key={r.id} className="flex gap-2.5 border-b border-border/70 px-3 py-2.5 last:border-b-0">
             <span className="relative shrink-0">
               <Avatar src={null} name={r.username} size={30} />
-              {r.isNew && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-sky-600 ring-2 ring-white" />}
+              {r.isNew && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--brand)] ring-2 ring-white" />}
             </span>
             <div className="min-w-0 flex-1 text-[13px]">
               <div className="flex min-w-0 items-center gap-2">
@@ -389,7 +434,7 @@ function OutreachView() {
     <div className="relative pb-8">
       <Frame>
         {rows.map(({ r, state }) => (
-          <div key={r.id} className="grid grid-cols-[36px_minmax(0,1fr)] items-center border-b border-border/70 bg-sky-50/40 text-[13px] last:border-b-0 sm:grid-cols-[36px_minmax(0,1fr)_minmax(0,1fr)]">
+          <div key={r.id} className="grid grid-cols-[36px_minmax(0,1fr)] items-center border-b border-border/70 bg-[var(--brand-soft)] text-[13px] last:border-b-0 sm:grid-cols-[36px_minmax(0,1fr)_minmax(0,1fr)]">
             <div className="grid place-items-center self-stretch">
               <span className="grid size-3.5 place-items-center rounded-[3px] border border-foreground bg-foreground text-white">
                 <Check className="size-2.5" strokeWidth={3.5} />
@@ -412,7 +457,7 @@ function OutreachView() {
                 </div>
               )}
               {state === "running" && (
-                <span className="inline-flex items-center gap-1.5 text-xs text-sky-700">
+                <span className="inline-flex items-center gap-1.5 text-xs text-[var(--brand)]">
                   <Loader2 className="size-3.5 animate-spin" /> Finding email and LinkedIn…
                 </span>
               )}

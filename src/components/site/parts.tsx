@@ -6,6 +6,7 @@ import { Avatar } from "@/components/avatar";
 import { XLogo } from "@/components/brand";
 import { VERDICT_STYLE, type Verdict } from "@/components/verdict";
 import { cn } from "@/lib/utils";
+import { BrandMark } from "./brand";
 import { POST, type SampleLead, type Signal } from "./data";
 
 /**
@@ -80,7 +81,7 @@ export function LeadRow({ r, active, hidePill, className, style }: { r: SampleLe
       className={cn(
         "relative grid items-start border-b border-border/70 text-[13px] transition-colors last:border-b-0 lg:items-center",
         ROW_GRID,
-        active ? "bg-sky-50/80 shadow-[inset_2px_0_0_var(--color-sky-600)]" : "bg-card",
+        active ? "bg-[var(--brand-soft)] shadow-[inset_2px_0_0_var(--brand)]" : "bg-card",
         className,
       )}
     >
@@ -90,7 +91,7 @@ export function LeadRow({ r, active, hidePill, className, style }: { r: SampleLe
       <div className="flex min-w-0 items-center gap-2.5 py-2.5 pr-3 lg:self-stretch lg:border-l lg:border-border/50 lg:pl-3">
         <span className="relative shrink-0">
           <Avatar src={null} name={r.username} size={32} />
-          {r.isNew && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-sky-600 ring-2 ring-white" title="New" />}
+          {r.isNew && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-[var(--brand)] ring-2 ring-white" title="New" />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium underline decoration-border underline-offset-[3px]">{r.name}</div>
@@ -134,7 +135,7 @@ export function Contact({ r }: { r: SampleLead }) {
     );
   if (r.site)
     return (
-      <span className="inline-flex items-center gap-1 text-[13px] text-sky-700">
+      <span className="inline-flex items-center gap-1 text-[13px] text-[var(--brand)]">
         {r.site} <ExternalLink className="size-3" />
       </span>
     );
@@ -146,11 +147,11 @@ export function Rail({ badge }: { badge?: string }) {
   const items = [Users, FileText, Crosshair, UserCheck];
   return (
     <aside className="hidden w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-[#fafbfc] py-3 md:flex">
-      <div className="mb-3 grid size-8 place-items-center rounded-lg bg-primary text-[13px] font-bold text-primary-foreground">E</div>
+      <BrandMark size={32} className="mb-3" />
       {items.map((Icon, i) => (
-        <span key={i} className={cn("relative grid size-9 place-items-center rounded-lg text-muted-foreground", i === 1 && "bg-sky-50 text-sky-700 ring-1 ring-sky-100")}>
+        <span key={i} className={cn("relative grid size-9 place-items-center rounded-lg text-muted-foreground", i === 1 && "bg-[var(--brand-soft)] text-[var(--brand)] ring-1 ring-[var(--brand-line)]")}>
           <Icon className="size-[18px]" />
-          {i === 0 && badge && <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-sky-600 px-1 text-center text-[9.5px] leading-4 font-semibold text-white tabular-nums">{badge}</span>}
+          {i === 0 && badge && <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[var(--brand)] px-1 text-center text-[9.5px] leading-4 font-semibold text-white tabular-nums">{badge}</span>}
         </span>
       ))}
       <div className="flex-1" />
@@ -304,7 +305,7 @@ export function QuickView({ r, className }: { r: SampleLead; className?: string 
 
 /** A window frame around a product view: hairline border, soft shadow, nothing else. */
 export function Frame({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_24px_48px_-24px_rgb(0_0_0/0.18)]", className)}>{children}</div>;
+  return <div className={cn("overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_24px_48px_-24px_rgb(0_0_0/0.25)]", className)}>{children}</div>;
 }
 
 
