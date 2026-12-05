@@ -296,6 +296,7 @@ export function FindFieldButton({ id, field, config, enriched, inbox }: { id: st
   if (!config) return null;
   const on = field === "email" ? config.emailLookup : config.linkedinLookup;
   const running = runs.running.has(id) && (runs.fields[id]?.includes(field) ?? false);
+  const progress = running ? stepInfo(runs.steps[id] ?? "queued", runs.fields[id]) : null;
   const price = fieldPrice(field, config);
   const blocked = !on
     ? field === "email"
@@ -321,7 +322,8 @@ export function FindFieldButton({ id, field, config, enriched, inbox }: { id: st
           setMsg(null);
           void enrichRuns.start([id], [field]).then((err) => err && setMsg(friendlyError(err)));
         }}
-        title={title}
+        title={progress ? undefined : title}
+        data-tip={progress ? progress.detail : undefined}
         className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
       >
         {running ? (
@@ -331,7 +333,7 @@ export function FindFieldButton({ id, field, config, enriched, inbox }: { id: st
         ) : (
           <Mail className="size-3 text-muted-foreground" />
         )}
-        {running ? "Finding…" : inbox ? "Find company inbox" : `Find ${FIELD_NAME[field]}`}
+        {running ? `Finding… ${progress?.count ?? ""}`.trim() : inbox ? "Find company inbox" : `Find ${FIELD_NAME[field]}`}
         {!running && <span className="font-normal text-muted-foreground tabular-nums">${price.toFixed(2)}</span>}
       </button>
       {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
@@ -479,9 +481,47 @@ const STEPS: { key: Exclude<Step, "queued" | "done">; label: string }[] = [
   { key: "linkedin", label: "Finding LinkedIn" },
 ];
 
-/** Live progress (or a failed run) on a lead card. Renders nothing when idle. */
-export function EnrichProgress({ id }: { id: string }) {
+/** Where a run is: "2/4" and a one-line list of its steps for a tooltip. */
+function stepInfo(step: Step, only: readonly string[] | undefined) {
+  const steps = only
+    ? STEPS.filter((s) => only.includes(s.key) || (["crawl", "rules", "posts"].includes(step) && ["crawl", "rules", "posts"].includes(s.key)))
+    : STEPS.filter((s) => s.key !== "email" && s.key !== "linkedin");
+  const at = steps.findIndex((s) => s.key === step);
+  const n = step === "done" ? steps.length : Math.max(0, at) + 1;
+  const detail =
+    step === "queued"
+      ? "Waiting to start"
+      : steps.map((s, i) => `${step === "done" || (at >= 0 && i < at) ? "✓" : i === at ? "…" : "○"} ${s.label}`).join("  ·  ");
+  return { count: step === "queued" ? "" : `${n}/${steps.length}`, detail, label: steps[at]?.label ?? "" };
+}
+
+/** Live progress (or a failed run) on a lead card. Renders nothing when idle. `inline`: one line that never makes a row taller. */
+export function EnrichProgress({ id, inline }: { id: string; inline?: boolean }) {
   const runs = useEnrichRuns();
+  if (inline) {
+    const err = runs.errors[id];
+    if (err && !runs.running.has(id))
+      return (
+        <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          <TriangleAlert className="size-3 shrink-0 text-amber-600" />
+          <span className="truncate" data-tip={err}>
+            {friendlyError(err)}
+          </span>
+          <button type="button" className="shrink-0 underline hover:text-foreground" onClick={() => enrichRuns.dismiss(id)}>
+            Dismiss
+          </button>
+        </div>
+      );
+    // A Find email / LinkedIn run shows its progress on its own button; a full enrich gets one quiet line.
+    if (!runs.running.has(id) || runs.fields[id]?.length) return null;
+    const info = stepInfo(runs.steps[id] ?? "queued", undefined);
+    return (
+      <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground" data-tip={info.detail}>
+        <Loader2 className="size-3 shrink-0 animate-spin" />
+        <span className="truncate">Enriching… {info.count}</span>
+      </div>
+    );
+  }
   const err = runs.errors[id];
   if (err && !runs.running.has(id)) {
     return (

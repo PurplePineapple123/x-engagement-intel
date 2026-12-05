@@ -420,7 +420,8 @@ export function LeadList({
   // The order you're looking at holds still when data refreshes under you (an enrich or Find email landing):
   // it only re-sorts when you change the sort, filters or search. New people go to the end until then.
   const [order, setOrder] = useState<{ key: string; pos: Map<string, number> } | null>(null);
-  const orderKey = JSON.stringify([sort, sortAsc, filters, q, [...shown].sort(), cutoff, removedView]);
+  // A different set of people (a follower check or scan adding some) re-sorts too, so new people land in place, not at the end.
+  const orderKey = JSON.stringify([optimistic.length, sort, sortAsc, filters, q, [...shown].sort(), cutoff, removedView]);
   const sorted = useMemo(() => {
     const needle = q.toLowerCase();
     const base: (a: AudienceItem, b: AudienceItem) => number = SORTS[sort].cmp;
@@ -838,7 +839,6 @@ export function LeadList({
                       {r.ai_reason}
                     </p>
                   )}
-                  <EnrichProgress id={r.account_id} />
                 </div>
                 {/* Fit */}
                 <div role="cell" className="hidden lg:block lg:self-stretch lg:border-l lg:border-border/50 lg:px-3 lg:py-2.5" title={r.ai_reason ?? undefined}>
@@ -861,6 +861,7 @@ export function LeadList({
                 {/* Contact */}
                 <div role="cell" className="col-start-2 min-w-0 pr-3 pb-2.5 lg:col-start-auto lg:self-stretch lg:border-l lg:border-border/50 lg:py-2.5 lg:pl-3">
                   <ContactCell r={r} e={e} enrich={removedView ? undefined : enrich} />
+                  <EnrichProgress id={r.account_id} inline />
                 </div>
                 {/* Row actions */}
                 <div

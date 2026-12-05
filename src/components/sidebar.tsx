@@ -215,7 +215,7 @@ function SettingsTabs({ items, path }: { items: { href: string; label: string }[
 
 /** Search from anywhere: opens Leads filtered to the text. ⌘K or / focuses it. */
 /** Pages with their own lead table search: the top bar search would be a second box doing the same thing. */
-const hasListSearch = (path: string) => path === "/" || path === "/audience" || path.startsWith("/audience/") || path.startsWith("/posts/") || path === "/followers";
+const hasListSearch = (path: string) => path === "/" || path === "/competitors" || path === "/audience" || path.startsWith("/audience/") || path.startsWith("/posts/") || path === "/followers";
 
 function GlobalSearch() {
   const router = useRouter();

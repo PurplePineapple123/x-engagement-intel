@@ -36,6 +36,8 @@ export interface TablePost {
   author: { username: string; avatarUrl: string | null };
   /** Competitor posts: plenty of fresh replies and quotes, worth scanning. */
   highSignal?: boolean;
+  /** Competitor posts first found by the latest refresh. */
+  fresh?: boolean;
 }
 
 /** Post, tag, four X numbers, three lead numbers, the scan action. Phones get the post and the action. */
@@ -88,7 +90,17 @@ function Row({ p, remaining, tag, showAuthor }: { p: TablePost; remaining: numbe
     <div className={`group relative grid ${tag ? COLS_TAG : COLS} items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0 hover:bg-muted/40`}>
       <Link href={href} className="absolute inset-0" aria-label="Open post" />
       <div className="pointer-events-none relative flex min-w-0 items-start gap-3 [&_a]:pointer-events-auto">
-        <Thumb p={p} />
+        <span className="relative shrink-0">
+          <Thumb p={p} />
+          {p.fresh && (
+            <span
+              role="img"
+              aria-label="New"
+              data-tip="New: found by the latest refresh"
+              className="pointer-events-auto absolute -top-1 -left-1 size-3 rounded-full bg-sky-600 ring-2 ring-white"
+            />
+          )}
+        </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[12px] text-muted-foreground">
             {showAuthor && <span className="font-medium text-foreground/80">@{p.author.username} · </span>}

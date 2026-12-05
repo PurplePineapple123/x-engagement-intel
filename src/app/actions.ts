@@ -19,6 +19,8 @@ import {
   backfillPostMedia,
   markLeadsSeen,
   removeLeads,
+  refreshCompetitorPosts,
+  setCompetitorPostsDaily,
   removedLeadCount,
   restoreLeads,
   setResurfaceRemoved,
@@ -380,8 +382,21 @@ export async function addCompetitorAction(handle: string, company: string): Prom
 export async function syncCompetitorPostsAction(competitorId: number, older = false): Promise<ActionResult> {
   return run(async () => {
     const n = await syncCompetitorPosts(competitorId, { older });
-    return n ? `Loaded ${n} ${older ? "older " : ""}post${n === 1 ? "" : "s"}.` : older ? "No older posts found." : "No posts found.";
+    if (older) return n ? `Loaded ${n} older post${n === 1 ? "" : "s"}.` : "No older posts found.";
+    return n ? `${n} new post${n === 1 ? "" : "s"}.` : "No new posts.";
   });
+}
+
+/** "Refresh posts" on Competitors: every tracked account's newest posts. */
+export async function refreshCompetitorPostsAction(): Promise<ActionResult> {
+  return run(async () => {
+    const r = await refreshCompetitorPosts();
+    return r.fresh ? `${r.fresh} new post${r.fresh === 1 ? "" : "s"} from ${r.accounts} account${r.accounts === 1 ? "" : "s"}.` : "No new posts.";
+  });
+}
+
+export async function setCompetitorPostsDailyAction(on: boolean): Promise<ActionResult> {
+  return run(() => setCompetitorPostsDaily(Boolean(on)));
 }
 
 export async function renameCompetitorGroupAction(ids: number[], company: string): Promise<ActionResult> {

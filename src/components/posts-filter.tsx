@@ -43,9 +43,9 @@ export function PostsFilter({ range, from, to, sort, dir = "desc", shown, total,
   const [picking, setPicking] = useState(false);
   const close = useCallback(() => setPicking(false), []);
   return (
-    <div className={bare ? "flex min-w-0 flex-1 flex-wrap items-center gap-2" : "mb-3 flex flex-wrap items-center gap-2"}>
-      <div className="relative">
-        <div className="inline-flex overflow-hidden rounded-lg border border-border bg-card text-[13px] whitespace-nowrap">
+    <div className={bare ? "flex min-w-0 flex-1 basis-full flex-wrap items-center gap-2 lg:basis-auto" : "mb-3 flex flex-wrap items-center gap-2"}>
+      <div className="relative max-w-full">
+        <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-border bg-card text-[13px] whitespace-nowrap [scrollbar-width:none]">
           {DATE_PRESETS.map((p) =>
             p.value === "custom" ? (
               <button

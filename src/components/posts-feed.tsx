@@ -18,7 +18,12 @@ export function PostsFeed({
   emptyText,
   controls,
   footer,
+  placeholder = "Search your posts",
+  competitors = false,
 }: {
+  placeholder?: string;
+  /** Competitor posts: @author on each row, no Tag column. */
+  competitors?: boolean;
   posts: FeedPost[];
   remaining: number;
   initialQuery: string;
@@ -47,8 +52,8 @@ export function PostsFeed({
             data-list-search
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search your posts"
-            aria-label="Search your posts"
+            placeholder={placeholder}
+            aria-label={placeholder}
             className="h-8 w-full rounded-lg border border-border bg-card pr-14 pl-8 text-[13px] outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring/40"
           />
           {query ? (
@@ -66,7 +71,7 @@ export function PostsFeed({
           {shown.length} {shown.length === 1 ? "post matches" : "posts match"} &ldquo;{query.trim()}&rdquo;
         </div>
       )}
-      <PostTable posts={shown} remaining={remaining} tag empty={q ? `No posts match "${query.trim()}".` : emptyText} footer={footer} />
+      <PostTable posts={shown} remaining={remaining} tag={!competitors} showAuthor={competitors} empty={q ? `No posts match "${query.trim()}".` : emptyText} footer={footer} />
     </div>
   );
 }
