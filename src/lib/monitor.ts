@@ -1,7 +1,7 @@
 import "server-only";
 import { one, q } from "./db";
 import { gates } from "./config";
-import { activeBusiness, importEngagement, previewEngagementImport, type PostRow } from "./data";
+import { activeBusiness, dataMode, importEngagement, previewEngagementImport, syncRecentPosts, type PostRow } from "./data";
 import { estimateScoringCost, scorePost } from "./scoring";
 import { runAsUser } from "./session";
 
@@ -89,4 +89,88 @@ export async function runDueMonitors(now = new Date(), limit = 20) {
     results.push({ id: p.id, ok, note });
   }
   return results;
+}
+
+// ---------- Auto-check new posts ----------
+
+/** How many of your newest posts an hourly check asks X for (only ones newer than your latest synced post). */
+export const AUTO_CHECK_SYNC = 10;
+
+/**
+ * Hourly, for users who turned on "Auto-check new posts": syncs posts newer than the latest one already synced,
+ * then hands every new post (created since the switch went on) to auto-monitor, which scans it for leads on this
+ * same cron tick and keeps watching it like any monitored post. All reads go through the normal budget checks;
+ * running out of budget, losing the X connection or leaving live mode turns the switch off.
+ */
+export async function runDueOwnPostChecks(now = new Date(), limit = 20) {
+  const due = await q<{ id: string; since: string | null }>(
+    "SELECT id, own_auto_since AS since FROM users WHERE own_auto = 1 AND (own_auto_next_at IS NULL OR own_auto_next_at <= $1) ORDER BY own_auto_next_at NULLS FIRST LIMIT $2",
+    [now.toISOString(), limit],
+  );
+  const results: { user: string; ok: boolean; note: string }[] = [];
+  for (const u of due) {
+    // Claim it first (a little under an hour, so the next hourly tick still finds it due).
+    await q("UPDATE users SET own_auto_next_at = $2 WHERE id = $1", [u.id, new Date(now.getTime() + 55 * 60_000).toISOString()]);
+    let ok = true;
+    let keepOn = true;
+    let note: string;
+    try {
+      note = await runAsUser(u.id, async () => {
+        if ((await dataMode()) !== "live") throw new Error("Auto-check only runs in live data mode.");
+        const latest = await one<{ t: string | null }>(
+          "SELECT MAX(created_at) AS t FROM posts WHERE owner_id = $1 AND source = 'live' AND competitor_id IS NULL",
+          [u.id],
+        );
+        const synced = await syncRecentPosts(AUTO_CHECK_SYNC, latest?.t ? new Date(Date.parse(latest.t) + 1000) : undefined);
+        const since = u.since ?? now.toISOString();
+        const fresh = await q<{ id: string; monitor: number }>(
+          "SELECT id, monitor FROM posts WHERE owner_id = $1 AND source = 'live' AND competitor_id IS NULL AND auto_checked = 0 AND created_at >= $2",
+          [u.id, since],
+        );
+        let watching = 0;
+        for (const p of fresh) {
+          await q("UPDATE posts SET auto_checked = 1 WHERE id = $1", [p.id]);
+          if (p.monitor) continue;
+          try {
+            await setMonitor(p.id, u.id, true);
+            watching++;
+          } catch {
+            // Too old to monitor (X no longer returns its replies): nothing to watch.
+          }
+        }
+        return synced || watching ? `${synced} new post${synced === 1 ? "" : "s"}, ${watching} now auto-monitored.` : "No new posts.";
+      });
+    } catch (err) {
+      ok = false;
+      note = err instanceof Error ? err.message : String(err);
+      if (/budget|spending limit|usage limit|credit|not connected|sign-in|disabled|data mode|X_LIVE/i.test(note)) keepOn = false;
+    }
+    await q("UPDATE users SET own_auto = $2, own_auto_next_at = $3, own_auto_last_at = $4, own_auto_note = $5 WHERE id = $1", [
+      u.id,
+      keepOn ? 1 : 0,
+      keepOn ? new Date(now.getTime() + 55 * 60_000).toISOString() : null,
+      now.toISOString(),
+      (keepOn ? note : `Turned off: ${note}`).slice(0, 300),
+    ]);
+    results.push({ user: u.id, ok, note });
+  }
+  return results;
+}
+
+export async function ownAutoSchedule(userId: string) {
+  const r = await one<{ is_on: number; last_at: string | null; note: string | null }>(
+    "SELECT own_auto AS is_on, own_auto_last_at AS last_at, own_auto_note AS note FROM users WHERE id = $1",
+    [userId],
+  );
+  return { on: Boolean(r?.is_on), lastAt: r?.last_at ?? null, note: r?.note ?? null };
+}
+
+/** Turning it on picks up posts from now on; the first check runs on the next hourly tick. */
+export async function setOwnAuto(userId: string, on: boolean, now = new Date()) {
+  if (on)
+    await q(
+      "UPDATE users SET own_auto = 1, own_auto_since = CASE WHEN own_auto = 1 THEN own_auto_since ELSE $2 END, own_auto_next_at = NULL, own_auto_note = NULL WHERE id = $1",
+      [userId, now.toISOString()],
+    );
+  else await q("UPDATE users SET own_auto = 0, own_auto_next_at = NULL WHERE id = $1", [userId]);
 }

@@ -1576,3 +1576,21 @@ test("competitor followers: start reads the newest N, later checks find new foll
     scoring.setScorerForTests(null);
   }
 });
+
+test("auto-check new posts: on/off, picks up only posts after it was turned on, turns itself off outside live mode", async () => {
+  const mon = await import("../src/lib/monitor");
+  await mon.setOwnAuto("42", true, new Date("2026-06-01T00:00:00Z"));
+  assert.equal((await mon.ownAutoSchedule("42")).on, true);
+  // Turning it on again keeps the original start, so posts in between aren't skipped.
+  await mon.setOwnAuto("42", true, new Date("2026-07-01T00:00:00Z"));
+  const since = await m.db.one<{ s: string }>("SELECT own_auto_since AS s FROM users WHERE id = '42'");
+  assert.equal(since?.s, "2026-06-01T00:00:00.000Z");
+  // Tests run on sample data: the hourly check refuses and switches itself off with a note.
+  const r = await mon.runDueOwnPostChecks();
+  assert.equal(r.length, 1);
+  assert.equal(r[0].ok, false);
+  const s = await mon.ownAutoSchedule("42");
+  assert.equal(s.on, false);
+  assert.match(s.note ?? "", /Turned off: .*live/);
+  await mon.setOwnAuto("42", false);
+});

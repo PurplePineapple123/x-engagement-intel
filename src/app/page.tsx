@@ -7,6 +7,7 @@ import { MediaBackfill, PostsToolbar, SyncOlderButton } from "@/components/posts
 import { PostsFeed, type FeedPost } from "@/components/posts-feed";
 import { activeBusiness, dataMode, listPosts, postsMissingMedia, previewEngagementImport, syncRecentPosts } from "@/lib/data";
 import { budget } from "@/lib/costs";
+import { MONITOR, monitorDailyEstimate, ownAutoSchedule } from "@/lib/monitor";
 import { gates, env } from "@/lib/config";
 import { estimateScoringCost } from "@/lib/scoring";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
@@ -55,6 +56,10 @@ export default async function PostsPage(props: PageProps<"/">) {
     label: r.label,
     estimate: `Reads up to ${r.limit} of your posts${r.days ? ` from the ${r.label.toLowerCase()}` : ""}: ≤ $${(r.limit * (unit + X_PRICING.mediaRead)).toFixed(3)} (images included).`,
   }));
+  // Auto-check new posts: what one new post typically costs a day while it's auto-monitored, from your 5 newest posts.
+  const sample = [...(await listPosts(biz.id, mode))].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5);
+  const perDay = sample.length ? sample.reduce((s, p) => s + monitorDailyEstimate(p), 0) / sample.length : 0;
+  const auto = { ...(await ownAutoSchedule(viewer.id)), perDay, perPost: unit + X_PRICING.mediaRead, days: MONITOR.stopAfterDays };
   const blocked = mode === "live" && !gates.liveEngagement() ? "Live engagement retrieval is off (X_LIVE_ENGAGEMENT)." : null;
   const aiOn = gates.autoQualification() || demoAiOn();
   const missingMedia = mode === "live" ? await postsMissingMedia() : 0;
@@ -98,7 +103,7 @@ export default async function PostsPage(props: PageProps<"/">) {
           <Info className="size-3.5" />
         </span>
         <div className="ml-auto">
-          <PostsToolbar mode={mode} syncOptions={syncOptions} />
+          <PostsToolbar mode={mode} syncOptions={syncOptions} auto={auto} />
         </div>
       </header>
 

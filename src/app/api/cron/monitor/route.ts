@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { runDueMonitors } from "@/lib/monitor";
+import { runDueMonitors, runDueOwnPostChecks } from "@/lib/monitor";
 import { runDueFollowerChecks } from "@/lib/followers";
 import { runDueCompetitorFollowerChecks } from "@/lib/competitor-followers";
 import { runDueCompetitorPostRefreshes } from "@/lib/data";
@@ -17,6 +17,8 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
+  // Auto-check new posts first: it hands new posts to auto-monitor, which scans them in the same run.
+  const ownPosts = await runDueOwnPostChecks();
   const results = await runDueMonitors();
   // Daily follower checks ride the same hourly cron; each user's check is due once a day.
   const followers = await runDueFollowerChecks();
@@ -26,5 +28,5 @@ export async function GET(req: Request) {
   const competitorPosts = await runDueCompetitorPostRefreshes();
   // Admin model comparisons, when one is queued.
   const modelCompares = await runQueuedModelCompares();
-  return NextResponse.json({ ran: results.length, results, followers, competitorFollowers, competitorPosts, modelCompares });
+  return NextResponse.json({ ran: results.length, results, followers, competitorFollowers, competitorPosts, modelCompares, ownPosts });
 }

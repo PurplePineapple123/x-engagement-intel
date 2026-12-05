@@ -306,6 +306,15 @@ ALTER TABLE competitors ADD COLUMN IF NOT EXISTS posts_prev_synced_at TEXT;
 -- Refresh every tracked competitor's newest posts once a day (per user).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS comp_posts_daily INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS comp_posts_next_at TEXT;
+-- Auto-check new posts: hourly sync of your own posts; each new one is scanned and auto-monitored.
+-- own_auto_since = when it was turned on (only posts from then on are picked up).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS own_auto INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS own_auto_since TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS own_auto_next_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS own_auto_last_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS own_auto_note TEXT;
+-- Set once auto-check has handed a post to auto-monitor, so turning Auto off on that post sticks.
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS auto_checked INTEGER NOT NULL DEFAULT 0;
 -- Competitor followers: people seen following a tracked competitor. They become leads "via @handle".
 -- baseline = 1 for the newest followers read when tracking started (their follow date is unknown).
 CREATE TABLE IF NOT EXISTS competitor_follows (

@@ -38,7 +38,7 @@ import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type
 import { proposeEdit, proposeFromWebsite, proposeRecalibration } from "@/lib/icp-ai";
 import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
 import type { Business } from "@/lib/data";
-import { setMonitor } from "@/lib/monitor";
+import { setMonitor, setOwnAuto } from "@/lib/monitor";
 import { setFollowerDaily } from "@/lib/followers";
 import { addSuggestion, dismissSuggestion, findCompetitors, trackSuggestions, type CompetitorSuggestion } from "@/lib/competitor-ai";
 import { draftFromWebsite, finishOnboarding, firstSync, saveDraft, type FirstPost } from "@/lib/onboarding";
@@ -387,6 +387,14 @@ export async function refreshCompetitorPostsAction(): Promise<ActionResult> {
   return run(async () => {
     const r = await refreshCompetitorPosts();
     return r.fresh ? `${r.fresh} new post${r.fresh === 1 ? "" : "s"} from ${r.accounts} account${r.accounts === 1 ? "" : "s"}.` : "No new posts.";
+  });
+}
+
+export async function setOwnAutoAction(on: boolean): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireUser();
+    await setOwnAuto(u.id, Boolean(on));
+    revalidatePath("/");
   });
 }
 
