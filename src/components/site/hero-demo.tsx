@@ -5,10 +5,10 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { LEADS, POST } from "./data";
 import { Stage } from "./brand";
-import { Frame, LeadRow, PostCard, QuickView, Rail, TableHead, TopBar } from "./parts";
+import { Frame, LeadRow, PostCard, QuickView, Rail, TableHead, TopBar, type EnrichStage } from "./parts";
 
 /** Steps of the loop, in ms from its start. */
-const T = { engage: 700, scan: 2600, rows: 3000, rowGap: 520, done: 6400, open: 7200, end: 13500 };
+const T = { engage: 700, scan: 2600, rows: 3000, rowGap: 520, done: 6400, open: 7200, hover: 8300, press: 8900, finding: 9150, found: 10900, end: 15500 };
 
 /**
  * The homepage's live product view: a post collects engagement, a scan finds and qualifies the
@@ -40,6 +40,7 @@ export function HeroDemo() {
   const shown = t < T.rows ? 0 : Math.min(LEADS.length, 1 + Math.floor((t - T.rows) / T.rowGap));
   const found = t < T.scan ? 0 : t >= T.done ? 46 : Math.min(45, Math.round(46 * ((t - T.scan) / (T.done - T.scan))));
   const open = t >= T.open;
+  const enrich: EnrichStage = t >= T.found ? "found" : t >= T.finding ? "finding" : t >= T.press ? "press" : t >= T.hover ? "hover" : "idle";
 
   const strip =
     t < T.scan ? null : t < T.done ? (
@@ -73,7 +74,7 @@ export function HeroDemo() {
               <div className={cn("overflow-hidden rounded-lg border border-border bg-card transition-opacity duration-300", shown ? "opacity-100" : "opacity-0")}>
                 <TableHead />
                 {LEADS.slice(0, shown).map((r, i) => (
-                  <LeadRow key={r.id} r={r} active={open && i === 0} hidePill={t < T.rows + i * T.rowGap + 260} className="animate-[site-row_0.45s_cubic-bezier(0.2,0.7,0.2,1)]" />
+                  <LeadRow key={r.id} r={i === 0 && enrich !== "found" ? { ...r, email: undefined } : r} active={open && i === 0} hidePill={t < T.rows + i * T.rowGap + 260} className="animate-[site-row_0.45s_cubic-bezier(0.2,0.7,0.2,1)]" />
                 ))}
               </div>
             </div>
@@ -85,7 +86,7 @@ export function HeroDemo() {
               open ? "translate-x-0" : "translate-x-[105%]",
             )}
           >
-            <QuickView r={LEADS[0]} className="h-full" />
+            <QuickView r={LEADS[0]} enrich={enrich} className="h-full" />
           </div>
         </div>
       </div>
@@ -103,10 +104,10 @@ export function Hero({ cta }: { cta: React.ReactNode }) {
         <h1 className="mx-auto max-w-[900px] text-[48px] leading-[1] font-semibold tracking-[-0.04em] text-balance sm:text-[88px]">
           Find customers in your <span className="text-[var(--brand)]">X posts</span>
         </h1>
-        <p className="mx-auto mt-6 max-w-[780px] text-[17px] leading-relaxed text-pretty text-muted-foreground sm:text-[22px]">
-          Everyone who likes, replies, reposts or follows you, checked against your ideal customer. You get the short list worth contacting.
+        <p className="mx-auto mt-5 max-w-[640px] text-[18px] leading-snug text-pretty text-muted-foreground sm:text-[22px]">
+          See everyone who likes, replies or follows, and which of them could actually buy from you.
         </p>
-        <div className="mt-9 flex flex-wrap items-center justify-center gap-2">{cta}</div>
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-2">{cta}</div>
       </div>
       <div className="mx-auto mt-12 max-w-[1320px] px-2 sm:mt-16 sm:px-6">
         <Stage className="px-3 pt-4 sm:px-12 sm:pt-12">

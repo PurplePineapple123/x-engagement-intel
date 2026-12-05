@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, Crosshair, ExternalLink, FileText, Heart, Mail, MessageCircle, Quote, Repeat2, Search, Settings, Sparkles, UserCheck, UserPlus, Users } from "lucide-react";
+import { Check, ChevronDown, Copy, Crosshair, ExternalLink, FileText, Heart, Loader2, Mail, MessageCircle, MousePointer2, Quote, Repeat2, Search, Settings, Sparkles, UserCheck, UserPlus, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
 import { XLogo } from "@/components/brand";
@@ -229,7 +229,10 @@ function Count({ icon: Icon, n, label }: { icon: typeof Heart; n: number; label:
 }
 
 /** The quick-view side panel for one lead, as in lead-drawer.tsx. */
-export function QuickView({ r, className }: { r: SampleLead; className?: string }) {
+/** Where the quick view's email lookup is: not run, cursor on the button, clicked, searching, found. */
+export type EnrichStage = "idle" | "hover" | "press" | "finding" | "found";
+
+export function QuickView({ r, enrich = "found", className }: { r: SampleLead; enrich?: EnrichStage; className?: string }) {
   return (
     <div className={cn("flex flex-col bg-card", className)}>
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-3 text-xs text-muted-foreground">
@@ -261,7 +264,50 @@ export function QuickView({ r, className }: { r: SampleLead; className?: string 
             {r.site && <span className="text-muted-foreground"> · {r.site}</span>}
           </dd>
           <dt className="text-xs text-muted-foreground">Email</dt>
-          <dd className="truncate">{r.email ? <span className="font-medium">{r.email}</span> : <span className="text-xs text-muted-foreground">Not looked up</span>}</dd>
+          <dd className="relative flex min-h-7 min-w-0 items-center">
+            {enrich === "found" ? (
+              <span className="inline-flex h-7 max-w-full animate-[site-pop_0.45s_cubic-bezier(0.34,1.56,0.64,1)] items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-900">
+                <Mail className="size-3 shrink-0" />
+                <span className="truncate">{r.email}</span>
+                <Copy className="size-3 shrink-0 opacity-50" />
+              </span>
+            ) : (
+              <span
+                className={cn(
+                  "relative inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all duration-150",
+                  enrich === "press" ? "scale-95 border-[var(--brand)] bg-[var(--brand-soft)]" : enrich === "hover" ? "border-foreground/25 bg-muted" : "border-border bg-card",
+                )}
+              >
+                {enrich === "finding" ? <Loader2 className="size-3 animate-spin text-[var(--brand)]" /> : <Mail className="size-3 text-muted-foreground" />}
+                {enrich === "finding" ? "Finding email…" : "Find email"}
+                {enrich !== "finding" && <span className="font-normal text-muted-foreground tabular-nums">$0.05</span>}
+                {/* The pointer that clicks it. */}
+                <MousePointer2
+                  className={cn(
+                    "pointer-events-none absolute top-[60%] left-[70%] size-5 fill-foreground stroke-white transition-all duration-500 ease-out",
+                    enrich === "hover" || enrich === "press" ? "translate-x-0 translate-y-0 opacity-100" : "translate-x-10 translate-y-8 opacity-0",
+                    enrich === "press" && "scale-90",
+                  )}
+                  strokeWidth={1.5}
+                />
+              </span>
+            )}
+          </dd>
+          <dt className="text-xs text-muted-foreground">LinkedIn</dt>
+          <dd className="flex min-h-7 items-center">
+            {enrich === "found" ? (
+              <span className="inline-flex h-7 animate-[site-pop_0.45s_cubic-bezier(0.34,1.56,0.64,1)_0.15s_both] items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium">
+                <span className="grid size-3.5 place-items-center rounded-[3px] bg-[#0A66C2] text-[8px] font-bold text-white">in</span>
+                /in/{r.username}
+              </span>
+            ) : enrich === "finding" ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" /> Checking their profile…
+              </span>
+            ) : (
+              <span className="text-xs text-muted-foreground">Not looked up</span>
+            )}
+          </dd>
         </dl>
       </section>
       <section className="flex-1 border-t border-border bg-muted/20 px-5 pt-3 pb-4">
@@ -294,7 +340,7 @@ export function QuickView({ r, className }: { r: SampleLead; className?: string 
           <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-[13px] font-medium">
             <MessageCircle className="size-3.5" /> DM
           </span>
-          <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-[13px] font-medium">
+          <span className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-[13px] font-medium transition-opacity duration-300", enrich !== "found" && "opacity-35")}>
             <Mail className="size-3.5" /> Email
           </span>
         </div>
