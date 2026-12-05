@@ -10,13 +10,11 @@ import { Frame, LeadRow, PostCard, QuickView, Rail, TableHead, TopBar } from "./
 /** Steps of the loop, in ms from its start. */
 const T = { engage: 700, scan: 2600, rows: 3000, rowGap: 520, done: 6400, open: 7200, end: 13500 };
 
-export const STEPS = ["You post on X", "People like, reply, repost and follow", "Each one is checked against your ideal customer", "You get a list of warm leads to contact"];
-
 /**
  * The homepage's live product view: a post collects engagement, a scan finds and qualifies the
  * people, and the top lead opens in the quick view. Loops while on screen; static for reduced motion.
  */
-export function HeroDemo({ onStep }: { onStep?: (i: number) => void }) {
+export function HeroDemo() {
   const [t, setT] = useState(T.end - 1);
 
   useEffect(() => {
@@ -30,9 +28,6 @@ export function HeroDemo({ onStep }: { onStep?: (i: number) => void }) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, []);
-
-  const step = t < T.engage ? 0 : t < T.scan ? 1 : t < T.done ? 2 : 3;
-  useEffect(() => onStep?.(step), [step, onStep]);
 
   const ease = (x: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
   const e = ease((t - T.engage) / (T.scan - T.engage));
@@ -98,51 +93,25 @@ export function HeroDemo({ onStep }: { onStep?: (i: number) => void }) {
   );
 }
 
-/** Headline, call to action and the four steps, which light up in time with the product view below. */
+/** Centered headline and call to action, with the live product view below. */
 export function Hero({ cta }: { cta: React.ReactNode }) {
-  const [step, setStep] = useState(3);
   return (
     <section className="relative isolate">
-      <div aria-hidden className="absolute inset-x-0 -top-14 -z-10 h-[760px]" style={{ background: "radial-gradient(55% 70% at 85% 0%, var(--brand-soft) 0%, transparent 70%), radial-gradient(40% 50% at 5% 10%, var(--brand-soft) 0%, transparent 70%)" }} />
-      <div aria-hidden className="site-grid absolute inset-x-0 -top-14 -z-10 h-[760px] [mask-image:radial-gradient(70%_80%_at_70%_0%,black,transparent_75%)]" />
-      <div className="mx-auto max-w-[1200px] px-4 pt-10 sm:px-8 sm:pt-16">
-      <div className="grid items-end gap-10 lg:grid-cols-[1.15fr_1fr] lg:gap-16">
-        <div>
-          <h1 className="text-[44px] leading-[1.02] font-semibold tracking-[-0.035em] text-balance sm:text-[60px]">
-            Find customers in your <span className="text-[var(--brand)]">X posts</span>
-          </h1>
-          <p className="mt-5 max-w-[520px] text-[17px] leading-relaxed text-pretty text-muted-foreground">
-            Everyone who likes, replies, reposts or follows you, checked against your ideal customer. You get the short list worth contacting.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-2">{cta}</div>
-        </div>
-        <ol className="overflow-hidden rounded-xl border border-border bg-card text-[14px] shadow-[0_12px_32px_-16px_rgb(0_0_0/0.18)]">
-          {STEPS.map((s, i) => (
-            <li
-              key={s}
-              className={cn(
-                "flex items-center gap-3 border-b border-border/70 px-4 py-3 transition-colors duration-300 last:border-b-0",
-                i === step ? "bg-[var(--brand-soft)] text-foreground shadow-[inset_2px_0_0_var(--brand)]" : i < step ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
-              <span
-                className={cn(
-                  "grid size-5 shrink-0 place-items-center rounded-md border text-[11px] font-semibold tabular-nums transition-colors duration-300",
-                  i < step ? "border-[var(--brand)] bg-[var(--brand)] text-white" : i === step ? "border-[var(--brand)] text-[var(--brand)]" : "border-border",
-                )}
-              >
-                {i < step ? <Check className="size-3" strokeWidth={3} /> : i + 1}
-              </span>
-              <span className={cn(i === step && "font-medium")}>{s}</span>
-            </li>
-          ))}
-        </ol>
+      <div aria-hidden className="absolute inset-x-0 -top-14 -z-10 h-[760px]" style={{ background: "radial-gradient(60% 70% at 50% 0%, var(--brand-soft) 0%, transparent 75%)" }} />
+      <div aria-hidden className="site-grid absolute inset-x-0 -top-14 -z-10 h-[760px] [mask-image:radial-gradient(60%_75%_at_50%_0%,black,transparent_80%)]" />
+      <div className="mx-auto max-w-[1000px] px-4 pt-14 text-center sm:px-8 sm:pt-24">
+        <h1 className="mx-auto max-w-[900px] text-[48px] leading-[1] font-semibold tracking-[-0.04em] text-balance sm:text-[88px]">
+          Find customers in your <span className="text-[var(--brand)]">X posts</span>
+        </h1>
+        <p className="mx-auto mt-6 max-w-[600px] text-[17px] leading-relaxed text-pretty text-muted-foreground sm:text-[19px]">
+          Everyone who likes, replies, reposts or follows you, checked against your ideal customer. You get the short list worth contacting.
+        </p>
+        <div className="mt-9 flex flex-wrap items-center justify-center gap-2">{cta}</div>
       </div>
-      </div>
-      <div className="mx-auto mt-10 max-w-[1320px] px-2 sm:mt-14 sm:px-6">
+      <div className="mx-auto mt-12 max-w-[1320px] px-2 sm:mt-16 sm:px-6">
         <Stage className="px-3 pt-4 sm:px-12 sm:pt-12">
           <div className="-mb-6 sm:-mb-8">
-            <HeroDemo onStep={setStep} />
+            <HeroDemo />
           </div>
         </Stage>
       </div>
