@@ -38,6 +38,7 @@ import {
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
 import { estimateScoringCost } from "@/lib/scoring";
+import { scoringBrandCount } from "@/lib/brands";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
 import type { PostRow } from "@/lib/data";
 
@@ -107,19 +108,21 @@ export default async function CompetitorsPage(
 
   const fwUnit = mode === "live" ? X_PRICING.followerRead : 0;
   const fwAi = scoringAvailableHere(aiOn, mode);
+  const brands = await scoringBrandCount();
   const fwDaily = estimateCompetitorFollowers({
     cap: COMPETITOR_FOLLOWERS.capDefault,
     unit: fwUnit,
     ai: fwAi,
+    brands,
   });
   const fwStarts = COMPETITOR_FOLLOWERS.startOptions.map((size) => ({
     size,
-    cost: estimateCompetitorFollowers({ start: size, cap: size, unit: fwUnit, ai: fwAi }).worst,
+    cost: estimateCompetitorFollowers({ start: size, cap: size, unit: fwUnit, ai: fwAi, brands }).worst,
   }));
   const fwCheck = {
     typical: fwDaily.typical,
     perMonth: fwDaily.perMonth ?? 0,
-    worstByCap: Object.fromEntries(COMPETITOR_FOLLOWERS.capOptions.map((c) => [c, estimateCompetitorFollowers({ cap: c, unit: fwUnit, ai: fwAi }).worst])),
+    worstByCap: Object.fromEntries(COMPETITOR_FOLLOWERS.capOptions.map((c) => [c, estimateCompetitorFollowers({ cap: c, unit: fwUnit, ai: fwAi, brands }).worst])),
   };
   const fwScopeOk =
     mode !== "live" || hasFollowsScope((await getConnection())?.scopes);
@@ -286,7 +289,7 @@ export default async function CompetitorsPage(
                   monitor: Boolean(p.monitor),
                   source: p.source,
                   estimate: est,
-                  aiEstimate: aiOn ? estimateScoringCost(people) : null,
+                  aiEstimate: aiOn ? estimateScoringCost(people) * brands : null,
                   blockedReason: p.source === "live" ? blocked : null,
                   author: { username: p.comp_username ?? "competitor", avatarUrl: p.comp_avatar ?? null },
                   highSignal: highSignal(p),

@@ -33,14 +33,17 @@ export function BusinessForm({
   active,
   stats,
   aiOn,
+  startNew = false,
 }: {
   businesses: Business[];
   active: Business;
   stats: Record<number, IcpStats>;
   aiOn: boolean;
+  /** Open on a blank new business (the brand switcher's "Add a business"). */
+  startNew?: boolean;
 }) {
   const [editingId, setEditingId] = useState<number | null>(active.id);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startNew);
   const known = useRef(new Set(businesses.map((b) => b.id)));
   // After a new business is saved, switch to it so a second Save doesn't create another.
   useEffect(() => {

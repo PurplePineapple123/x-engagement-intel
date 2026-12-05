@@ -1,7 +1,7 @@
 import "server-only";
 import { one, q } from "./db";
-import { activeBusiness, importEngagement } from "./data";
-import { scorePost } from "./scoring";
+import { importEngagement } from "./data";
+import { scorePostAllBrands } from "./brands";
 import { gates } from "./config";
 import { demoAiOn } from "./demo-ai";
 import type { EngagementType } from "./platforms/types";
@@ -96,7 +96,7 @@ export async function runScan(postId: string) {
     });
     if (gates.autoQualification() || demoAiOn()) {
       await q("UPDATE post_scans SET step = 'scoring' WHERE post_id = $1", [postId]);
-      await scorePost(postId, await activeBusiness(), {
+      await scorePostAllBrands(postId, {
         onProgress: (done, total) => q("UPDATE post_scans SET scored = $2, to_score = $3 WHERE post_id = $1", [postId, done, total]).then(() => undefined),
       });
     }

@@ -34,7 +34,8 @@ import { setCompetitorFollowerDaily } from "@/lib/competitor-followers";
 import { OLDER_PAGE, SYNC_RANGES, type SyncRange } from "@/lib/sync-ranges";
 import { q } from "@/lib/db";
 import { requireUser } from "@/lib/session";
-import { previewIcp, rescoreBusiness, scorePost, setUserVerdict, type Flip, type Verdict } from "@/lib/scoring";
+import { scorePostAllBrands } from "@/lib/brands";
+import { previewIcp, rescoreBusiness, setUserVerdict, type Flip, type Verdict } from "@/lib/scoring";
 import { proposeEdit, proposeFromWebsite, proposeRecalibration } from "@/lib/icp-ai";
 import { ICP_FIELDS, type IcpFields, type IcpProposal } from "@/lib/icp-fields";
 import type { Business } from "@/lib/data";
@@ -92,7 +93,7 @@ export async function checkPostAction(url: string): Promise<{ ok: true; id: stri
 export async function scorePostAction(postId: string, rescore = false): Promise<ActionResult> {
   return run(async () => {
     await assertOwnPost(postId);
-    const s = await scorePost(postId, await activeBusiness(), { rescore });
+    const s = await scorePostAllBrands(postId, { rescore });
     return `Scored ${s.scored} people ($${s.costUsd.toFixed(3)}).`;
   });
 }

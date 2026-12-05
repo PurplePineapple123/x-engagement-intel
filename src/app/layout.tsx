@@ -5,6 +5,7 @@ import { Inter } from "next/font/google";
 import { AppShell } from "@/components/sidebar";
 import { NavTracker } from "@/components/back-link";
 import { activeBusiness, dataMode, leadsSeenAt, newLeadCount } from "@/lib/data";
+import { brandSummaries } from "@/lib/brands";
 import { budget } from "@/lib/costs";
 import { currentUser } from "@/lib/session";
 import { followerRun } from "@/lib/followers";
@@ -38,7 +39,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     );
   }
   const [mode, b, biz, run, seen] = await Promise.all([dataMode(), budget(), activeBusiness(), followerRun(user.id), leadsSeenAt()]);
-  const newLeads = await newLeadCount(seen, mode, biz.id);
+  const [newLeads, brands] = await Promise.all([newLeadCount(seen, mode, biz.id), brandSummaries(user.id, mode)]);
   const checkCost = (env.appOwner() && user.is_admin ? X_PRICING.ownedRead : X_PRICING.postRead) + X_PRICING.mediaRead;
   return (
     <html lang="en" className={`h-full antialiased ${inter.variable}`}>
@@ -46,6 +47,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <AppShell
           mode={mode}
           businessName={biz.name}
+          brands={brands}
           budget={b}
           newLeads={newLeads}
           followerRun={run}

@@ -3,6 +3,8 @@ import { decodeEntities } from "@/lib/web";
 import Link from "next/link";
 import { activeBusiness, audience, dataMode, freshConfig, listCompetitorPosts, listPosts, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
+import { catchUpState } from "@/lib/brands";
+import { BrandCatchUp } from "@/components/brand-catch-up";
 import { currentUser } from "@/lib/session";
 import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 
@@ -14,6 +16,7 @@ export default async function AudiencePage({ searchParams }: PageProps<"/audienc
   const rows = await audience({ businessId: biz.id, mode });
   const removed = await removedSummary(mode);
   const me = await currentUser();
+  const catchUp = me ? await catchUpState(me.id, biz, mode) : null;
   const scanned = [...(await listPosts(biz.id, mode)), ...(await listCompetitorPosts(biz.id, { mode }))].filter((p) => p.engagement_fetched_at);
   const postMeta = Object.fromEntries(
     scanned.map((p) => [
@@ -41,7 +44,9 @@ export default async function AudiencePage({ searchParams }: PageProps<"/audienc
       clearNewOnLeave
       initialQuery={q}
       intro={
-        removed.reengaged > 0 && (
+        <>
+          {catchUp && <BrandCatchUp state={catchUp} />}
+          {removed.reengaged > 0 && (
           <Link
             href="/audience/removed"
             className="mb-3 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-200 ring-inset hover:bg-amber-100/70"
@@ -50,7 +55,8 @@ export default async function AudiencePage({ searchParams }: PageProps<"/audienc
             {removed.reengaged} {removed.reengaged === 1 ? "person you archived has" : "people you archived have"} replied or quoted you again.
             <span className="ml-auto font-medium">Review</span>
           </Link>
-        )
+          )}
+        </>
       }
       items={rows}
       postLabels={postLabels}

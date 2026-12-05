@@ -603,6 +603,15 @@ export interface CompetitorFollow {
 
 // ---------- audience review ----------
 
+export interface OtherFit {
+  id: number;
+  name: string;
+  verdict: "qualified" | "maybe" | "not";
+  score: number | null;
+  reason: string | null;
+  corrected: boolean;
+}
+
 export interface AudienceRow {
   account_id: string;
   username: string;
@@ -646,6 +655,8 @@ export interface AudienceRow {
   found_at: string | null;
   /** When the app last found a new engagement from them (a later post, or a reply after a like). */
   last_found_at: string | null;
+  /** How each of your other businesses rates them (null when none has scored them). */
+  other_fits?: OtherFit[] | null;
   /** When you last opened this lead (quick view or person page); clears New for anything found before it. */
   viewed_at?: string | null;
   /** Set when the person removed this lead. */
@@ -721,7 +732,12 @@ export async function audience(opts: {
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'conversation') AS conversations,
        (SELECT COUNT(*)::int FROM outcomes o WHERE o.account_id = a.id AND o.business_id = $2 AND o.kind = 'opportunity') AS opportunities,
        rl.removed_at, (rl.account_id IS NOT NULL AND ${REENGAGED_SQL("a.id", "$4", "rl.removed_at")})::int AS reengaged,
-       lv.seen_at AS viewed_at
+       lv.seen_at AS viewed_at,
+       -- How the other businesses rate this person (several brands share one audience).
+       (SELECT jsonb_agg(jsonb_build_object('id', ob.id, 'name', ob.name, 'verdict', COALESCE(os.user_verdict, os.verdict), 'score', os.score,
+            'reason', os.reason, 'corrected', os.user_verdict IS NOT NULL) ORDER BY ob.id)
+          FROM ai_scores os JOIN businesses ob ON ob.id = os.business_id AND ob.owner_id = $4
+          WHERE os.account_id = a.id AND os.business_id <> $2) AS other_fits
      FROM accounts a
      LEFT JOIN (engagements e JOIN posts mine ON mine.id = e.post_id AND mine.owner_id = $4) ON e.account_id = a.id
      LEFT JOIN follows f ON f.account_id = a.id AND f.owner_id = $4

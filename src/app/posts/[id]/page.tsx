@@ -7,6 +7,7 @@ import { LeadList } from "@/components/lead-list";
 import { AnalyzeButton } from "@/components/analyze-button";
 import { ScoreMenu } from "@/components/score-button";
 import { estimateScoringCost, scoreSummary } from "@/lib/scoring";
+import { scoringBrandCount } from "@/lib/brands";
 import { activeBusiness, audience, competitorLikesReadable, freshConfig, getPost, previewEngagementImport, removedSummary } from "@/lib/data";
 import { budget } from "@/lib/costs";
 import { gates } from "@/lib/config";
@@ -25,6 +26,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
   const { id } = await props.params;
   const postId = decodeURIComponent(id);
   const biz = await activeBusiness();
+  const brands = await scoringBrandCount();
   const post = await getPost(postId, biz.id);
   if (!post) notFound();
   const rows = await audience({ businessId: biz.id, postId, mode: post.source });
@@ -98,7 +100,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
                 postId={post.id}
                 unscored={summary.unscored + summary.returning}
                 returning={summary.returning}
-                estimate={estimateScoringCost(summary.unscored + summary.returning)}
+                estimate={estimateScoringCost(summary.unscored + summary.returning) * brands}
                 scoredAny={scoredAny}
               />
             )}
@@ -107,7 +109,7 @@ export default async function PostAudiencePage(props: PageProps<"/posts/[id]">) 
               analysed={analysed}
               mode={post.source}
               estimate={estimate}
-              aiEstimate={aiOn ? estimateScoringCost(expectedPeople) : null}
+              aiEstimate={aiOn ? estimateScoringCost(expectedPeople) * brands : null}
               remaining={remaining}
               blockedReason={blockedReason}
               hideReview

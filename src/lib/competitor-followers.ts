@@ -1,8 +1,9 @@
 import "server-only";
 import { one, q, tx } from "./db";
 import { SQL_NOW } from "./schema";
-import { activeBusiness, dataMode, source, upsertAccount, type DataMode } from "./data";
-import { competitorFollowersToScore, estimateScoringCost, scoreCompetitorFollowers, scoringAvailable } from "./scoring";
+import { dataMode, source, upsertAccount, type DataMode } from "./data";
+import { competitorFollowersToScore, estimateScoringCost, scoringAvailable } from "./scoring";
+import { scoreCompetitorFollowersAllBrands } from "./brands";
 import { snapshotBalance } from "./platforms/x/balance";
 import { X_PRICING } from "./platforms/x/pricing";
 import { requireUser, runAsUser } from "./session";
@@ -122,8 +123,8 @@ export async function competitorFollowerStatus(competitorId: number, businessId:
  * Cost shown before reading. Starting: exactly `start` follower reads plus scoring them. A daily check: a quiet
  * day reads one page of 20; the most it can read is the cap.
  */
-export function estimateCompetitorFollowers(args: { start?: number; cap: number; unit: number; ai: boolean }) {
-  const scoring = (n: number) => (args.ai ? estimateScoringCost(n) : 0);
+export function estimateCompetitorFollowers(args: { start?: number; cap: number; unit: number; ai: boolean; brands?: number }) {
+  const scoring = (n: number) => (args.ai ? estimateScoringCost(n) * (args.brands ?? 1) : 0);
   if (args.start) {
     const x = args.start * args.unit;
     return { typical: x + scoring(args.start), worst: x + scoring(args.start) };
@@ -191,8 +192,7 @@ export async function checkCompetitorFollowers(
 
   let scored = 0;
   if (scoringAvailable()) {
-    const biz = await activeBusiness();
-    scored = (await scoreCompetitorFollowers(owner, biz, mode, c.id)).scored;
+    scored = (await scoreCompetitorFollowersAllBrands(owner, mode, c.id)).scored;
   }
   const note = first ? `Started with their newest ${read}.` : capped ? `${added} new; stopped at the cap of ${cap}.` : `${added} new.`;
   await q(

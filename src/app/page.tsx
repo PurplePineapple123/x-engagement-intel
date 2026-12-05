@@ -10,6 +10,7 @@ import { budget } from "@/lib/costs";
 import { MONITOR, monitorDailyEstimate, ownAutoSchedule } from "@/lib/monitor";
 import { gates, env } from "@/lib/config";
 import { estimateScoringCost } from "@/lib/scoring";
+import { scoringBrandCount } from "@/lib/brands";
 import { X_PRICING } from "@/lib/platforms/x/pricing";
 import { currentUser } from "@/lib/session";
 import { Landing } from "@/components/landing";
@@ -42,6 +43,7 @@ export default async function PostsPage(props: PageProps<"/">) {
   const { sort, dir } = postSort(sp);
   const mode = await dataMode();
   const biz = await activeBusiness();
+  const brands = await scoringBrandCount();
   let posts = await listPosts(biz.id, mode);
   if (mode === "synthetic" && posts.length === 0) {
     await syncRecentPosts(20); // first run: load synthetic fixtures
@@ -88,7 +90,7 @@ export default async function PostsPage(props: PageProps<"/">) {
       monitor: Boolean(p.monitor),
       source: p.source,
       estimate: est,
-      aiEstimate: aiOn ? estimateScoringCost(people) : null,
+      aiEstimate: aiOn ? estimateScoringCost(people) * brands : null,
       blockedReason: p.source === "live" ? blocked : null,
       author,
     };

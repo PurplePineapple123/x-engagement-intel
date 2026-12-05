@@ -12,6 +12,7 @@ import { ContactRows, ReachBar } from "./reach";
 import { PersonTrail } from "./person-trail";
 import type { TweetAuthor } from "./tweet";
 import { Kbd, OpenOnX, VerdictMenu, type Verdict } from "./verdict";
+import { OtherFitsList } from "./other-fits";
 import { RichText } from "./x-post-card";
 
 type TrailData = { person: Person; owner: TweetAuthor } | { error: string };
@@ -150,6 +151,7 @@ export function LeadDrawer({
               <span>{r.ai_reason}</span>
             </p>
           )}
+          <OtherFitsList fits={r.other_fits} />
           <EnrichProgress id={r.account_id} />
           <ContactRows r={r} e={enrichment?.status === "error" ? null : enrichment} config={enrich} />
           {enrichment?.status === "error" && <EnrichmentResult id={r.account_id} e={enrichment} config={enrich} />}

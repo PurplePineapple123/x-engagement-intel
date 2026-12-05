@@ -455,6 +455,10 @@ UPDATE users u SET onboarded_at = u.created_at WHERE u.onboarded_at IS NULL AND 
   EXISTS (SELECT 1 FROM posts p WHERE p.owner_id = u.id)
   OR EXISTS (SELECT 1 FROM businesses b WHERE b.owner_id = u.id AND b.icp IS NOT NULL AND b.icp <> ''));
 
+-- Catching a business up on leads it has no verdict for yet (brand switcher banner): when the run started, and its error.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS score_run_at TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS score_run_error TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_eng_post ON engagements(post_id);
 CREATE INDEX IF NOT EXISTS idx_eng_account ON engagements(account_id);
 CREATE INDEX IF NOT EXISTS idx_calls_post ON api_calls(post_id);

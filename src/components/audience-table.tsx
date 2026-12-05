@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { cn, compact } from "@/lib/utils";
+import type { OtherFit } from "@/lib/data";
 import { outcomeAction, setReviewAction, userVerdictAction } from "@/app/actions";
 
 export interface AudienceItem {
@@ -35,6 +36,8 @@ export interface AudienceItem {
   removed_at?: string | null;
   reengaged?: number;
   writes?: { type: string; text: string; id: string | null; post: string }[] | null;
+  /** How each of your other businesses rates them. */
+  other_fits?: OtherFit[] | null;
   account_id: string;
   username: string;
   name: string | null;

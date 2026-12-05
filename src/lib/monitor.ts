@@ -1,8 +1,9 @@
 import "server-only";
 import { one, q } from "./db";
 import { gates } from "./config";
-import { activeBusiness, dataMode, importEngagement, previewEngagementImport, syncRecentPosts, type PostRow } from "./data";
-import { estimateScoringCost, scorePost } from "./scoring";
+import { dataMode, importEngagement, previewEngagementImport, syncRecentPosts, type PostRow } from "./data";
+import { estimateScoringCost } from "./scoring";
+import { scorePostAllBrands } from "./brands";
 import { runAsUser } from "./session";
 
 /**
@@ -69,7 +70,7 @@ export async function runDueMonitors(now = new Date(), limit = 20) {
       note = await runAsUser(p.owner_id, async () => {
         const n = await importEngagement(p.id);
         if (!gates.autoQualification()) return `Scanned: ${n} engagement records.`;
-        const s = await scorePost(p.id, await activeBusiness());
+        const s = await scorePostAllBrands(p.id);
         return `Scanned: ${n} engagement records, scored ${s.scored} new.`;
       });
     } catch (err) {

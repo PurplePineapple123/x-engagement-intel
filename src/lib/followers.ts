@@ -3,7 +3,8 @@ import { one, q, tx } from "./db";
 import { SQL_NOW } from "./schema";
 import { env } from "./config";
 import { activeBusiness, dataMode, source, upsertAccount, type DataMode } from "./data";
-import { estimateScoringCost, followersToScore, scoreFollowers, scoringAvailable } from "./scoring";
+import { estimateScoringCost, followersToScore, scoringAvailable } from "./scoring";
+import { scoreFollowersAllBrands } from "./brands";
 import { snapshotBalance } from "./platforms/x/balance";
 import { X_PRICING } from "./platforms/x/pricing";
 import { hasFollowsScope } from "./platforms/x/live";
@@ -112,8 +113,8 @@ export async function followerStatus(businessId: number): Promise<FollowerStatus
  * Cost shown before a check. First check: exactly `limit` follower reads plus scoring them.
  * Later checks: a quiet day reads one small page; `worst` is the hard cap of a check.
  */
-export function estimateFollowerCheck(args: { first: boolean; limit: number; unit: number; ai: boolean }) {
-  const scoring = (n: number) => (args.ai ? estimateScoringCost(n) : 0);
+export function estimateFollowerCheck(args: { first: boolean; limit: number; unit: number; ai: boolean; brands?: number }) {
+  const scoring = (n: number) => (args.ai ? estimateScoringCost(n) * (args.brands ?? 1) : 0);
   if (args.first) {
     const x = args.limit * args.unit;
     const ai = scoring(args.limit);
@@ -178,7 +179,7 @@ export async function checkFollowers(opts: { limit?: number; onProgress?: Progre
   if (scoringAvailable()) {
     const biz = await activeBusiness();
     await progress("scoring", 0, (await followersToScore(owner, biz.id, mode)).length);
-    const s = await scoreFollowers(owner, biz, mode);
+    const s = await scoreFollowersAllBrands(owner, mode);
     scored = s.scored;
     aiCost = s.costUsd;
   }
@@ -259,7 +260,7 @@ export async function runFollowerJob(owner: string, kind: "check" | "score", lim
       const mode = await dataMode();
       const biz = await activeBusiness();
       await runProgress(owner)("scoring", 0, (await followersToScore(owner, biz.id, mode)).length);
-      await scoreFollowers(owner, biz, mode);
+      await scoreFollowersAllBrands(owner, mode);
     }
     await finishFollowerRun(owner, null);
   } catch (err) {

@@ -11,10 +11,14 @@ import { runLabel, useFollowerRun } from "./follower-run";
 import { Popover } from "./ui/popover";
 import { FastTooltips } from "./ui/tooltips";
 import type { FollowerRun } from "@/lib/followers";
+import type { BrandSummary } from "@/lib/brands";
+import { BrandSwitcher } from "./brand-switcher";
 
 type ShellProps = {
   mode: "live" | "synthetic";
   businessName: string;
+  /** Every business, for the brand switcher in the top bar. */
+  brands: BrandSummary[];
   budget: { limit: number; spent: number; remaining: number };
   /** People found since the last "Mark all seen", minus Not a fit (shown on Leads). */
   newLeads?: number;
@@ -133,6 +137,7 @@ export function AppShell(props: ShellProps) {
               {badge} new
             </Link>
           )}
+          <BrandSwitcher brands={props.brands} />
           <GlobalSearch />
           <div className="ml-auto flex items-center gap-2">
             {props.mode === "synthetic" && (

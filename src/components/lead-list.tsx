@@ -10,6 +10,7 @@ import { control } from "@/components/ui/control";
 import { Popover } from "@/components/ui/popover";
 import { markLeadsSeenAction, removeLeadsAction, restoreLeadsAction, userVerdictAction } from "@/app/actions";
 import type { AudienceItem } from "./audience-table";
+import { OtherFitMarks } from "./other-fits";
 import { decodeEntities, domainOf, tweetText, websiteFor } from "@/lib/web";
 import { activeFilterCount, NO_FILTERS, type LeadFilterState } from "./lead-filters";
 import { FRESH_LABEL, LeadPanel, type FreshMode } from "./lead-panel";
@@ -228,11 +229,15 @@ export function LeadList({
     () => (!removedView && counts.qualified + counts.maybe > 0 ? ["qualified", "maybe"] : ["qualified", "maybe", "not", "unscored", "private"]),
     [removedView, counts.qualified, counts.maybe],
   );
-  const [shown, setShown] = useState<Set<string>>(() => new Set(defaultShown));
+  // Untouched, the Fit filter follows the default, so it stays right when verdicts arrive (a scan, or switching business).
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const defaultSet = useMemo(() => new Set(defaultShown), [defaultShown]);
+  const shown = picked ?? defaultSet;
+  const setShown = (next: Set<string>) => setPicked(next.size === defaultShown.length && defaultShown.every((k) => next.has(k)) ? null : next);
   const toggle = (k: string) => {
     hold();
-    setShown((prev) => {
-      const next = new Set(prev);
+    setPicked((prev) => {
+      const next = new Set(prev ?? defaultSet);
       if (next.has(k)) next.delete(k);
       else next.add(k);
       return next;
@@ -368,9 +373,9 @@ export function LeadList({
   // filters, search, sort and the lead you were on (kept per page for this browser tab).
   const listPath = usePathname();
   const memKey = `leads:${listPath}`;
-  const ui = useRef({ shown, q, filters, sort, openId, freshMode });
+  const ui = useRef({ shown: picked, q, filters, sort, openId, freshMode });
   useEffect(() => {
-    ui.current = { shown, q, filters, sort, openId, freshMode };
+    ui.current = { shown: picked, q, filters, sort, openId, freshMode };
   });
   const last = useRef<string | null>(null);
   const restored = useRef(false);
@@ -384,22 +389,22 @@ export function LeadList({
         const prev = JSON.parse(sessionStorage.getItem(memKey) ?? "{}");
         const el = last.current ? document.getElementById(`lead-${last.current}`) : null;
         const spot = withSpot ? { y: window.scrollY, last: last.current, top: el?.getBoundingClientRect().top } : { y: prev.y, last: prev.last, top: prev.top };
-        sessionStorage.setItem(memKey, JSON.stringify({ shown: [...shown], q, filters, sort, open: openId, freshMode, ...spot }));
+        sessionStorage.setItem(memKey, JSON.stringify({ shown: shown ? [...shown] : null, q, filters, sort, open: openId, freshMode, ...spot }));
       } catch {}
     },
     [memKey],
   );
   useEffect(() => {
-    let saved: { shown: string[]; q: string; filters: LeadFilterState; sort: SortKey; open?: string | null; freshMode?: FreshMode | null; y?: number; last?: string | null; top?: number } | null = null;
+    let saved: { shown: string[] | null; q: string; filters: LeadFilterState; sort: SortKey; open?: string | null; freshMode?: FreshMode | null; y?: number; last?: string | null; top?: number } | null = null;
     try {
       saved = JSON.parse(sessionStorage.getItem(memKey) ?? "null");
     } catch {}
     const timers: ReturnType<typeof setTimeout>[] = [];
     let cancelled = false;
     const stop = () => (cancelled = true);
-    if (saved?.shown) {
+    if (saved) {
       /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from sessionStorage after hydration */
-      setShown(new Set(saved.shown));
+      setPicked(saved.shown ? new Set(saved.shown) : null);
       if (initialQuery === undefined) setQ(saved.q ?? "");
       setFiltersRaw({ ...NO_FILTERS, ...saved.filters });
       if (saved.sort in SORTS) setSort(saved.sort);
@@ -908,13 +913,19 @@ export function LeadList({
                       Restore
                     </button>
                   ) : r.ai_verdict ? (
-                    <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} />
+                    <span className="inline-flex items-center gap-1.5">
+                      <VerdictMenu value={v} ai={r.ai_verdict as Verdict} score={r.ai_score} corrected={Boolean(r.user_verdict)} onChange={(k) => correct(r, k)} />
+                      <OtherFitMarks fits={r.other_fits} />
+                    </span>
                   ) : r.protected ? (
                     <span className="text-xs text-muted-foreground" data-tip="Private account: X hides their bio and posts, so there's nothing to score.">
                       Private
                     </span>
                   ) : (
-                    <span className="text-xs text-muted-foreground">Not scored</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                      Not scored
+                      <OtherFitMarks fits={r.other_fits} />
+                    </span>
                   )}
                 </div>
                 {/* Contact */}

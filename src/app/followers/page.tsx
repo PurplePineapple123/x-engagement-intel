@@ -5,6 +5,7 @@ import { budget } from "@/lib/costs";
 import { emailLookupOn, enrichmentReady, estimateEnrichment, hunterUsd, linkedinLookupOn, pdlUsd } from "@/lib/enrichment";
 import { estimateFollowerCheck, followerStatus, FOLLOWERS } from "@/lib/followers";
 import { estimateScoringCost } from "@/lib/scoring";
+import { scoringBrandCount } from "@/lib/brands";
 
 /** Your followers as leads: new follows are a warm signal, scored like engagers. */
 export default async function FollowersPage() {
@@ -12,7 +13,8 @@ export default async function FollowersPage() {
   const st = await followerStatus(biz.id);
   const rows = st.started ? await audience({ businessId: biz.id, mode: st.mode, followersOnly: true }) : [];
   const b = await budget();
-  const est = (first: boolean, limit = 0) => estimateFollowerCheck({ first, limit, unit: st.unit, ai: st.aiOn });
+  const brands = await scoringBrandCount();
+  const est = (first: boolean, limit = 0) => estimateFollowerCheck({ first, limit, unit: st.unit, ai: st.aiOn, brands });
   return (
     <div>
       <div className={st.started ? "border-b border-border bg-white px-5 py-4" : "mx-auto max-w-3xl px-5 py-8"}>
@@ -38,7 +40,7 @@ export default async function FollowersPage() {
             return { size, cost: e.worst, x: e.x, ai: e.ai };
           })}
           check={est(false)}
-          scoreCost={st.aiOn ? estimateScoringCost(st.unscored) : 0}
+          scoreCost={st.aiOn ? estimateScoringCost(st.unscored) * brands : 0}
         />
       </div>
       {st.started && (

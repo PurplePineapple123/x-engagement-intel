@@ -1594,3 +1594,60 @@ test("auto-check new posts: on/off, picks up only posts after it was turned on, 
   assert.match(s.note ?? "", /Turned off: .*live/);
   await mon.setOwnAuto("42", false);
 });
+
+test("several businesses: new leads are scored for each one with an ICP, the list shows other fits, and a new business catches up", async () => {
+  const scoring = await import("../src/lib/scoring");
+  const brands = await import("../src/lib/brands");
+  m.session.setUserForTests("42");
+  const seen: string[] = [];
+  scoring.setScorerForTests(async ({ business, people }) => {
+    seen.push(...people.map(() => business.name));
+    return {
+      model: "test-model",
+      costUsd: 0.001,
+      // Redux likes nobody; the lead finder likes everyone.
+      results: people.map((p) => ({ ref: p.ref, verdict: business.name === "Redux Payments" ? "not" : "qualified", score: 80, role: null, company: null, reason: `fit for ${business.name}` })),
+    };
+  });
+  try {
+    const redux = await m.data.activeBusiness();
+    const empty = { website: null, product_description: null, industries: [], buyer_roles: [], secondary_relationships: [], exclusions: null, enrich_rules: null, enrich_threshold: null, enrich_keywords: null, enrich_keyword_points: null };
+    const finderId = await m.data.saveBusiness({ ...empty, id: null, name: "Lead Finder", icp: "Founders who sell on X." });
+    await m.data.saveBusiness({ ...empty, id: null, name: "No ICP yet", icp: null });
+    assert.deepEqual((await brands.scoringBusinesses()).map((b) => b.name), ["Redux Payments", "Lead Finder"], "active first; a business with no ICP isn't scored");
+
+    const postId = "x:2000000000000000001";
+    const eligible = (await m.data.audience({ businessId: redux.id, postId, mode: "synthetic" })).filter((r) => !r.protected).length;
+    const r = await brands.scorePostAllBrands(postId, { rescore: true });
+    assert.equal(r.scored, eligible * 2);
+    assert.equal(seen.filter((n) => n === "No ICP yet").length, 0);
+
+    // On Redux's list, the lead finder's verdict rides along.
+    const rows = (await m.data.audience({ businessId: redux.id, postId, mode: "synthetic" })).filter((x) => !x.protected);
+    assert.ok(rows.every((x) => x.ai_verdict === "not"));
+    assert.ok(rows.every((x) => x.other_fits?.length === 1 && x.other_fits[0].name === "Lead Finder" && x.other_fits[0].verdict === "qualified"));
+    const sums = await brands.brandSummaries("42", "synthetic");
+    assert.equal(sums.find((s) => s.id === finderId)?.qualified, eligible);
+    assert.equal(sums.find((s) => s.name === "No ICP yet")?.scored, false);
+
+    // Switching is instant: the lead finder's verdicts are already there.
+    await m.data.setActiveBusiness(finderId);
+    assert.ok((await m.data.audience({ businessId: finderId, postId, mode: "synthetic" })).filter((x) => !x.protected).every((x) => x.ai_verdict === "qualified"));
+
+    // A business given an ICP later catches up on leads found before.
+    const late = await m.data.saveBusiness({ ...empty, id: null, name: "Late brand", icp: "Anyone." });
+    const lateBiz = (await m.data.listBusinesses()).find((b) => b.id === late)!;
+    const before = await brands.catchUpState("42", lateBiz, "synthetic");
+    assert.ok(before!.unscored >= eligible);
+    assert.equal(await brands.claimCatchUp("42", late), true);
+    assert.equal(await brands.claimCatchUp("42", late), false, "one run at a time");
+    await brands.runCatchUp("42", late);
+    const after = await brands.catchUpState("42", lateBiz, "synthetic");
+    assert.equal(after?.unscored, 0);
+    assert.equal(after?.running, false);
+    assert.equal(after?.error, null);
+  } finally {
+    scoring.setScorerForTests(null);
+    await m.data.setActiveBusiness((await m.data.listBusinesses())[0].id);
+  }
+});
