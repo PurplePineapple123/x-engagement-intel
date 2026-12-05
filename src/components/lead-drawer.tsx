@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Suspense, use, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, Sparkles, X } from "lucide-react";
 import type { Person } from "@/lib/data";
@@ -66,7 +65,6 @@ export function LeadDrawer({
   onClose: () => void;
   onOpenFull: () => void;
 }) {
-  const fullHref = `/people/${encodeURIComponent(r.account_id)}`;
   const site = websiteFor(r);
   const host = site && domainOf(site);
   const [retry, setRetry] = useState(0);
@@ -103,10 +101,7 @@ export function LeadDrawer({
           <ChevronDown className="size-4" />
         </button>
         <span className="ml-1 text-xs text-muted-foreground tabular-nums">{position >= 0 ? `${position + 1} of ${total}` : "Hidden by your filters"}</span>
-        <Link href={fullHref} className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-foreground/80 hover:bg-muted hover:text-foreground">
-          Open full profile <ExternalLink className="size-3" />
-        </Link>
-        <button type="button" onClick={onClose} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="Close (Esc)">
+        <button type="button" onClick={onClose} className="ml-auto rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="Close (Esc)">
           <X className="size-4" />
         </button>
       </div>
@@ -114,13 +109,16 @@ export function LeadDrawer({
       <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <section className="px-5 pt-4 pb-4">
           <div className="flex gap-3">
-            <Link href={fullHref} className="shrink-0 self-start rounded-full hover:opacity-90" title="Open full profile">
+            <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="shrink-0 self-start rounded-full hover:opacity-90" title="Open their X profile">
               <Avatar src={r.avatar_url} name={r.username} size={48} />
-            </Link>
+            </a>
             <div className="min-w-0 flex-1">
-              <Link href={fullHref} className="block truncate text-base leading-6 font-semibold hover:underline">
-                {r.name ?? `@${r.username}`}
-              </Link>
+              <div className="truncate text-base leading-6 font-semibold">{r.name ?? `@${r.username}`}</div>
+              {r.via && (
+                <div className="truncate text-xs text-violet-700">
+                  via {r.via.split(",").map((h) => `@${h}`).join(", ")}
+                </div>
+              )}
               <div className="flex flex-wrap items-baseline gap-x-1.5 text-sm text-muted-foreground">
                 <a href={`https://x.com/${r.username}`} target="_blank" rel="noreferrer" className="hover:text-sky-600 hover:underline" title="Open their X profile">
                   @{r.username}

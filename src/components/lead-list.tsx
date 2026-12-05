@@ -334,7 +334,8 @@ export function LeadList({
 
   // Come back to the same spot: opening a person and pressing Back restores the ticked verdicts,
   // filters, search, sort and the lead you were on (kept per page for this browser tab).
-  const memKey = `leads:${usePathname()}`;
+  const listPath = usePathname();
+  const memKey = `leads:${listPath}`;
   const ui = useRef({ shown, q, filters, sort, openId, freshMode });
   useEffect(() => {
     ui.current = { shown, q, filters, sort, openId, freshMode };
@@ -386,6 +387,14 @@ export function LeadList({
         if (Math.abs(window.scrollY - target) > 40) window.scrollTo(0, target);
       };
       for (const ms of [0, 80, 250, 500, 900]) timers.push(setTimeout(place, ms));
+    }
+    // ?lead=<id> (a shared link, an old person-page link, a new tab) opens that lead's quick view.
+    const lead = new URLSearchParams(window.location.search).get("lead");
+    if (lead) {
+      setOpenId(lead);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("lead");
+      window.history.replaceState(window.history.state, "", url);
     }
     restored.current = true;
     return () => {
@@ -548,6 +557,7 @@ export function LeadList({
     return () => document.removeEventListener("mousedown", onDown);
   }, [openId]);
   /** Avatar and name open the quick view; Cmd/Ctrl/middle-click still opens the full page in a new tab. */
+  const leadHref = (id: string) => `${listPath}?lead=${encodeURIComponent(id)}`;
   const quick = (id: string) => (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -756,7 +766,7 @@ export function LeadList({
                 {/* Person */}
                 <div role="cell" className="flex min-w-0 items-center gap-2.5 py-2.5 pr-3 lg:self-stretch lg:border-l lg:border-border/50 lg:pl-3">
                   <span className="relative shrink-0">
-                    <Link href={`/people/${encodeURIComponent(r.account_id)}`} onClick={quick(r.account_id)} className="block rounded-full hover:opacity-90" title="Quick view (Cmd-click for full profile)">
+                    <Link href={leadHref(r.account_id)} onClick={quick(r.account_id)} className="block rounded-full hover:opacity-90" title="Quick view">
                       <Avatar src={r.avatar_url} name={r.username} size={32} />
                     </Link>
                     {badgeCutoff && isNew(r, badgeCutoff, viewed) && <NewBadge r={r} cutoff={badgeCutoff} />}
@@ -764,10 +774,10 @@ export function LeadList({
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <Link
-                        href={`/people/${encodeURIComponent(r.account_id)}`}
+                        href={leadHref(r.account_id)}
                         onClick={quick(r.account_id)}
                         className="truncate font-medium underline decoration-border underline-offset-[3px] hover:decoration-foreground"
-                        title="Quick view (Cmd-click for full profile)"
+                        title="Quick view"
                       >
                         {r.name ?? `@${r.username}`}
                       </Link>
@@ -1049,13 +1059,12 @@ function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
   const since = r.first_seen ? new Date(r.first_seen).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : null;
   const wrote = (r.trail_replies ?? 0) + (r.trail_quotes ?? 0);
   return (
-    <Link
-      href={`/people/${encodeURIComponent(r.account_id)}`}
-      className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline"
-      title={`${r.trail_posts} of your posts${wrote ? `, ${wrote} repl${wrote === 1 ? "y or quote" : "ies or quotes"}` : ""}. Open their engagement trail.`}
+    <span
+      className="inline-flex items-center gap-1"
+      title={`${r.trail_posts} of your posts${wrote ? `, ${wrote} repl${wrote === 1 ? "y or quote" : "ies or quotes"}` : ""}. Open the row to see their engagement trail.`}
     >
       Repeat{showCount && ` · ${r.trail_posts} posts`}{since && ` since ${since}`}
-    </Link>
+    </span>
   );
 }
 
