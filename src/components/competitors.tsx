@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,9 +58,7 @@ export function AddCompetitor({
             if (r.ok) {
               setHandle("");
               setRound((n) => n + 1);
-              router.push(r.id ? `/competitors?c=${r.id}` : "/competitors", {
-                scroll: false,
-              });
+              router.refresh();
             }
           });
         }}
@@ -572,24 +571,41 @@ export function CompetitorPostsBar({
 /** "All accounts" or one: the same filter as clicking a row in the accounts table. */
 export function AccountFilter({ accounts, value }: { accounts: { id: number; username: string }[]; value: number | null }) {
   const router = useRouter();
+  const go = (id: string) => {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("c", id);
+    else url.searchParams.delete("c");
+    router.replace(`${url.pathname}?${url.searchParams.toString()}`, { scroll: false });
+  };
   return (
-    <select
-      value={value ?? ""}
-      onChange={(e) => {
-        const url = new URL(window.location.href);
-        if (e.target.value) url.searchParams.set("c", e.target.value);
-        else url.searchParams.delete("c");
-        router.replace(`${url.pathname}?${url.searchParams.toString()}`, { scroll: false });
-      }}
-      aria-label="Which account's posts"
-      className="h-8 max-w-44 rounded-lg border border-border bg-card px-2 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
-    >
-      <option value="">All accounts</option>
-      {accounts.map((a) => (
-        <option key={a.id} value={a.id}>
-          @{a.username}
-        </option>
-      ))}
-    </select>
+    <span className="inline-flex items-center gap-1">
+      <select
+        value={value ?? ""}
+        onChange={(e) => go(e.target.value)}
+        aria-label="Which account's posts"
+        className={cn(
+          "h-8 max-w-44 rounded-lg border bg-card px-2 text-[13px] outline-none focus:ring-2 focus:ring-ring/40",
+          value ? "border-foreground/30 font-medium" : "border-border",
+        )}
+      >
+        <option value="">All accounts</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            @{a.username}
+          </option>
+        ))}
+      </select>
+      {value != null && (
+        <button
+          type="button"
+          onClick={() => go("")}
+          data-tip="Show posts from all accounts"
+          aria-label="Show posts from all accounts"
+          className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </span>
   );
 }
