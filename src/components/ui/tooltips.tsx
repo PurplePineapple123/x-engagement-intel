@@ -88,7 +88,7 @@ export function FastTooltips() {
       ref={box}
       role="tooltip"
       style={{ top: tip.top, left: tip.left + shift, transform: `translate(-50%, ${tip.below ? "0" : "-100%"})` }}
-      className="pointer-events-none fixed z-[100] w-max max-w-72 rounded-md bg-zinc-900 px-2 py-1 text-[11px] leading-snug font-medium text-white shadow-md"
+      className="pointer-events-none fixed z-[100] w-max max-w-72 rounded-md bg-zinc-900 px-2 py-1 text-[11px] leading-snug font-medium text-white shadow-md whitespace-pre-line"
     >
       {tip.text}
     </div>,

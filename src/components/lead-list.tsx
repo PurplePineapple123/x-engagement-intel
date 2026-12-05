@@ -30,6 +30,8 @@ const ENGAGEMENT: Record<string, { icon: typeof Heart; label: string; pill: stri
   like: { icon: Heart, label: "Liked", pill: "bg-rose-50 text-rose-700 ring-rose-200" },
 };
 const ENGAGEMENT_ORDER = ["follow", "reply", "quote", "repost", "like"];
+/** Strongest signal first in the "What they did" icons: words beat a follow, a follow beats a tap. */
+const SIGNAL_ORDER = ["reply", "quote", "follow", "repost", "like"];
 
 const DAY = 86_400_000;
 /** A follow counts as new when a check saw it appear (not one of the followers there when tracking began). */
@@ -812,32 +814,38 @@ export function LeadList({
                 {/* What they did, on which post, in their words */}
                 <div role="cell" className="col-start-2 min-w-0 pr-3 pb-2.5 lg:col-start-auto lg:self-stretch lg:border-l lg:border-border/50 lg:py-2.5 lg:pl-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                    {types.map((t) => {
-                      const E = ENGAGEMENT[t];
-                      return (
-                        <span
-                          key={t}
-                          className="inline-flex items-center gap-1 font-medium text-foreground/75"
-                          title={
-                            t === "follow"
-                              ? followAt
-                                ? `First seen following you on ${shortDate(followAt)}. X doesn’t give the exact follow date.`
-                                : "Already followed you when tracking started. X doesn’t say when they followed."
-                              : undefined
-                          }
-                        >
-                          <E.icon className="size-3.5 text-muted-foreground" />
-                          {t === "follow" ? (followAt ? `Followed you ${shortDate(followAt)}` : "Follows you") : E.label}
-                        </span>
-                      );
-                    })}
-                    {postLabels && postIds.length > 0 && (
-                      <span className="min-w-0 truncate" title={postIds.map((p) => postLabels[p] ?? p).join("\n")}>
-                        on {postIds.length === 1 ? (postLabels[postIds[0]] ?? "1 post") : `${postIds.length} posts`}
+                    {/* Signals as quiet X-style icons, strongest first; hover names each one. */}
+                    <span className="inline-flex items-center gap-1.5">
+                      {SIGNAL_ORDER.filter((t) => types.includes(t)).map((t) => {
+                        const E = ENGAGEMENT[t];
+                        const tip =
+                          t === "follow"
+                            ? followAt
+                              ? `Followed you: first seen ${shortDate(followAt)}. X doesn’t give the exact follow date.`
+                              : "Follows you: already following when tracking started."
+                            : E.label;
+                        return (
+                          <span key={t} data-tip={tip} aria-label={tip} className="inline-flex size-4 items-center justify-center text-foreground/55">
+                            <E.icon className="size-3.5" strokeWidth={2.25} />
+                          </span>
+                        );
+                      })}
+                    </span>
+                    {postLabels && postIds.length === 1 && (
+                      <span className="min-w-0 truncate" title={postLabels[postIds[0]] ?? undefined}>
+                        on {postLabels[postIds[0]] ?? "1 post"}
+                      </span>
+                    )}
+                    {postLabels && postIds.length > 1 && (
+                      <span
+                        data-tip={postIds.map((p) => postLabels[p] ?? p).join("\n")}
+                        className="inline-flex h-[18px] items-center rounded bg-muted px-1.5 text-[11px] font-medium text-foreground/65"
+                      >
+                        {postIds.length} posts
                       </span>
                     )}
                     {r.via && !(postLabels && postIds.length === 1) && <ViaBadge via={r.via} />}
-                    <TrailBadge r={r} showCount={!postLabels} />
+                    {!postLabels && <TrailBadge r={r} />}
                     {removedView && r.reengaged ? <span className="font-medium text-amber-700">Engaged again</span> : null}
                     {removedView && r.removed_at && <span>Archived {fmtShort(r.removed_at)}</span>}
                   </div>
@@ -848,14 +856,14 @@ export function LeadList({
                         target="_blank"
                         rel="noreferrer"
                         title={`Open this ${w.type} on X`}
-                        className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-foreground/85 hover:underline"
+                        className="mt-1 line-clamp-2 border-l-2 border-border pl-2 text-[13px] leading-snug text-foreground/85 hover:underline"
                       >
-                        “{tweetText(w.text)}”
+                        {tweetText(w.text)}
                       </a>
                     ) : (
-                      <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-foreground/85">“{tweetText(w.text)}”</p>
+                      <p className="mt-1 line-clamp-2 border-l-2 border-border pl-2 text-[13px] leading-snug text-foreground/85">{tweetText(w.text)}</p>
                     ))}
-                  {writes.length > 1 && <div className="text-[11px] text-muted-foreground">+{writes.length - 1} more</div>}
+                  {writes.length > 1 && <div className="pl-2.5 text-[11px] text-muted-foreground">+{writes.length - 1} more</div>}
                   {!w && r.ai_reason && (
                     <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground" title={r.ai_reason}>
                       {r.ai_reason}
@@ -1070,16 +1078,14 @@ function ViaBadge({ via }: { via: string }) {
 }
 
 /** "Engaged with 4 of your posts since Mar 2": shown only for people who keep coming back. */
-function TrailBadge({ r, showCount }: { r: AudienceItem; showCount: boolean }) {
+function TrailBadge({ r }: { r: AudienceItem }) {
   if (!r.trail_posts || r.trail_posts < 2) return null;
   const since = r.first_seen ? new Date(r.first_seen).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : null;
   const wrote = (r.trail_replies ?? 0) + (r.trail_quotes ?? 0);
+  const tip = `Engaged with ${r.trail_posts} of your posts${since ? ` since ${since}` : ""}${wrote ? `, ${wrote} repl${wrote === 1 ? "y or quote" : "ies or quotes"}` : ""}. Open the row to see the trail.`;
   return (
-    <span
-      className="inline-flex items-center gap-1"
-      title={`${r.trail_posts} of your posts${wrote ? `, ${wrote} repl${wrote === 1 ? "y or quote" : "ies or quotes"}` : ""}. Open the row to see their engagement trail.`}
-    >
-      Repeat{showCount && ` · ${r.trail_posts} posts`}{since && ` since ${since}`}
+    <span data-tip={tip} className="inline-flex h-[18px] items-center rounded bg-muted px-1.5 text-[11px] font-medium text-foreground/65">
+      {r.trail_posts} posts
     </span>
   );
 }
