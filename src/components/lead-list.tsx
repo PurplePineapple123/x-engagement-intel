@@ -15,7 +15,7 @@ import { activeFilterCount, NO_FILTERS, type LeadFilterState } from "./lead-filt
 import { FRESH_LABEL, LeadPanel, type FreshMode } from "./lead-panel";
 import { canFindEmail, canFindLinkedIn, EmailChip, emailButtonInbox, emailState, EnrichButton, EnrichProgress, FindFieldButton, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LeadDrawer, loadTrail } from "./lead-drawer";
-import { CsvButton, writeHref } from "./reach";
+import { CopyEmailsButton, CsvButton, writeHref } from "./reach";
 import { useRefreshOnEnrich } from "./enrich-runs";
 import { SortHead } from "./ui/sort-head";
 import { ICON_BUTTON, OpenOnX, Tip, VerdictMenu, verdictForKey, type Verdict } from "./verdict";
@@ -966,6 +966,7 @@ export function LeadList({
           </button>
           <span className="mx-1 h-5 w-px bg-white/15" />
           <CsvButton rows={selectedRows} parse={enrichmentOf} label="Export" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium ring-1 ring-white/15 ring-inset hover:bg-white/15 disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:text-white/70" />
+          <CopyEmailsButton rows={selectedRows} parse={enrichmentOf} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium ring-1 ring-white/15 ring-inset hover:bg-white/15 [&_svg]:size-3.5 [&_svg]:text-white/70" />
           <button
             type="button"
             onClick={() => act([...selected])}

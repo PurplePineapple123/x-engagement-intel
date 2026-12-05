@@ -1,6 +1,8 @@
 "use client";
 
-import { Download, Mail, MessageCircle, Phone, Send } from "lucide-react";
+import { Check, Copy, Download, Mail, MessageCircle, Phone, Send } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { Popover } from "@/components/ui/popover";
 import type { AudienceItem } from "./audience-table";
 import { canFindEmail, canFindLinkedIn, EmailChip, emailButtonInbox, emailState, FindFieldButton, LinkedInChip, noEmailText, type EnrichConfig, type EnrichmentView } from "./enrich";
 import { LinkedInLogo, XLogo } from "./verdict";
@@ -153,15 +155,19 @@ function cell(v: unknown) {
 
 /** The leads as a CSV: who they are, their company, email, verdict, score, signals and how to reach them. */
 export function leadsCsv(rows: AudienceItem[], parse: (r: AudienceItem) => EnrichmentView | null) {
+  // Email, first and last name and company first, under the names outreach tools (Instantly, Smartlead,
+  // Apollo, Mailchimp) map on their own when you import the file.
   const head = [
+    "Email",
+    "First Name",
+    "Last Name",
+    "Company Name",
     "Name",
     "Handle",
     "X profile",
     "Followers",
     "Role",
-    "Company",
     "Website",
-    "Email",
     "Email type",
     "LinkedIn",
     "Verdict",
@@ -180,15 +186,18 @@ export function leadsCsv(rows: AudienceItem[], parse: (r: AudienceItem) => Enric
     const e = parse(r);
     const site = e?.domain ? `https://${e.domain}` : websiteFor(r);
     const verdict = r.user_verdict ?? r.ai_verdict;
+    const [first, last] = personName(r, e);
     return [
+      e?.email,
+      first,
+      last,
+      e?.company_name ?? r.ai_company,
       r.name,
       r.username,
       `https://x.com/${r.username}`,
       r.followers,
       r.ai_role,
-      e?.company_name ?? r.ai_company,
       site,
-      e?.email,
       e?.email ? (e.email_kind === "inbox" ? "company inbox" : "person") : "",
       e?.linkedin_url,
       verdict === "not" ? "not a fit" : verdict,
@@ -225,18 +234,109 @@ export function downloadCsv(name: string, csv: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Toolbar button: downloads what's on screen (after filters), or just the selection when there is one. */
+/** First and last name for outreach: what enrichment read, else their X display name when it looks like one. */
+export function personName(r: Pick<AudienceItem, "name">, e: EnrichmentView | null): [string, string] {
+  if (e?.first_name) return [e.first_name, e.last_name ?? ""];
+  const parts = (r.name ?? "").split(/[|@(•·,]/)[0].replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return ["", ""];
+  return [parts[0], parts.length > 1 ? parts[parts.length - 1] : ""];
+}
+
+/** The rows that have an email, and their addresses (each once). */
+export function withEmail(rows: AudienceItem[], parse: (r: AudienceItem) => EnrichmentView | null) {
+  const have = rows.filter((r) => parse(r)?.email);
+  const emails = [...new Set(have.map((r) => parse(r)!.email!.toLowerCase()))];
+  return { rows: have, emails };
+}
+
+const people = (k: number) => `${k} ${k === 1 ? "person" : "people"}`;
+const stamp = () => new Date().toISOString().slice(0, 10);
+
+/**
+ * Export menu for the toolbar and the selection bar. People with an email come first (CSV or copy the
+ * addresses), so getting emails out never means exporting everyone; "everything shown" is still there.
+ */
 export function CsvButton({ rows, parse, label, className }: { rows: AudienceItem[]; parse: (r: AudienceItem) => EnrichmentView | null; label?: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const mail = withEmail(rows, parse);
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  const item = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
+  const copy = async () => {
+    await navigator.clipboard.writeText(mail.emails.join(", "));
+    setCopied(true);
+    setTimeout(() => {
+      setCopied(false);
+      setOpen(false);
+    }, 900);
+  };
+  return (
+    <>
+      <button ref={anchor} type="button" disabled={!rows.length} onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} className={cn(className ?? control)}>
+        <Download />
+        {label ?? "Export"}
+      </button>
+      <Popover anchor={anchor} open={open} onClose={close} role="menu" className="w-72 rounded-xl border border-border bg-card p-1.5 shadow-lg">
+        <p className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">People with an email</p>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!mail.rows.length}
+          onClick={() => {
+            downloadCsv(`leads-with-email-${stamp()}.csv`, leadsCsv(mail.rows, parse));
+            setOpen(false);
+          }}
+          className={item}
+        >
+          <Download />
+          <span className="flex-1">Download CSV</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{people(mail.rows.length)}</span>
+        </button>
+        <button type="button" role="menuitem" disabled={!mail.emails.length} onClick={copy} className={item}>
+          {copied ? <Check className="!text-emerald-600" /> : <Copy />}
+          <span className="flex-1">{copied ? "Copied" : "Copy emails"}</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{n(mail.emails.length, "email")}</span>
+        </button>
+        {!mail.rows.length && <p className="px-2.5 pb-1 text-xs text-muted-foreground">None of these have an email yet. Use Find email on a lead first.</p>}
+        <div className="my-1 h-px bg-border" />
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            downloadCsv(`leads-${stamp()}.csv`, leadsCsv(rows, parse));
+            setOpen(false);
+          }}
+          className={item}
+        >
+          <Download />
+          <span className="flex-1">Everyone shown, as CSV</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{people(rows.length)}</span>
+        </button>
+      </Popover>
+    </>
+  );
+}
+
+/** "Copy N emails" for the selection bar: the selected people's addresses, ready to paste into BCC or an outreach tool. */
+export function CopyEmailsButton({ rows, parse, className }: { rows: AudienceItem[]; parse: (r: AudienceItem) => EnrichmentView | null; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  const { emails } = withEmail(rows, parse);
+  if (!emails.length) return null;
   return (
     <button
       type="button"
-      disabled={!rows.length}
-      onClick={() => downloadCsv(`leads-${new Date().toISOString().slice(0, 10)}.csv`, leadsCsv(rows, parse))}
-      title={`Download ${rows.length} lead${rows.length === 1 ? "" : "s"} as CSV`}
-      className={cn(className ?? control)}
+      onClick={async () => {
+        await navigator.clipboard.writeText(emails.join(", "));
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+      title={emails.join(", ")}
+      className={className}
     >
-      <Download />
-      {label ?? "CSV"}
+      {copied ? <Check /> : <Copy />}
+      {copied ? "Copied" : `Copy ${emails.length === 1 ? "email" : `${emails.length} emails`}`}
     </button>
   );
 }
