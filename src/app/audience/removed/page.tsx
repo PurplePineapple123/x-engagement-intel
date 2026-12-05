@@ -25,7 +25,7 @@ export default async function RemovedLeadsPage() {
       heading="Leads"
       intro={
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-[13px] text-muted-foreground">
-          <span>Removed people stay out of your lists, rescans and AI scoring. Restore anyone to put them back as they were.</span>
+          <span>Archived leads stay out of your lists, rescans and AI scoring. Restore anyone to put them back as they were.</span>
           <div className="ml-auto">
             <ResurfaceToggle on={summary.resurface} />
           </div>

@@ -47,7 +47,7 @@ export default async function AudiencePage({ searchParams }: PageProps<"/audienc
             className="mb-3 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-200 ring-inset hover:bg-amber-100/70"
           >
             <span className="size-2 rounded-full bg-amber-500" />
-            {removed.reengaged} {removed.reengaged === 1 ? "person you removed has" : "people you removed have"} replied or quoted you again.
+            {removed.reengaged} {removed.reengaged === 1 ? "person you archived has" : "people you archived have"} replied or quoted you again.
             <span className="ml-auto font-medium">Review</span>
           </Link>
         )

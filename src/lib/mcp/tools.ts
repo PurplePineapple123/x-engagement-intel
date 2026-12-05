@@ -108,7 +108,7 @@ const leadFilters = {
   signal: z.array(z.enum(SIGNALS)).optional().describe("Keep only people who engaged in at least one of these ways."),
   min_followers: z.number().int().min(0).optional().describe("Minimum follower count."),
   engaged_since: z.string().optional().describe("ISO date or datetime. Keep people whose latest engagement with the user is on or after it (likes carry no time on X, so the post's date is used)."),
-  include_removed: z.boolean().optional().describe("Include leads the user removed. Default false."),
+  include_removed: z.boolean().optional().describe("Include leads the user archived. Default false."),
   sort: z.enum(["score", "followers", "recent"]).optional().describe("score (default, best fit first), followers, or recent (latest engagement first)."),
   limit: z.number().int().min(1).max(100).optional().describe("Page size, 1-100. Default 25."),
   cursor: cursorSchema,

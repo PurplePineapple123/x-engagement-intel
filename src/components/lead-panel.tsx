@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Activity, BarChart3, CheckCheck, ChevronDown, EyeOff, FileText, Mail, Sparkle, Sparkles, Star, UserCheck, Users, X } from "lucide-react";
+import { Activity, BarChart3, CheckCheck, ChevronDown, Archive, FileText, Mail, Sparkle, Sparkles, Star, UserCheck, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover } from "@/components/ui/popover";
 import type { LeadFilterState } from "./lead-filters";
@@ -338,11 +338,11 @@ function Views(p: PanelProps) {
       {newOn && fresh && <FreshBox fresh={fresh} />}
       {p.removedView ? (
         <span className={row(true)}>
-          <EyeOff className="size-4 text-muted-foreground" /> Removed {n(p.total)}
+          <Archive className="size-4 text-muted-foreground" /> Archived {n(p.total)}
         </span>
       ) : (
-        <Link href="/audience/removed" className={row(false)} title="People you removed. Restore them any time.">
-          <EyeOff className="size-4 text-muted-foreground" /> Removed {n(p.removedCount)}
+        <Link href="/audience/removed" className={row(false)} title="Leads you archived. Restore them any time.">
+          <Archive className="size-4 text-muted-foreground" /> Archived {n(p.removedCount)}
         </Link>
       )}
     </nav>
@@ -412,12 +412,12 @@ function RemoveNot({ n, onConfirm }: { n: number; onConfirm: () => void }) {
   return (
     <>
       <button ref={anchor} type="button" onClick={() => setOpen((o) => !o)} className="mt-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-        Remove all Not a fit…
+        Archive all Not a fit…
       </button>
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="start" className="w-80 rounded-xl border border-border bg-card p-4 shadow-lg">
-        <div className="text-sm font-medium">Remove {people} marked Not a fit?</div>
+        <div className="text-sm font-medium">Archive {people} marked Not a fit?</div>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          They leave your leads and every post, stay gone on rescans, and won&apos;t be scored by AI again. You can restore them any time from Removed.
+          They leave your leads and every post, stay out of rescans, and won&apos;t be scored by AI again. Restore them any time from Archived.
         </p>
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" onClick={() => setOpen(false)} className="h-8 rounded-md px-3 text-sm text-muted-foreground hover:text-foreground">
@@ -431,7 +431,7 @@ function RemoveNot({ n, onConfirm }: { n: number; onConfirm: () => void }) {
             }}
             className="h-8 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:bg-foreground/90"
           >
-            Remove {n}
+            Archive {n}
           </button>
         </div>
       </Popover>

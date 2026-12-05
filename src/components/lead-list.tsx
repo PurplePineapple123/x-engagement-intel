@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowDownUp, Check, ChevronDown, SearchX, ExternalLink, EyeOff, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronDown, SearchX, ExternalLink, Archive, Heart, MessageCircle, Quote, Repeat2, RotateCcw, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn, compact } from "@/lib/utils";
 import { control } from "@/components/ui/control";
@@ -202,7 +202,7 @@ export function LeadList({
         setGone((g) => new Set([...g].filter((id) => !ids.includes(id))));
         showToast({ text: "Couldn't save that. Try again.", ids: [], error: true });
       } else if (!undo) {
-        showToast({ text: `${restoring ? "Restored" : "Removed"} ${people(ids.length)}.`, ids });
+        showToast({ text: `${restoring ? "Restored" : "Archived"} ${people(ids.length)}.`, ids });
       } else setToast(null);
     });
   };
@@ -827,7 +827,7 @@ export function LeadList({
                     {r.via && !(postLabels && postIds.length === 1) && <ViaBadge via={r.via} />}
                     <TrailBadge r={r} showCount={!postLabels} />
                     {removedView && r.reengaged ? <span className="font-medium text-amber-700">Engaged again</span> : null}
-                    {removedView && r.removed_at && <span>Removed {fmtShort(r.removed_at)}</span>}
+                    {removedView && r.removed_at && <span>Archived {fmtShort(r.removed_at)}</span>}
                   </div>
                   {w &&
                     (r.source === "live" && w.post ? (
@@ -884,9 +884,9 @@ export function LeadList({
                 >
                   {r.source === "live" && <OpenOnX username={r.username} />}
                   {!removedView && (
-                    <Tip label="Remove from leads">
-                      <button type="button" onClick={() => act([r.account_id])} aria-label="Remove from leads" className={ICON_BUTTON}>
-                        <EyeOff className="size-3.5" />
+                    <Tip label="Archive: hide from your leads (restore any time)">
+                      <button type="button" onClick={() => act([r.account_id])} aria-label="Archive" className={ICON_BUTTON}>
+                        <Archive className="size-3.5" />
                       </button>
                     </Tip>
                   )}
@@ -899,7 +899,7 @@ export function LeadList({
               <SearchX className="mb-2.5 size-5 text-muted-foreground" />
               <p className="text-sm font-medium text-foreground">
                 {removedView && !rows.length
-                  ? "You haven't removed anyone"
+                  ? "Nothing archived"
                   : shown.size === 0
                     ? "No fit is ticked"
                     : freshMode && !q && activeFilterCount(filters) === 0
@@ -910,7 +910,7 @@ export function LeadList({
               </p>
               <p className="mt-1 max-w-sm text-[13px] text-muted-foreground">
                 {removedView && !rows.length
-                  ? "People you remove from leads show up here, ready to restore."
+                  ? "Leads you archive show up here, ready to restore."
                   : shown.size === 0
                     ? "Tick Qualified, Maybe or another fit in the panel to see people."
                     : freshMode === "seen" && !q && activeFilterCount(filters) === 0
@@ -947,8 +947,8 @@ export function LeadList({
             onClick={() => act([...selected])}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 font-medium ring-1 ring-white/15 ring-inset hover:bg-white/15"
           >
-            {removedView ? <RotateCcw className="size-3.5" /> : <EyeOff className="size-3.5" />}
-            {removedView ? "Restore" : "Remove"}
+            {removedView ? <RotateCcw className="size-3.5" /> : <Archive className="size-3.5" />}
+            {removedView ? "Restore" : "Archive"}
           </button>
           {enrich && !removedView && (() => {
             const live = selectedRows.filter((r) => r.source === "live" && !r.protected);
