@@ -732,7 +732,7 @@ export function LeadList({
               <SortHead label="Fit" align="left" active={sort === "fit"} dir={sortAsc ? "asc" : "desc"} onSort={() => headerSort("fit")} tip="Sort by fit: your corrections first, then the AI score" />
             </div>
             <div role="columnheader" className="border-l border-border/60 px-3 py-2">Contact</div>
-            <div role="columnheader" className="border-l border-border/60 px-3 py-2"><span className="sr-only">Actions</span></div>
+            <div role="columnheader" className="px-3 py-2"><span className="sr-only">Actions</span></div>
           </div>
           {visible.map((r) => {
             const v = verdictOf(r);
@@ -901,7 +901,7 @@ export function LeadList({
                 <div
                   role="cell"
                   className={cn(
-                    "absolute top-2 right-2 flex items-center gap-0.5 transition-opacity lg:static lg:justify-end lg:self-stretch lg:border-l lg:border-border/50 lg:px-1.5",
+                    "absolute top-2 right-2 flex items-center gap-0.5 transition-opacity lg:static lg:justify-end lg:self-stretch lg:px-1.5",
                     "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/lead:opacity-100 [@media(hover:hover)]:focus-within:opacity-100",
                     on && "[@media(hover:hover)]:opacity-100",
                   )}
